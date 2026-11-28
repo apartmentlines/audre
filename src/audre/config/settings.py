@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Self
+import platform
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
 from audre.domain.contracts import Contract, ModelSelection
+from audre.domain.errors import ConfigurationError
 
 
 class SavedPaths(Contract):
@@ -31,6 +33,25 @@ class DatabaseSettings(Contract):
     """Optional explicit database URL; otherwise derive SQLite from data_dir."""
 
     url: str | None = Field(default=None, repr=False, min_length=1)
+
+
+class BrowserSettings(Contract):
+    """Match generated browser identities to the operating system running AUDRE."""
+
+    # TODO: Implement additional identity modes when their behavior and use cases are defined.
+    identity_mode: Literal["host"] = "host"
+
+    def camoufox_os(self) -> Literal["linux", "macos", "windows"]:
+        """Resolve the host OS; reject unsupported hosts instead of drawing another identity."""
+        match platform.system():
+            case "Linux":
+                return "linux"
+            case "Darwin":
+                return "macos"
+            case "Windows":
+                return "windows"
+            case _:
+                raise ConfigurationError("Host browser identity requires Linux, macOS, or Windows")
 
 
 class DiagnosticsSettings(Contract):
@@ -86,6 +107,7 @@ class ApplicationSettings(Contract):
 
     paths: SavedPaths = Field(default_factory=SavedPaths)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    browser: BrowserSettings = Field(default_factory=BrowserSettings)
     diagnostics: DiagnosticsSettings = Field(default_factory=DiagnosticsSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     models: ModelsSettings = Field(default_factory=ModelsSettings)

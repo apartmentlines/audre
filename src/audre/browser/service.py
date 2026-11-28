@@ -59,7 +59,9 @@ class LoginService:
         try:
             with self.worker_factory() as worker:
                 notify("login_started")
-                browser = worker.session(directory, PacingPolicy("fast"))
+                browser = worker.session(
+                    directory, PacingPolicy("fast"), settings=self.setup.settings.browser
+                )
                 browser.manual_login(site.login_url)
                 if not site.authenticated(browser):
                     notify("authentication_restart_unverified")

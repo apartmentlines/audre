@@ -2,6 +2,9 @@
 [database]
 # url = "postgresql+psycopg://..." # Choosing a URL does not migrate existing data.
 
+[browser]
+identity_mode = "host"
+
 [diagnostics]
 event_retention_days = 30
 artifact_retention_days = 7

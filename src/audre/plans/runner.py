@@ -338,6 +338,7 @@ class AttemptExecutor:
                 ),
                 PacingPolicy(self.profile.profile.pacing, cancellation=self.control.cancellation),
                 headless=self.profile.profile.headless,
+                settings=self.service.setup.settings.browser,
             )
             browsers[name] = browser.__enter__()
         return browsers

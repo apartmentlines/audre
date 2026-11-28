@@ -15,13 +15,20 @@ The selected platformdirs release ignores relative/empty XDG values itself.
 Native macOS/Windows path behavior is delegated to platformdirs; this development
 environment has only verified Linux execution.
 
-The application tables are `paths`, `database`, `diagnostics`, `mcp`, `models`, and `execution`.
+The application tables are `paths`, `database`, `browser`, `diagnostics`, `mcp`,
+`models`, and `execution`.
 `database.url` is optional; absent it, SQLite is derived from the current data
 directory. URLs do not migrate data. Diagnostic fields are
 `event_retention_days=30`, `artifact_retention_days=7`, `delete_events=true`,
 `delete_artifacts=true`, and opt-in `screenshots`, `snapshots`, `traces` (false).
 MCP defaults to `listen_address="127.0.0.1"`, `port=8000`, with no
 `public_base_url`. Its required public-origin validation belongs to serving.
+
+`[browser].identity_mode = "host"` is the default and only supported identity
+mode. Python detects the host OS and selects the matching Camoufox OS while
+leaving canvas/WebGL masking automatic. Unsupported host operating systems are
+rejected when opening a driven browser. This setting applies to collection and
+saved-login verification; manual login uses the native browser directly.
 
 Global `models.provider` and `models.model` are absent until configured.
 Each step inherits those fields separately and can override either, for Python

@@ -30,11 +30,14 @@ and explicitly required recovery waits. Every pacing wait checks cancellation
 and logs its reason/duration without input values. Timing defaults require live
 calibration; they do not promise that sites will avoid challenges.
 
-Normal host networking and released browser identity defaults remain intact
-for driven verification and collection. Network launch configuration is owned
-by the browser layer, outside plans and site modules. No proxy is configured.
-The release may emit a Canvas/WebGL fingerprint warning; successful live saved
-session verification has also occurred with that warning.
+Driven verification and collection use `[browser].identity_mode = "host"` from
+`audre.toml`, the default and only supported identity mode. Python's
+`platform.system()` maps Linux, Darwin, and Windows to Camoufox's `linux`,
+`macos`, and `windows` identities. Other host operating systems are rejected.
+Camoufox automatically selects canvas/WebGL masking for the matching OS and
+rendering hardware; configuration warnings remain visible if masking is needed.
+Normal host networking is used with no proxy. Network launch configuration is
+owned by the browser layer, outside plans and site modules.
 
 All automated browser tests must run headlessly. An autouse guard rejects both
 driven and native visible launches. Native tests run the real binary against a

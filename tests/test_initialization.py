@@ -38,6 +38,7 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
     assert setup.paths.data_dir == tmp_path / "data" / "audre"
     assert setup.settings.paths.data_dir == setup.paths.data_dir
     assert setup.settings.models.provider is None and setup.settings.mcp.public_base_url is None
+    assert setup.settings.browser.identity_mode == "host"
     database = Database(setup.paths.database_url(setup.settings))
     try:
         with database.read() as session:

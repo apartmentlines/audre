@@ -210,6 +210,10 @@ Keep shared application settings in `audre.toml`:
   data directory rather than persisting a second, conflicting path.
 - **Diagnostics:** Configurable log/event and artifact retention, defaulting to
   30 and 7 days respectively, with independent automatic-deletion controls.
+- **Browser identity:** `[browser].identity_mode = "host"` is the default and
+  only supported value. Detect the host OS in Python and select the matching
+  Camoufox OS for driven browsers; retain automatic canvas/WebGL masking.
+  Reject unsupported host operating systems instead of selecting another OS.
 - **MCP:** An `[mcp]` table with `listen_address`, `port`, and
   `public_base_url`, as defined in section 9.1.
 - **Model providers:** A `[models]` table with global `provider` and `model`

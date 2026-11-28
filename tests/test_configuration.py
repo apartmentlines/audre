@@ -12,7 +12,7 @@ from audre.config.credentials import CredentialResolver
 from audre.config.loader import ConfigurationLoader, TomlLoader
 from audre.config.paths import ApplicationPaths, DirectoryOverrides, PathResolver
 from audre.config.runtime import RunOverrides
-from audre.config.settings import ApplicationSettings
+from audre.config.settings import ApplicationSettings, BrowserSettings
 from audre.domain.contracts import Profile
 from audre.domain.errors import ConfigurationError
 
@@ -27,7 +27,33 @@ def test_default_paths_and_optional_settings(tmp_path: Path) -> None:
     assert setup.settings.models.provider is None
     assert setup.settings.models.model is None
     assert setup.settings.mcp.public_base_url is None
+    assert setup.settings.browser.identity_mode == "host"
     assert not setup.paths.config_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("system", "expected"), [("Linux", "linux"), ("Darwin", "macos"), ("Windows", "windows")]
+)
+def test_host_browser_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str, expected: str
+) -> None:
+    """Resolve the configured identity mode using the current host OS."""
+    config = tmp_path / "audre.toml"
+    config.write_text('[browser]\nidentity_mode = "host"\n')
+    settings = TomlLoader().load(config, ApplicationSettings)
+    monkeypatch.setattr("audre.config.settings.platform.system", lambda: system)
+    assert settings.browser.camoufox_os() == expected
+
+
+def test_invalid_browser_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject unsupported configuration and hosts instead of selecting another OS."""
+    config = tmp_path / "audre.toml"
+    config.write_text('[browser]\nidentity_mode = "invalid"\n')
+    with pytest.raises(ConfigurationError, match="browser.identity_mode"):
+        TomlLoader().load(config, ApplicationSettings)
+    monkeypatch.setattr("audre.config.settings.platform.system", lambda: "unsupported")
+    with pytest.raises(ConfigurationError, match="Host browser identity requires"):
+        BrowserSettings().camoufox_os()
 
 
 def test_invalid_xdg_values_ignored(monkeypatch: pytest.MonkeyPatch) -> None:

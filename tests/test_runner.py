@@ -19,6 +19,7 @@ from audre.browser.session import BrowserSession, BrowserWorker
 from audre.config.credentials import Credentials
 from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
+from audre.config.settings import BrowserSettings
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import CollectedRecord, JsonObject, Outcome, Profile, TrackingWindow
@@ -69,10 +70,17 @@ class MemoryWorker(BrowserWorker):
     """Use real leases with a deterministic browser boundary in runner control-flow tests."""
 
     def session(
-        self, directory: Path, pacing: PacingPolicy | None = None, *, headless: bool = True
+        self,
+        directory: Path,
+        pacing: PacingPolicy | None = None,
+        *,
+        headless: bool = True,
+        settings: BrowserSettings | None = None,
     ) -> BrowserSession:
         self.check_owner()
-        browser = MemoryBrowser(self, directory, pacing or PacingPolicy(), headless=headless)
+        browser = MemoryBrowser(
+            self, directory, pacing or PacingPolicy(), headless=headless, settings=settings
+        )
         self._sessions.append(browser)
         return browser
 

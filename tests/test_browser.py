@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import platform
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -142,6 +143,11 @@ def test_real_persistence_ownership_and_readiness(tmp_path: Path, local_page: st
     with BrowserWorker() as worker:
         with worker.session(directory, PacingPolicy("fast")) as browser:
             browser.navigate(local_page)
+            platform_token = {"Linux": "Linux", "Darwin": "Macintosh", "Windows": "Windows"}[
+                platform.system()
+            ]
+            user_agent = browser.evaluate("navigator.userAgent")
+            assert isinstance(user_agent, str) and platform_token in user_agent
             assert not browser.visible("#authenticated")
             browser.wait_visible("#delayed")
             browser.fill("#username", "controlled user")

@@ -16,6 +16,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.responses import ResponseBuffer
+from audre.config.settings import BrowserSettings
 from audre.domain.errors import AudreError
 from audre.storage.locks import FileLease, OwnershipUnavailable
 
@@ -52,11 +53,18 @@ class BrowserWorker:
             raise AudreError("Browser worker is closed")
 
     def session(
-        self, directory: Path, pacing: PacingPolicy | None = None, *, headless: bool = True
+        self,
+        directory: Path,
+        pacing: PacingPolicy | None = None,
+        *,
+        headless: bool = True,
+        settings: BrowserSettings | None = None,
     ) -> BrowserSession:
         """Construct a site session without transferring browser handles to callers."""
         self.check_owner()
-        session = BrowserSession(self, directory, pacing or PacingPolicy(), headless=headless)
+        session = BrowserSession(
+            self, directory, pacing or PacingPolicy(), headless=headless, settings=settings
+        )
         self._sessions.append(session)
         return session
 
@@ -87,12 +95,19 @@ class BrowserSession:
     """Expose paced synchronous operations, never raw browser handles across workers."""
 
     def __init__(
-        self, worker: BrowserWorker, directory: Path, pacing: PacingPolicy, *, headless: bool = True
+        self,
+        worker: BrowserWorker,
+        directory: Path,
+        pacing: PacingPolicy,
+        *,
+        headless: bool = True,
+        settings: BrowserSettings | None = None,
     ) -> None:
         self.worker = worker
         self.directory = directory.resolve()
         self.pacing = pacing
         self.headless = headless
+        self.settings = settings or BrowserSettings()
         self._lease = FileLease(self.directory / ".audre-owner.lock")
         self._context: BrowserContext | None = None
         self._page: Page | None = None
@@ -162,13 +177,15 @@ class BrowserSession:
         )
 
     def _launch(self) -> None:
-        """Retain released Camoufox defaults and host networking; humanize mouse movement only."""
+        """Match the host OS while leaving canvas selection to Camoufox."""
+        identity_os = self.settings.camoufox_os()
         self._context = NewBrowser(
             self.worker.check(),
             persistent_context=True,
             user_data_dir=str(self.directory),
             headless=self.headless,
             humanize=self.pacing.mode == "human",
+            os=identity_os,
         )
         self._context.set_default_timeout(15_000)
         self._context.set_default_navigation_timeout(45_000)

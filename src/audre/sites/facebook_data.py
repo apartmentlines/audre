@@ -1,0 +1,322 @@
+"""Read observed Facebook story/comment fields without retaining transport metadata."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+
+from pydantic import JsonValue
+
+from audre.domain.contracts import JsonObject
+from audre.domain.errors import AudreError, ConfigurationError
+from audre.sites.collection import SourceItem, SourceReference
+
+
+class FacebookTarget:
+    """Canonicalize group and post locations without copying tracking query parameters."""
+
+    hosts = {"facebook.com", "www.facebook.com", "m.facebook.com"}
+
+    def __init__(self, url: str) -> None:
+        location = urlsplit(url)
+        match = re.fullmatch(r"/groups/([A-Za-z0-9_.-]+)/?", location.path)
+        if (
+            location.scheme != "https"
+            or location.hostname not in self.hosts
+            or location.username is not None
+            or location.password is not None
+            or location.port not in {None, 443}
+            or match is None
+        ):
+            raise ConfigurationError("Facebook target must be an HTTPS group URL")
+        self.identifier = match.group(1)
+
+    @property
+    def url(self) -> str:
+        """Use one target representation for entity identity and source provenance."""
+        return f"https://www.facebook.com/groups/{self.identifier}/"
+
+    def post_id(self, url: str) -> str | None:
+        """Accept only a post inside this exact group, never suggested external targets."""
+        location = urlsplit(url)
+        match = re.fullmatch(
+            rf"/groups/{re.escape(self.identifier)}/(?:posts|permalink)/([A-Za-z0-9_-]+)/?",
+            location.path,
+        )
+        if location.scheme == "https" and location.hostname in self.hosts and match:
+            return match.group(1)
+        return None
+
+    def post_url(self, identifier: str) -> str:
+        """Build a bounded source location from a validated source identifier."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
+            raise AudreError("Facebook returned an invalid post identifier")
+        return f"{self.url}posts/{identifier}/"
+
+
+class FacebookData:
+    """Accumulate allowlisted story fields and explicitly related comments for one target."""
+
+    def __init__(self, target: FacebookTarget) -> None:
+        self.target = target
+        self.posts: dict[str, JsonObject] = {}
+        self.comments: dict[str, JsonObject] = {}
+        self.feedback_posts: dict[str, str] = {}
+
+    @staticmethod
+    def objects(value: JsonValue) -> Iterator[JsonObject]:
+        """Traverse bounded source structures, excluding quoted/attached stories."""
+        pending: list[tuple[JsonValue, int]] = [(value, 0)]
+        visited = 0
+        while pending:
+            item, depth = pending.pop()
+            visited += 1
+            if visited > 200_000 or depth > 150:
+                raise AudreError("Facebook source structure exceeds the parsing budget")
+            if isinstance(item, dict):
+                yield item
+                pending.extend(
+                    (child, depth + 1)
+                    for key, child in item.items()
+                    if key not in {"attached_story", "work_reposted_story", "comment_direct_parent"}
+                    and isinstance(child, (dict, list))
+                )
+            elif isinstance(item, list):
+                pending.extend(
+                    (child, depth + 1) for child in item if isinstance(child, (dict, list))
+                )
+
+    @staticmethod
+    def identifier(value: JsonValue | None) -> str | None:
+        """Require actual scalar source IDs instead of synthesizing identity from content."""
+        return value if isinstance(value, str) and value else None
+
+    @staticmethod
+    def object(value: JsonValue | None) -> JsonObject:
+        """Treat unavailable optional source sections as unobserved values."""
+        return value if isinstance(value, dict) else {}
+
+    def ingest(self, text: str) -> None:
+        """Parse JSON or newline-delimited page responses without logging their contents."""
+        source = text.strip().removeprefix("for (;;);").strip()
+        try:
+            packets = [json.loads(source)]
+        except json.JSONDecodeError:
+            try:
+                packets = [json.loads(line) for line in source.splitlines() if line.strip()]
+            except json.JSONDecodeError as exc:
+                raise AudreError("Facebook returned unreadable source data") from exc
+        for packet in packets:
+            self.consume(packet)
+
+    def consume(self, packet: JsonValue) -> None:
+        """Resolve target scope before accepting post content or comment relationships."""
+        if isinstance(packet, dict) and packet.get("errors"):
+            raise AudreError("Facebook source response reported an error")
+        nodes = list(self.objects(packet))
+        for node in nodes:
+            if node.get("__typename") == "Group" and isinstance(node.get("url"), str):
+                identifier = self.identifier(node.get("id"))
+                if identifier and urlsplit(str(node["url"])).path.rstrip("/") == urlsplit(
+                    self.target.url
+                ).path.rstrip("/"):
+                    self.target.identifier = identifier
+        for node in nodes:
+            identifier = self.identifier(node.get("post_id"))
+            permalink = node.get("permalink_url")
+            group = self.object(node.get("target_group")).get("id")
+            if identifier and (
+                (isinstance(permalink, str) and self.target.post_id(permalink) == identifier)
+                or group == self.target.identifier
+            ):
+                self.posts.setdefault(identifier, {"id": identifier, "kind": "post"})
+        for node in nodes:
+            identifier = self.identifier(node.get("post_id"))
+            if identifier in self.posts:
+                self._story(identifier, node)
+        self._comments(packet)
+
+    def _story(self, identifier: str, node: JsonObject) -> None:
+        """Merge explicitly available post fragments without overwriting omitted values."""
+        post = self.posts[identifier]
+        if "message" in node:
+            self._content(post, node["message"])
+        if "creation_time" in node:
+            post["posted_at"] = node["creation_time"]
+        actors = node.get("actors")
+        if isinstance(actors, list) and actors:
+            author = self._author(self.object(actors[0]))
+            if author:
+                post["author"] = self.object(post.get("author")) | author
+        feedback = self.object(node.get("feedback"))
+        feedback_id = self.identifier(feedback.get("id"))
+        if feedback_id:
+            self.feedback_posts[feedback_id] = identifier
+
+    @staticmethod
+    def _content(destination: JsonObject, message: JsonValue) -> None:
+        """Preserve explicit absence while refusing to manufacture text from interface labels."""
+        if isinstance(message, dict) and isinstance(message.get("text"), str):
+            destination["content"] = message["text"]
+        elif message is None:
+            destination["content"] = None
+
+    @staticmethod
+    def _author(author: JsonObject) -> JsonObject:
+        """Copy observed public author fields, dropping query/fragment tracking metadata."""
+        result: JsonObject = {}
+        name = author.get("name")
+        if "name" in author and (name is None or isinstance(name, str)):
+            result["name"] = name
+        url = author.get("url")
+        if url is None and "url" in author:
+            result["url"] = None
+        elif isinstance(url, str):
+            location = urlsplit(url)
+            if location.scheme in {"http", "https"} and location.hostname and not location.username:
+                query = ""
+                identifier = parse_qs(location.query).get("id", [""])[0]
+                if location.path == "/profile.php" and identifier.isdecimal():
+                    query = urlencode({"id": identifier})
+                result["url"] = urlunsplit(
+                    (location.scheme, location.netloc, location.path, query, "")
+                )
+        return result
+
+    def _comments(self, packet: JsonValue) -> None:
+        """Associate comments through containing stories, feedback IDs and explicit parents."""
+        pending: list[tuple[JsonValue, str | None]] = [(packet, None)]
+        while pending:
+            value, inherited = pending.pop()
+            if isinstance(value, list):
+                pending.extend(
+                    (child, inherited) for child in value if isinstance(child, (dict, list))
+                )
+                continue
+            if not isinstance(value, dict):
+                continue
+            current = inherited
+            post_id = self.identifier(value.get("post_id"))
+            if post_id in self.posts:
+                current = post_id
+            opaque = self.identifier(value.get("id"))
+            if opaque in self.feedback_posts:
+                current = self.feedback_posts[opaque]
+            if opaque in self.comments:
+                known_post = str(self.comments[opaque]["post"])
+                if current is not None and current != known_post:
+                    raise AudreError("Facebook comment has conflicting source-post relationships")
+                current = known_post
+            parent = self.object(value.get("comment_direct_parent"))
+            parent_opaque = self.identifier(parent.get("id"))
+            if parent_opaque in self.comments:
+                parent_post = str(self.comments[parent_opaque]["post"])
+                if current is not None and current != parent_post:
+                    raise AudreError("Facebook reply points outside its source post")
+                current = parent_post
+            legacy = self.identifier(value.get("legacy_fbid"))
+            if legacy is not None and not legacy.isdecimal():
+                raise AudreError("Facebook returned an invalid comment identifier")
+            if legacy and opaque and current:
+                self._merge_comment(value, opaque, legacy, current, parent_opaque)
+            pending.extend(
+                (child, current)
+                for key, child in value.items()
+                if key not in {"attached_story", "work_reposted_story", "comment_direct_parent"}
+                and isinstance(child, (dict, list))
+            )
+
+    def _merge_comment(
+        self, value: JsonObject, opaque: str, legacy: str, current: str, parent_opaque: str | None
+    ) -> None:
+        """Merge explicitly observed comment fields after establishing source scope."""
+        comment = self.comments.setdefault(opaque, {"id": legacy, "post": current})
+        if comment["post"] != current:
+            raise AudreError("Facebook comment has conflicting source-post relationships")
+        if "body" in value:
+            self._content(comment, value["body"])
+        if "created_time" in value:
+            comment["posted_at"] = value["created_time"]
+        if "comment_direct_parent" in value:
+            comment["parent"] = parent_opaque
+            comment["parent_known"] = parent_opaque is not None or (
+                value["comment_direct_parent"] is None and value.get("depth") in {None, 0}
+            )
+        if value.get("depth") == 0:
+            if parent_opaque is not None:
+                raise AudreError("Facebook comment has contradictory parent information")
+            comment["parent"] = None
+            comment["parent_known"] = True
+        author = self._author(self.object(value.get("author")))
+        if author:
+            comment["author"] = self.object(comment.get("author")) | author
+
+    @staticmethod
+    def timestamp(value: JsonValue | None) -> datetime | None:
+        """Keep unknown dates unknown; convert only source-supplied numeric Unix times."""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise AudreError("Facebook returned an unsupported source timestamp")
+        try:
+            return datetime.fromtimestamp(value, UTC)
+        except (ValueError, OverflowError, OSError) as exc:
+            raise AudreError("Facebook returned an invalid source timestamp") from exc
+
+    def thread(self, post_id: str, max_comments: int) -> tuple[list[SourceItem], int]:
+        """Return a parent-complete bounded thread and count unavailable/unselected comments."""
+        post = self.posts[post_id]
+        if "content" not in post:
+            raise AudreError("Facebook post text structure was not recognized")
+        items = [self._item(post, "post", None, self.target.post_url(post_id))]
+        emitted: dict[str, SourceReference] = {}
+        pending = {key: value for key, value in self.comments.items() if value["post"] == post_id}
+        while pending and len(items) <= max_comments:
+            ready = [
+                (key, value)
+                for key, value in pending.items()
+                if value.get("parent_known") is True
+                and "content" in value
+                and (value.get("parent") is None or value.get("parent") in emitted)
+            ]
+            if not ready:
+                break
+            for key, value in ready:
+                if len(items) > max_comments:
+                    break
+                parent_id = value.get("parent")
+                parent = (
+                    emitted[str(parent_id)]
+                    if parent_id is not None
+                    else SourceReference(kind="post", id=post_id)
+                )
+                kind = "comment" if parent_id is None else "reply"
+                item = self._item(
+                    value, kind, parent, f"{self.target.post_url(post_id)}?comment_id={value['id']}"
+                )
+                items.append(item)
+                emitted[key] = SourceReference(kind=kind, id=item.id)
+                del pending[key]
+        return items, len(pending)
+
+    def _item(
+        self, values: JsonObject, kind: str, parent: SourceReference | None, url: str
+    ) -> SourceItem:
+        """Keep transport IDs, relationship hints and authentication metadata out of payloads."""
+        payload = {
+            key: value for key, value in values.items() if key in {"id", "content", "author"}
+        }
+        payload["kind"] = kind
+        return SourceItem.model_validate(
+            {
+                "kind": kind,
+                "id": values["id"],
+                "parent": parent,
+                "payload": payload,
+                "url": url,
+                "posted_at": self.timestamp(values.get("posted_at")),
+            }
+        )

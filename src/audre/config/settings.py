@@ -1,0 +1,92 @@
+"""Validate installation settings separately from operation-specific needs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Self
+
+from pydantic import Field, model_validator
+
+from audre.domain.contracts import Contract, ModelSelection
+
+
+class SavedPaths(Contract):
+    """Absolute persisted directory choices, never an installation pointer."""
+
+    data_dir: Path | None = None
+    state_dir: Path | None = None
+    cache_dir: Path | None = None
+
+    @model_validator(mode="after")
+    def absolute_paths(self) -> Self:
+        """Reject relative saved paths whose meaning would depend on cwd."""
+        for name in ("data_dir", "state_dir", "cache_dir"):
+            path = getattr(self, name)
+            if path is not None and not path.is_absolute():
+                raise ValueError(f"{name} must be absolute")
+        return self
+
+
+class DatabaseSettings(Contract):
+    """Optional explicit database URL; otherwise derive SQLite from data_dir."""
+
+    url: str | None = Field(default=None, repr=False, min_length=1)
+
+
+class DiagnosticsSettings(Contract):
+    """Independent age-based retention and opt-in sensitive-content capture."""
+
+    event_retention_days: int = Field(default=30, ge=1)
+    artifact_retention_days: int = Field(default=7, ge=1)
+    delete_events: bool = True
+    delete_artifacts: bool = True
+    screenshots: bool = False
+    snapshots: bool = False
+    traces: bool = False
+
+
+class MCPSettings(Contract):
+    """Local listener defaults; a public origin is required only when serving."""
+
+    listen_address: str = Field(default="127.0.0.1", min_length=1)
+    port: int = Field(default=8000, ge=1, le=65535)
+    public_base_url: str | None = None
+
+
+class ProviderSettings(Contract):
+    """Non-secret transport settings; credentials use fixed environment names."""
+
+    base_url: str | None = None
+    timeout_seconds: float = Field(default=60, gt=0, le=600)
+
+
+class ModelsSettings(ModelSelection):
+    """Global defaults and separately scoped provider transport settings."""
+
+    openai: ProviderSettings = Field(default_factory=ProviderSettings)
+    anthropic: ProviderSettings = Field(default_factory=ProviderSettings)
+    google: ProviderSettings = Field(default_factory=ProviderSettings)
+    openrouter: ProviderSettings = Field(default_factory=ProviderSettings)
+
+
+class ExecutionSettings(Contract):
+    """Bound worker count, replay attempts, server waits and authentication recovery."""
+
+    max_workers: int = Field(default=4, ge=1, le=32)
+    max_attempts: int = Field(default=3, ge=1, le=20)
+    initial_backoff_seconds: float = Field(default=2, gt=0, le=300)
+    max_backoff_seconds: float = Field(default=60, gt=0, le=3600)
+    max_retry_wait_seconds: float = Field(default=300, gt=0, le=86400)
+    jitter_fraction: float = Field(default=0.2, ge=0, le=1)
+    max_auth_recoveries: int = Field(default=2, ge=1, le=10)
+
+
+class ApplicationSettings(Contract):
+    """Installation settings shared by CLI, collection and MCP."""
+
+    paths: SavedPaths = Field(default_factory=SavedPaths)
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    diagnostics: DiagnosticsSettings = Field(default_factory=DiagnosticsSettings)
+    mcp: MCPSettings = Field(default_factory=MCPSettings)
+    models: ModelsSettings = Field(default_factory=ModelsSettings)
+    execution: ExecutionSettings = Field(default_factory=ExecutionSettings)

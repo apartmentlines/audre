@@ -1,0 +1,79 @@
+"""Implement conservative positive login checks and one-shot credential forms."""
+
+from __future__ import annotations
+
+import logging
+from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
+from urllib.parse import urlsplit
+
+from playwright.sync_api import TimeoutError as BrowserTimeout
+
+from audre.domain.contracts import CollectedRecord, JsonObject
+from audre.domain.interfaces import BrowserOperations, StepContext
+
+
+class FormLoginSite(ABC):
+    """Share form handling while leaving site-specific markers in explicit modules."""
+
+    name: str
+    home_url: str
+    login_url: str
+    authenticated_selector: str
+    username_selector: str
+    password_selector: str
+    submit_selector: str
+    challenge_paths: tuple[str, ...] = ()
+
+    @abstractmethod
+    def canonical_target(self, target: str) -> str:
+        """Validate configured collection scope without accessing a website."""
+
+    def authenticated(self, browser: BrowserOperations) -> bool:
+        """Require an account-only marker on the site's origin, never just a missing form."""
+        location = urlsplit(browser.url)
+        expected = urlsplit(self.home_url)
+        if (location.scheme, location.netloc) != (expected.scheme, expected.netloc):
+            browser.navigate(self.home_url)
+            location = urlsplit(browser.url)
+        if (location.scheme, location.netloc) != (expected.scheme, expected.netloc):
+            return False
+        if any(path in location.path for path in self.challenge_paths):
+            return False
+        try:
+            browser.wait_visible(self.authenticated_selector, timeout_ms=3_000)
+        except BrowserTimeout:
+            return False
+        location = urlsplit(browser.url)
+        return (
+            (location.scheme, location.netloc) == (expected.scheme, expected.netloc)
+            and not any(path in location.path for path in self.challenge_paths)
+            and browser.visible(self.authenticated_selector)
+        )
+
+    def open_login(self, browser: BrowserOperations) -> None:
+        """Open the official login flow without needing collection targets."""
+        browser.navigate(self.login_url)
+
+    def login(self, browser: BrowserOperations, credentials: Mapping[str, str]) -> bool:
+        """Submit supported credentials once; challenges/rejections require a person."""
+        if not credentials.get("username") or not credentials.get("password"):
+            return False
+        self.open_login(browser)
+        try:
+            browser.wait_visible(self.username_selector, timeout_ms=5_000)
+            browser.wait_visible(self.password_selector, timeout_ms=5_000)
+            browser.fill(self.username_selector, credentials["username"], paced=True)
+            browser.fill(self.password_selector, credentials["password"], paced=True)
+            browser.click(self.submit_selector)
+            browser.wait_visible(self.authenticated_selector, timeout_ms=10_000)
+        except BrowserTimeout:
+            logging.getLogger(__name__).warning(f"{self.name}: login needs human verification")
+            return False
+        return self.authenticated(browser)
+
+    @abstractmethod
+    def collect(
+        self, target: str, settings: JsonObject, context: StepContext
+    ) -> Sequence[CollectedRecord]:
+        """Collect temporary records using the concrete site's navigation and source mapping."""

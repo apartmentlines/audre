@@ -1,0 +1,45 @@
+# Generic starter entity; target lists belong in the collection plan.
+name = "reddit_subreddits"
+display_name = "Reddit subreddits"
+schema_version = "1"
+tracking_policy = "update"
+
+[identity]
+fields = ["kind", "id"]
+include_target = true
+
+[field_descriptions]
+id = "Source item identifier within the target and item type"
+kind = "Post, comment or reply"
+content = "Observed text; null only when the source explicitly has no accessible text"
+author = "Observed public author details; omitted fields were not collected"
+
+[mappings]
+source_id = "id"
+text = "content"
+
+[payload_schema]
+type = "object"
+required = ["id", "kind", "content"]
+additionalProperties = false
+
+[payload_schema.properties.id]
+type = "string"
+minLength = 1
+
+[payload_schema.properties.kind]
+enum = ["post", "comment", "reply"]
+
+[payload_schema.properties.content]
+type = ["string", "null"]
+
+[payload_schema.properties.author]
+type = "object"
+additionalProperties = false
+
+[payload_schema.properties.author.properties.name]
+type = ["string", "null"]
+
+[payload_schema.properties.author.properties.url]
+type = ["string", "null"]
+

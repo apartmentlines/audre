@@ -1,0 +1,333 @@
+"""Portable relational metadata, publication, audit and authentication tables."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.engine import Dialect
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.types import TypeDecorator
+
+from audre.domain.contracts import JsonObject
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """Normalize aware instants and restore UTC after SQLite's naive decoding."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        """Reject ambiguous local times before any database write."""
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("database timestamps must be timezone-aware")
+        return value.astimezone(UTC)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        """Return UTC-aware values consistently across database drivers."""
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+class Base(DeclarativeBase):
+    """Declarative base with stable names for portable migration constraints."""
+
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(table_name)s_%(column_0_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+
+
+class EntityRow(Base):
+    """A configured data namespace, usable for grants before collection."""
+
+    __tablename__ = "entities"
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+
+
+class EntitySchemaRow(Base):
+    """Immutable schema/meaning snapshot for interpreting a record version."""
+
+    __tablename__ = "entity_schemas"
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+    version: Mapped[str] = mapped_column(String(100), primary_key=True)
+    definition: Mapped[JsonObject] = mapped_column(JSON)
+    definition_digest: Mapped[str] = mapped_column(String(64))
+
+
+class PublicationRow(Base):
+    """Permanent provenance independent of expiring diagnostic run/attempt rows."""
+
+    __tablename__ = "publications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(String(36), index=True)
+    attempt_id: Mapped[str] = mapped_column(String(36), unique=True)
+    profile: Mapped[str] = mapped_column(String(100), index=True)
+    plan: Mapped[str] = mapped_column(String(100))
+    published_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class TargetResolutionRow(Base):
+    """Committed target aliases; never execution position or uncommitted traversal state."""
+
+    __tablename__ = "target_resolutions"
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+    requested_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    requested: Mapped[str] = mapped_column(Text)
+    resolved: Mapped[str] = mapped_column(Text)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+
+
+class RecordRow(Base):
+    """One generic source item with entity-local identity and parent constraints."""
+
+    __tablename__ = "records"
+    __table_args__ = (
+        UniqueConstraint("entity", "identity_digest", name="uq_record_identity"),
+        UniqueConstraint("entity", "id", name="uq_record_entity_id"),
+        ForeignKeyConstraint(
+            ["entity", "schema_version"], ["entity_schemas.entity", "entity_schemas.version"]
+        ),
+        ForeignKeyConstraint(["entity", "parent_id"], ["records.entity", "records.id"]),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="not_self_parent"),
+        Index("ix_record_entity_parent", "entity", "parent_id"),
+        Index("ix_record_entity_source_time", "entity", "source_posted_at", "id"),
+        Index("ix_record_entity_first_time", "entity", "first_published_at", "id"),
+        Index("ix_record_entity_changed_time", "entity", "content_changed_at", "id"),
+        {"sqlite_autoincrement": True},
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity: Mapped[str] = mapped_column(String(100))
+    identity_digest: Mapped[str] = mapped_column(String(64))
+    source_identity: Mapped[str] = mapped_column(Text)
+    parent_id: Mapped[int | None] = mapped_column(Integer)
+    source_parent_identity: Mapped[str | None] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    source_posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    source_modified_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    first_published_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    content_changed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    schema_version: Mapped[str] = mapped_column(String(100))
+    payload: Mapped[JsonObject] = mapped_column(JSON)
+    first_publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+    last_publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+
+
+class RecordObservationRow(Base):
+    """Permanent collection provenance, including recollection by other profiles."""
+
+    __tablename__ = "record_observations"
+    record_id: Mapped[int] = mapped_column(ForeignKey("records.id"), primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"), primary_key=True)
+    source_posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    first_published_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    content_changed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    first_seen: Mapped[bool] = mapped_column(Boolean)
+    content_changed: Mapped[bool] = mapped_column(Boolean)
+
+
+class RevisionRow(Base):
+    """Previous record content retained by version policy, outside audit retention."""
+
+    __tablename__ = "record_revisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["entity", "schema_version"], ["entity_schemas.entity", "entity_schemas.version"]
+        ),
+        ForeignKeyConstraint(["entity", "record_id"], ["records.entity", "records.id"]),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    record_id: Mapped[int] = mapped_column(Integer, index=True)
+    entity: Mapped[str] = mapped_column(String(100))
+    schema_version: Mapped[str] = mapped_column(String(100))
+    snapshot: Mapped[JsonObject] = mapped_column(JSON)
+    replaced_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+
+
+class RunRow(Base):
+    """Expirable profile-run audit state, never durable execution state."""
+
+    __tablename__ = "runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile: Mapped[str] = mapped_column(String(100), index=True)
+    config_reference: Mapped[str] = mapped_column(Text)
+    owner_pid: Mapped[int] = mapped_column(Integer)
+    owner_host: Mapped[str] = mapped_column(String(255))
+    owner_token: Mapped[str] = mapped_column(String(100))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    outcome: Mapped[str] = mapped_column(String(30))
+
+
+class AttemptRow(Base):
+    """One plan's audit status inside a profile run."""
+
+    __tablename__ = "attempts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    plan: Mapped[str] = mapped_column(String(100))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    outcome: Mapped[str] = mapped_column(String(30))
+
+
+class AttemptEntityRow(Base):
+    """Explicit authorization scope for a plan attempt."""
+
+    __tablename__ = "attempt_entities"
+    attempt_id: Mapped[str] = mapped_column(
+        ForeignKey("attempts.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+
+
+class EventRow(Base):
+    """Sanitized historical diagnostics committed independently of publication."""
+
+    __tablename__ = "events"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    occurred_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("runs.id", ondelete="SET NULL"), index=True
+    )
+    attempt_id: Mapped[str | None] = mapped_column(ForeignKey("attempts.id", ondelete="SET NULL"))
+    profile: Mapped[str | None] = mapped_column(String(100), index=True)
+    plan: Mapped[str | None] = mapped_column(String(100))
+    step: Mapped[str | None] = mapped_column(String(100))
+    site: Mapped[str | None] = mapped_column(String(100))
+    severity: Mapped[str] = mapped_column(String(10), index=True)
+    category: Mapped[str | None] = mapped_column(String(40))
+    operation: Mapped[str] = mapped_column(String(255))
+    message: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[str | None] = mapped_column(String(30))
+    retry_number: Mapped[int | None] = mapped_column(Integer)
+    next_retry_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    details: Mapped[JsonObject] = mapped_column(JSON)
+
+
+class EventEntityRow(Base):
+    """Entity-scoped event details, filterable before exposing remote summaries."""
+
+    __tablename__ = "event_entities"
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("events.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+    details: Mapped[JsonObject] = mapped_column(JSON)
+
+
+class ArtifactRow(Base):
+    """Managed evidence metadata surviving file expiry until audit cleanup."""
+
+    __tablename__ = "artifacts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id", ondelete="SET NULL"))
+    run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    relative_path: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    availability: Mapped[str] = mapped_column(String(20))
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class UserRow(Base):
+    """Stable local account subject and credential revocation generation."""
+
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    username: Mapped[str] = mapped_column(String(100), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    credential_version: Mapped[int] = mapped_column(Integer, default=1)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class GrantRow(Base):
+    """Explicit entity grants; deleting accounts never deletes entity content."""
+
+    __tablename__ = "user_grants"
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+
+
+class OAuthClientRow(Base):
+    """Persist OAuth registration metadata and a client-secret hash where used."""
+
+    __tablename__ = "oauth_clients"
+    client_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    client_secret_hash: Mapped[str | None] = mapped_column(Text)
+    client_metadata: Mapped[JsonObject] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime())
+
+
+class OAuthCodeRow(Base):
+    """One-use authorization codes stored by digest for Authlib grant handling."""
+
+    __tablename__ = "oauth_codes"
+    code_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE")
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    redirect_uri: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    code_challenge_method: Mapped[str] = mapped_column(String(10))
+    resource: Mapped[str] = mapped_column(Text)
+    credential_version: Mapped[int] = mapped_column(Integer)
+
+
+class OAuthTokenRow(Base):
+    """Opaque token digests with resource binding, expiry and revocation state."""
+
+    __tablename__ = "oauth_tokens"
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("oauth_clients.client_id", ondelete="CASCADE")
+    )
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(Text)
+    issuer: Mapped[str] = mapped_column(Text)
+    resource: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    credential_version: Mapped[int] = mapped_column(Integer)
+
+
+class ServiceSecretRow(Base):
+    """Service-owned signing/session material protected by installation access."""
+
+    __tablename__ = "service_secrets"
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)

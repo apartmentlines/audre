@@ -1,0 +1,133 @@
+# Configuration contracts
+
+Names use lowercase letters, digits, underscores and hyphens, beginning with a
+letter (up to 100 characters). Profiles, plans and entities resolve to
+`<config-dir>/<category>/<name>.toml`; path syntax and escaping symlinks are
+rejected. Declared names must match filename stems. Unknown fields are rejected.
+Errors identify the file and field without echoing invalid input values.
+
+`PathResolver` first selects configuration from `--config-dir` or platformdirs.
+For data/state/cache, precedence is an explicit invocation path, then
+`[paths].data_dir/state_dir/cache_dir`, then platformdirs defaults. Saved paths
+are absolute. Runtime resolution creates no files and never rewrites settings.
+Initialization persists resolved paths and creates the setup.
+The selected platformdirs release ignores relative/empty XDG values itself.
+Native macOS/Windows path behavior is delegated to platformdirs; this development
+environment has only verified Linux execution.
+
+The application tables are `paths`, `database`, `diagnostics`, `mcp`, `models`, and `execution`.
+`database.url` is optional; absent it, SQLite is derived from the current data
+directory. URLs do not migrate data. Diagnostic fields are
+`event_retention_days=30`, `artifact_retention_days=7`, `delete_events=true`,
+`delete_artifacts=true`, and opt-in `screenshots`, `snapshots`, `traces` (false).
+MCP defaults to `listen_address="127.0.0.1"`, `port=8000`, with no
+`public_base_url`. Its required public-origin validation belongs to serving.
+
+Global `models.provider` and `models.model` are absent until configured.
+Each step inherits those fields separately and can override either, for Python
+and AI steps alike. Merely selecting a provider does not require credentials.
+Provider tables (`models.openai`, `models.anthropic`, `models.google`,
+`models.openrouter`) accept a non-secret `base_url` and `timeout_seconds` (60).
+
+Fixed credential names for generated documentation and runtime adapters:
+
+| Component | Variables |
+| --- | --- |
+| Facebook | `AUDRE_FACEBOOK_USERNAME`, `AUDRE_FACEBOOK_PASSWORD` |
+| Reddit | `AUDRE_REDDIT_USERNAME`, `AUDRE_REDDIT_PASSWORD` |
+| OpenAI | `OPENAI_API_KEY` |
+| Anthropic | `ANTHROPIC_API_KEY` |
+| Google Gemini | `GOOGLE_API_KEY` |
+| OpenRouter | `OPENROUTER_API_KEY` |
+
+Each command reads only the optional `<config-dir>/.env`, or the explicit
+`--env-file` replacing it. An explicit relative file resolves from invocation
+cwd. Existing environment values win, including explicit empty strings.
+Dotenv quoting is supported, variable interpolation is disabled, and file-loaded
+values never enter `os.environ`. Profiles neither map variable names nor select
+credential files. Missing optional credentials are checked only by consumers.
+
+Profile defaults remain sequential, human-paced, headless. Invocation overrides
+return a new effective profile; they never write the source TOML. Command flags
+overlay shell launch defaults for that command only.
+
+Entity definitions use `name`, `display_name`, optional `parent`, `schema_version`
+(default `"1"`), `payload_schema` or a registered `schema_ref`, `identity`,
+`field_descriptions`, `mappings`, `tracking_policy` (default `"update"`), and an
+optional `base_url`. Payload schemas use JSON Schema 2020-12 and document-local
+references; validation never retrieves remote schemas. Registered schema rules
+remain explicit Python registrations.
+
+Single-parent inheritance merges `field_descriptions` and `mappings` by name.
+Other explicitly supplied values replace the inherited value; schema and identity
+definitions replace in full. Omission inherits. `clear = ["base_url"]` removes an
+inherited optional URL; `field_descriptions` and `mappings` may likewise be cleared
+in full. Setting and clearing the same field is rejected. Required schema/identity
+definitions cannot be cleared. Missing parents and cycles fail before execution.
+An entity's namespace remains its own name regardless of inherited identity rules.
+
+Identity definitions select either `fields = ["kind", "id"]` (dotted fields are
+supported) or a registered `rule`, with optional `include_target = true` when IDs
+repeat across targets. Composite identities encode scalar types and component
+boundaries as JSON, avoiding concatenation collisions. Include the record type in
+the fields when a source reuses IDs across types.
+
+Creation validates the full payload without inserting schema defaults. Updates
+merge with the current stored values before validating: omitted keys survive,
+nonempty nested objects merge recursively, explicit empty objects clear that
+object, and arrays/scalars/null replace their previous values. Clearing succeeds
+only when the resulting payload satisfies the schema. No-op merged values do not
+imply a content revision. The publication service compares these values under
+entity write ownership.
+
+Each stored record identifies its entity and schema version. A version's schema
+and field meanings must be retained as an immutable snapshot by storage; a changed
+definition requires a new version to preserve interpretation of older records.
+Queries return these definitions once per relevant `(entity, schema_version)`.
+
+Implemented commands include `init`, `login`, `validate`, `run`, `status`, `logs`,
+`diagnostics export`, and `users add/list/passwd/delete/grant/revoke`. They share
+commands with the `audre` interactive shell, alongside `help` and `exit`.
+MCP serving integration is pending. The shared cmd2
+grammar accepts directory/env/debug flags after command arguments; flags supplied
+when launching the shell provide defaults for subsequent commands. `--non-interactive`
+prohibits prompts, and opening an interactive shell requires a terminal.
+
+`init` creates seven configuration files with mode 0600 in private application
+directories and a migrated SQLite database (or upgrades the explicitly configured
+database). Existing files are preserved, including edited profiles, secrets and
+the selected database URL. Rerunning with only a custom `--config-dir` finds the
+saved paths. It never creates users, grants, real targets or collection jobs.
+
+`login default facebook` and `login default reddit` require a real terminal and
+open standalone Camoufox directly at the site's login page. Complete login, SSO,
+2FA and other challenges privately, then close the browser window normally.
+AUDRE verifies the saved session headlessly after the browser exits; no terminal
+confirmation or login-mode flag is needed. Manual login never submits credentials
+from the environment or dotenv file. Automatic run recovery retains its separate
+one-shot credential attempt.
+
+The storage lease stays held through manual login and headless verification.
+Success saves the session under `<state-dir>/browsers/<profile>/<site>`; a failed
+verification retains that data and reports an unverified result. Missing plans
+or targets do not prevent login. Concurrent owners of the same storage directory
+are rejected. No page snapshots or login input values are stored in diagnostics.
+Authentication interruptions remain warnings, with separate recovery events.
+Site selectors target the English interfaces. Live session evidence and remaining
+checkpoint requirements are in [checkpoint A](developer-checkpoint-a.md).
+
+Use `--json` for a single result envelope:
+`{"schema_version": 1, "status": "success", "data": {...}}`.
+Initialization data reports resolved paths, created/preserved files, migration
+completion and remaining configuration steps. Command errors use a non-success
+status and a safe `data.message`. Help is text. Exit codes are 0 for success/help, 1 for runtime failure, 2 for invalid
+configuration/usage or unavailable interaction, 3 for login deferral/unverified
+login, 4 for unavailable ownership, and 130 for cancellation or declined deletion.
+Run results retain each plan attempt and publication summary.
+
+Starter plans currently declare conservative first-run bounds (seven-day lookback,
+24-hour overlap, at most 20 posts per target, 50 comments per post, five scrolls
+and five older posts to revisit). They reference executable registered Python collection steps and require no
+model credentials. Bounded observations do not establish complete feed coverage.
+See [collection.md](collection.md), [pipelines.md](pipelines.md) and
+[runs.md](runs.md) for extraction, composition and retry settings.

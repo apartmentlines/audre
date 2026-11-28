@@ -1,0 +1,52 @@
+"""Normalize service failures without conflating login warnings with errors."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class ErrorCategory(StrEnum):
+    """Stable categories for adapter outcomes and persistent diagnostics."""
+
+    CONFIGURATION = "configuration"
+    TRANSIENT = "transient"
+    EXHAUSTED = "exhausted_retries"
+    HARD = "hard_failure"
+    AUTHENTICATION = "authentication_warning"
+    CANCELLATION = "cancellation"
+
+
+class AudreError(Exception):
+    """A normalized error with a safe public description.
+
+    :param message: Credential-free explanation suitable for the caller.
+    :param category: Failure or interruption classification.
+    :param retry_after: Optional server-requested delay in seconds.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        category: ErrorCategory = ErrorCategory.HARD,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        if retry_after is not None and retry_after < 0:
+            raise ValueError("retry_after must be nonnegative")
+        self.category = category
+        self.retry_after = retry_after
+
+
+class ConfigurationError(AudreError):
+    """Configuration rejection before execution begins."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, ErrorCategory.CONFIGURATION)
+
+
+class AuthenticationRequired(AudreError):
+    """Recoverable login interruption, counted as a warning."""
+
+    def __init__(self, message: str, *, site: str | None = None) -> None:
+        super().__init__(message, ErrorCategory.AUTHENTICATION)
+        self.site = site

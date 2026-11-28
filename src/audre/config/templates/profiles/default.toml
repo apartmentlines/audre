@@ -1,0 +1,5 @@
+name = "default"
+plans = ["collect_facebook", "collect_reddit"]
+execution_mode = "sequential"
+pacing = "human"
+headless = true

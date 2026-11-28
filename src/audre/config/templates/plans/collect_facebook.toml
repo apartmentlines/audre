@@ -1,0 +1,23 @@
+# Starter example: configure accessible Facebook group URLs before collection.
+name = "collect_facebook"
+sites = ["facebook"]
+entities = ["facebook_groups"]
+targets = []
+requires_targets = true
+
+[[steps]]
+id = "collect"
+kind = "python"
+implementation = "facebook_collect"
+input_schema = "collection_request"
+output_schema = "collected_records"
+inputs = { targets = "$plan.targets", entity = "facebook_groups" }
+
+[steps.settings]
+initial_lookback_days = 7
+timestamp_overlap_hours = 24
+max_posts_per_target = 20
+max_comments_per_post = 50
+max_scrolls_per_target = 5
+max_expansions_per_post = 20
+revisit_older_posts = 5

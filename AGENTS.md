@@ -5,3 +5,7 @@ This is a greenfield project, backward compatibility considerations are unnecess
 ## File change rules
 
 Staging file changes into the git index is *exclusively* a developer operation -- why? Because the developer must review your changes, and you may edit files that already have staged changes (incremental fix staging), and this allows the developer to review just the most recent changes, then stage them.
+
+## Python environment
+
+Your current Python environment should already contain audry installed as an editable package. If it does not, then stop work and ask the developer to fix the issue -- this is the primary environment that you run tests/linting/formatting in -- only create another environment if a task or operation requires an isolated Python environment.

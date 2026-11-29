@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
+from collections.abc import Callable
+from typing import NoReturn, TypedDict
 
-from cmd2 import Cmd2ArgumentParser
+from cmd2 import Cmd, Cmd2ArgumentParser, Completions
 
 from audre.config.paths import DirectoryOverrides
 from audre.domain.errors import ConfigurationError
+
+
+def directory_complete(app: Cmd, text: str, line: str, begidx: int, endidx: int) -> Completions:
+    """Complete directory arguments without offering ordinary files."""
+    return app.path_complete(text, line, begidx, endidx, path_filter=os.path.isdir)
+
+
+class CompletionOptions(TypedDict, total=False):
+    """Attach cmd2 completion only to parsers that support it."""
+
+    completer: Callable[..., Completions]
 
 
 class CommandParser(Cmd2ArgumentParser):
@@ -30,12 +43,23 @@ class CommonOptions:
     def add(parser: argparse.ArgumentParser) -> None:
         """Append logically grouped common options to an argparse parser."""
         paths = parser.add_argument_group("installation directories")
+        directory_options: CompletionOptions = (
+            {"completer": directory_complete} if isinstance(parser, Cmd2ArgumentParser) else {}
+        )
+        file_options: CompletionOptions = (
+            {"completer": Cmd.path_complete} if isinstance(parser, Cmd2ArgumentParser) else {}
+        )
         for name in ("config", "data", "state", "cache"):
             paths.add_argument(
-                f"--{name}-dir", type=Path, help=f"Select the complete {name} directory"
+                f"--{name}-dir",
+                type=Path,
+                help=f"Select the complete {name} directory",
+                **directory_options,
             )
         runtime = parser.add_argument_group("invocation")
-        runtime.add_argument("--env-file", type=Path, help="Read credentials from this file only")
+        runtime.add_argument(
+            "--env-file", type=Path, help="Read credentials from this file only", **file_options
+        )
         runtime.add_argument(
             "--non-interactive", action="store_true", default=None, help="Prohibit prompts"
         )

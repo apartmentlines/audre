@@ -11,8 +11,8 @@ from pydantic import ValidationError
 from cmd2 import Choices
 
 from audre.cli.options import CommandParser, CommonOptions, InvocationOptions
-from audre.domain.contracts import JsonObject
-from audre.domain.errors import ConfigurationError
+from audre.domain.contracts import JsonObject, Outcome
+from audre.domain.errors import ConfigurationError, ErrorCategory
 from audre.domain.event_queries import LocalEventQuery
 from audre.domain.severity import Severity
 
@@ -59,10 +59,10 @@ class LogArguments:
     def parser(
         cls,
         *,
-        entity_provider: Callable[..., Choices] | None = None,
-        profile_provider: Callable[..., Choices] | None = None,
+        providers: dict[str, Callable[..., Choices]] | None = None,
     ) -> CommandParser:
         """Expose bounded history, blocking follow and interactive view management."""
+        providers = providers or {}
         parser = CommandParser(
             description="Read event history or follow committed events; REPL supports stop/refine. JSON emits flushed versioned NDJSON event/checkpoint/notice/end records; repeat filters with saved cursors. Limit controls batch size, not total output."
         )
@@ -73,19 +73,27 @@ class LogArguments:
             default="show",
             help="View action (default: %(default)s)",
         )
-        parser.add_argument("--run", type=UUID, help="Select one profile run")
-        parser.add_argument("--attempt", type=UUID, help="Select one plan attempt")
+        parser.add_argument(
+            "--run", type=UUID, choices_provider=providers.get("run"), help="Select one profile run"
+        )
+        parser.add_argument(
+            "--attempt",
+            type=UUID,
+            choices_provider=providers.get("attempt"),
+            help="Select one plan attempt",
+        )
         for flag in cls.arrays:
-            provider = (
-                entity_provider
-                if flag == "entity"
-                else profile_provider if flag == "profile" else None
+            choices = (
+                tuple(item.value for item in ErrorCategory)
+                if flag == "category"
+                else tuple(item.value for item in Outcome) if flag == "outcome" else None
             )
             parser.add_argument(
                 f"--{flag}",
                 action="append",
                 help=f"Match {flag}; repeat for alternatives",
-                choices_provider=provider,
+                choices_provider=providers.get(flag),
+                choices=choices,
             )
         parser.add_argument(
             "--severity",

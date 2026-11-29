@@ -10,6 +10,7 @@ from cmd2 import Choices
 
 from audre.cli.options import CommandParser, CommonOptions
 from audre.cli.log_arguments import LogArguments
+from audre.domain.contracts import Outcome
 
 if TYPE_CHECKING:
     from audre.cli.shell import AudreShell
@@ -30,9 +31,54 @@ def user_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
     return app.completion_names("users", arg_tokens)
 
 
+def historical_profile_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Include retained profiles in observation commands."""
+    return app.completion_names("profiles", arg_tokens, historical=True)
+
+
+def historical_entity_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Include retained entities in observation commands."""
+    return app.completion_names("entities", arg_tokens, historical=True)
+
+
+def plan_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Complete plans selected by configuration or retained execution."""
+    return app.completion_names("plans", arg_tokens, historical=True)
+
+
+def site_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer registered login sites independently of configured collection plans."""
+    return app.completion_names("sites", {})
+
+
+def historical_site_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Complete sites narrowed by the selected execution filters."""
+    return app.completion_names("sites", arg_tokens, historical=True)
+
+
+def run_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer recent run IDs annotated with profile, outcome and start time."""
+    return app.completion_names("runs", arg_tokens, historical=True)
+
+
+def attempt_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer recent attempts narrowed to the selected run and filters."""
+    return app.completion_names("attempts", arg_tokens, historical=True)
+
+
+def step_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer configured and recorded step IDs."""
+    return app.completion_names("steps", arg_tokens, historical=True)
+
+
+def operation_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer recent recorded operation names."""
+    return app.completion_names("operations", arg_tokens, historical=True)
+
+
 def profile_parser() -> CommandParser:
     """Describe validation and runtime overrides using one source of profile options."""
-    parser = CommandParser(description="Validate or run the selected profile")
+    parser = CommandParser(description="Run the selected profile and its selected plans")
     parser.add_argument("profile", choices_provider=profile_choices, help="Configured profile name")
     parser.add_argument(
         "--headed", action="store_true", help="Use visible browsers for this invocation"
@@ -45,23 +91,75 @@ def profile_parser() -> CommandParser:
     return parser
 
 
+def validate_parser() -> CommandParser:
+    """Share overrides while describing preflight independently of execution."""
+    parser = profile_parser()
+    parser.description = (
+        "Validate the selected profile and its selected plans without executing them. "
+        "Overrides select the invocation to validate. Session and service availability are not tested."
+    )
+    return parser
+
+
+def edit_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Discover editable user files even when application TOML is invalid."""
+    return app.edit_choices(arg_tokens)
+
+
+def edit_parser() -> CommandParser:
+    """Open only files belonging to the selected Audre installation."""
+    parser = CommandParser(description="Edit an Audre user configuration file")
+    parser.add_argument(
+        "file",
+        choices_provider=edit_choices,
+        help="audre.toml, profiles/NAME.toml, plans/NAME.toml, entities/NAME.toml, .env or .env.example",
+    )
+    parser.add_argument(
+        "--editor",
+        help="Editor command with arguments; overrides VISUAL and EDITOR (e.g. 'code --wait')",
+    )
+    CommonOptions.add(parser)
+    return parser
+
+
+def history_parser() -> CommandParser:
+    """Keep history inspection independent of script execution."""
+    parser = CommandParser(description="Show command history; use arrow keys to recall a command")
+    parser.add_argument("--clear", action="store_true", help="Clear saved and current history")
+    return parser
+
+
 def status_parser() -> CommandParser:
     """Describe current execution filters separately from event history selection."""
     parser = CommandParser(
         description="Inspect current execution state; time bounds apply to run start"
     )
-    parser.add_argument("--run", type=UUID, help="Profile run ID")
-    parser.add_argument("--attempt", type=UUID, help="Plan attempt ID")
+    parser.add_argument(
+        "--run", type=UUID, choices_provider=run_choices, help="Profile run ID; shows details"
+    )
+    parser.add_argument(
+        "--attempt",
+        type=UUID,
+        choices_provider=attempt_choices,
+        help="Plan attempt ID; shows details",
+    )
     parser.add_argument(
         "--entity",
         action="append",
         default=[],
-        choices_provider=entity_choices,
+        choices_provider=historical_entity_choices,
         help="Filter by entity; repeat for several",
     )
-    parser.add_argument("--profile", action="append", default=[], choices_provider=profile_choices)
-    for name in ("plan", "site", "outcome"):
-        parser.add_argument(f"--{name}", action="append", default=[])
+    parser.add_argument(
+        "--profile", action="append", default=[], choices_provider=historical_profile_choices
+    )
+    parser.add_argument("--plan", action="append", default=[], choices_provider=plan_choices)
+    parser.add_argument(
+        "--site", action="append", default=[], choices_provider=historical_site_choices
+    )
+    parser.add_argument(
+        "--outcome", action="append", default=[], choices=tuple(item.value for item in Outcome)
+    )
     parser.add_argument(
         "--since", type=datetime.fromisoformat, help="Inclusive ISO timestamp with timezone"
     )
@@ -77,15 +175,26 @@ def status_parser() -> CommandParser:
 
 def logs_parser() -> CommandParser:
     """Build event inspection arguments through cmd2's zero-argument parser factory."""
-    return LogArguments.parser(entity_provider=entity_choices, profile_provider=profile_choices)
+    return LogArguments.parser(
+        providers={
+            "entity": historical_entity_choices,
+            "profile": historical_profile_choices,
+            "plan": plan_choices,
+            "site": historical_site_choices,
+            "step": step_choices,
+            "operation": operation_choices,
+            "run": run_choices,
+            "attempt": attempt_choices,
+        }
+    )
 
 
 def export_parser() -> CommandParser:
     """Expose local export without accepting arbitrary source directories or credentials."""
     parser = CommandParser(description="Export a private local diagnostic bundle")
-    subcommands = parser.add_subparsers(dest="operation", required=True)
+    subcommands = parser.add_subparsers(dest="action", required=True)
     export = subcommands.add_parser("export", help="Bundle one run's summary, logs and evidence")
-    export.add_argument("run_id", type=UUID)
+    export.add_argument("run_id", type=UUID, choices_provider=run_choices)
     CommonOptions.add(export)
     return parser
 

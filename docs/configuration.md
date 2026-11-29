@@ -187,12 +187,32 @@ and field meanings must be retained as an immutable snapshot by storage; a chang
 definition requires a new version to preserve interpretation of older records.
 Queries return these definitions once per relevant `(entity, schema_version)`.
 
-Implemented commands include `init`, `login`, `validate`, `run`, `status`, `logs`,
+Implemented commands include `init`, `edit`, `login`, `validate`, `run`, `status`, `logs`,
 `diagnostics export`, `mcp serve`, `web serve`, and `users add/list/passwd/delete/grant/revoke`. They share
 commands with the `audre` interactive shell, alongside `help` and `exit`.
 The shared cmd2 grammar accepts directory/env/debug flags after command arguments; flags supplied
 when launching the shell provide defaults for subsequent commands. `--non-interactive`
 prohibits prompts, and opening an interactive shell requires a terminal.
+
+`edit FILE` completes user files relative to the selected configuration directory:
+`audre.toml`, `profiles/*.toml`, `plans/*.toml`, `entities/*.toml`, `.env.example`,
+and `.env`. The `.env` choice refers to `--env-file` when supplied, including a
+shell-launch default. A missing credential file is created with mode 0600;
+other files must already exist. Arbitrary repository files are not edit targets.
+Neither discovery nor editing requires valid TOML, initialized storage, or valid
+credentials, so `audre edit audre.toml` can repair invalid configuration.
+
+Editor precedence is `--editor`, the REPL's `set editor` override, `VISUAL`,
+`EDITOR`, then an available `nano` or `vi`. Editor commands can include arguments,
+for example `--editor 'code --wait'`. Use the editor's wait option when needed.
+The resolved file path is printed before launching, arguments are passed literally
+without shell expansion, and editor failures return a nonzero exit status.
+`--non-interactive` rejects editing.
+
+`validate PROFILE` performs preflight checks on the selected profile and its plans.
+Its override flags select the effective configuration to validate. It does not
+execute plans, open browsers, generate model responses, or test login sessions
+and service availability. `run PROFILE` executes the selected plans.
 
 `init` creates seven configuration files with mode 0600 in private application
 directories and a migrated SQLite database (or upgrades the explicitly configured

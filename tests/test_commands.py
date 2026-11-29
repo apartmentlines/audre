@@ -6,6 +6,7 @@ import io
 import json
 import subprocess
 import sys
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,11 @@ from typing import Any
 import pytest
 
 from audre.cli.options import InvocationOptions
+from audre.cli.editor import ConfigurationEditor
 from audre.cli.parsers import entity_choices, user_choices
 from audre.cli.shell import AudreShell
 from audre.config.credentials import Credentials
-from audre.config.paths import Setup
+from audre.config.paths import DirectoryOverrides, Setup
 from audre.diagnostics.events import EventWriter
 from audre.plans.runner import RunService
 from audre.storage.locks import Ownership
@@ -53,6 +55,11 @@ class CommandFixture:
         self.output.truncate()
         self.shell.onecmd_plus_hooks(command)
         return [json.loads(line) for line in self.output.getvalue().splitlines()]
+
+    def complete(self, line: str) -> tuple[str, ...]:
+        """Exercise the actual cmd2 parser/completer wiring for one input line."""
+        start = line.rfind(" ") + 1
+        return self.shell.complete(line[start:], line, start, len(line)).to_strings()
 
 
 @pytest.fixture
@@ -192,6 +199,7 @@ def test_completion_respects_per_command_setup_and_current_accounts(
     commands.shell.stdin = io.StringIO("fixture-password\n")
     commands.command("users add alice --password-stdin")
     assert user_choices(commands.shell, {}).to_strings() == ("alice",)
+    assert commands.complete("users grant ") == ("alice",)
     assert set(entity_choices(commands.shell, {}).to_strings()) == {
         "facebook_groups",
         "reddit_subreddits",
@@ -234,3 +242,209 @@ def test_real_direct_account_and_diagnostic_commands_with_custom_config(tmp_path
             [*command, name, "--help"], capture_output=True, text=True, check=False
         )
         assert help_result.returncode == 0 and help_result.stdout
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["alias", "macro", "shortcuts", "run_script", "run_pyscript", "shell", "_relative_run_script"],
+)
+def test_removed_commands_are_unknown_and_absent_from_help(
+    commands: CommandFixture, command: str
+) -> None:
+    """A removed command cannot dispatch or appear in command completion/help."""
+    assert command not in commands.shell.get_all_commands()
+    assert commands.command(f"{command} ignored")["status"] == "configuration"
+    assert commands.shell.command_status == 2
+    assert commands.shell.statement_parser.shortcuts == (("?", "help"),)
+
+
+def test_help_and_history_remain_focused(commands: CommandFixture) -> None:
+    """Help describes validation precisely and history cannot invoke a script editor."""
+    commands.shell.onecmd_plus_hooks("?validate")
+    assert "without executing" in commands.output.getvalue()
+    assert "Validate or run" not in commands.output.getvalue()
+    assert commands.command("history --edit")["status"] == "configuration"
+    commands.shell.onecmd_plus_hooks("history --clear")
+    assert not commands.shell.history
+
+
+def test_editor_resolves_user_files_even_with_broken_config(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Editing must repair bad TOML, honor installation/env overrides and pass literal paths."""
+    root = tmp_path / "custom config"
+    (root / "profiles").mkdir(parents=True)
+    (root / "audre.toml").write_text("[broken")
+    (root / "profiles" / "special.toml").write_text("broken too")
+    env = tmp_path / "private credentials.env"
+    commands.shell.defaults = InvocationOptions(
+        machine=True,
+        directories=DirectoryOverrides(config_dir=root),
+        env_file=env,
+    )
+    assert "profiles/special.toml" in commands.complete("edit profiles/")
+    assert "pyproject.toml" not in commands.complete("edit ")
+    launches: list[list[str]] = []
+
+    def launch(args: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        launches.append(args)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr("audre.cli.editor.subprocess.run", launch)
+    monkeypatch.setenv("VISUAL", "visual-editor --wait")
+    monkeypatch.setenv("EDITOR", "other-editor")
+    assert commands.command("edit audre.toml")["status"] == "success"
+    assert launches[-1] == ["visual-editor", "--wait", str(root / "audre.toml")]
+    assert commands.command("edit .env --editor 'explicit-editor --wait'")["status"] == "success"
+    assert launches[-1] == ["explicit-editor", "--wait", str(env)]
+    assert env.stat().st_mode & 0o777 == 0o600
+    assert commands.command("edit ../pyproject.toml")["status"] == "configuration"
+    assert commands.command("edit audre.toml --non-interactive")["status"] == "configuration"
+    (root / "profiles" / "escape.toml").symlink_to(env)
+    assert "profiles/escape.toml" not in commands.complete("edit profiles/")
+    assert commands.command("edit profiles/escape.toml")["status"] == "configuration"
+    original = commands.runner.setup.paths.config_dir
+    assert (
+        commands.command(f"edit --config-dir {shlex.quote(str(original))} profiles/default.toml")[
+            "status"
+        ]
+        == "success"
+    )
+    assert launches[-1][-1] == str(original / "profiles" / "default.toml")
+
+
+def test_editor_failure_propagates_and_environment_fallback(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Editor failure is a real CLI failure; shell syntax is never interpreted."""
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.setenv("EDITOR", "editor --wait")
+    assert ConfigurationEditor.command() == ["editor", "--wait"]
+    monkeypatch.setattr(
+        "audre.cli.editor.subprocess.run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 7),
+    )
+    commands.shell.onecmd_plus_hooks("set editor 'session-editor --wait'")
+    assert commands.shell.editor == "session-editor --wait"
+    assert commands.command("edit audre.toml")["status"] == "error"
+    assert commands.shell.command_status == 7
+
+
+def test_completion_wires_config_names_static_filters_and_paths(
+    commands: CommandFixture,
+    tmp_path: Path,
+) -> None:
+    """Exercise every config-based selector through cmd2, including flags and subcommands."""
+    for line in ("run ", "validate ", "login ", "status --profile ", "logs --profile "):
+        assert "default" in commands.complete(line)
+    assert set(commands.complete("login default ")) == {"facebook", "reddit"}
+    for prefix in ("status", "logs"):
+        assert "collect_reddit" in commands.complete(f"{prefix} --plan ")
+        assert "reddit_subreddits" in commands.complete(f"{prefix} --entity ")
+        assert "reddit" in commands.complete(f"{prefix} --site ")
+        assert "failed" in commands.complete(f"{prefix} --outcome ")
+    assert commands.complete("logs --plan collect_reddit --step ") == ("collect",)
+    assert commands.complete("logs --plan collect_reddit --entity ") == ("reddit_subreddits",)
+    assert commands.complete("logs --plan collect_reddit --site ") == ("reddit",)
+    assert "hard_failure" in commands.complete("logs --category ")
+    assert "reddit_subreddits" in commands.complete("users grant alice ")
+    root = tmp_path / "other"
+    (root / "profiles").mkdir(parents=True)
+    (root / "profiles" / "different.toml").write_text('name = "different"\nplans = []\n')
+    assert commands.complete(f"run --config-dir {root} ") == ("different",)
+    assert commands.complete("run ") == ("default",)
+    directory = tmp_path / "path-directory"
+    directory.mkdir()
+    file = tmp_path / "path-file"
+    file.touch()
+    for option in ("config", "data", "state", "cache"):
+        choices = commands.complete(f"run --{option}-dir {tmp_path}/path-")
+        assert any("path-directory" in value for value in choices)
+        assert not any("path-file" in value for value in choices)
+    assert any(
+        "path-file" in value for value in commands.complete(f"run --env-file {tmp_path}/path-")
+    )
+
+
+def test_completion_retains_historical_names_and_scopes_execution_ids(
+    commands: CommandFixture,
+) -> None:
+    """Deleted config remains discoverable through bounded historical completion."""
+    commands.command("run default --non-interactive")
+    run = commands.command("status")["data"]["runs"][0]
+    run_id = run["id"]
+    reddit = next(attempt for attempt in run["attempts"] if attempt["plan"] == "collect_reddit")
+    root = commands.runner.setup.paths.config_dir
+    (root / "profiles" / "default.toml").unlink()
+    (root / "plans" / "collect_reddit.toml").unlink()
+    assert commands.complete("run ") == ()
+    assert "default" in commands.complete("status --profile ")
+    assert "default" in commands.complete("logs --profile ")
+    for prefix in ("status", "logs"):
+        assert run_id in commands.complete(f"{prefix} --run ")
+        assert "collect_reddit" in commands.complete(f"{prefix} --run {run_id} --plan ")
+        assert commands.complete(f"{prefix} --run {run_id} --plan collect_reddit --attempt ") == (
+            reddit["id"],
+        )
+        assert commands.complete(f"{prefix} --profile nonexistent --run ") == ()
+    assert run_id in commands.complete("diagnostics export ")
+    assert "collect" in commands.complete(f"logs --attempt {reddit['id']} --step ")
+    assert "attempt.completed" in commands.complete(f"logs --attempt {reddit['id']} --operation ")
+    assert commands.complete(f"logs --attempt {reddit['id']} --site ") == ("reddit",)
+    choices = commands.shell.completion_names("runs", {}, historical=True)
+    assert any(
+        "default" in item.display_meta and "succeeded" in item.display_meta
+        for item in choices.items
+    )
+
+
+def test_completion_does_not_create_storage(commands: CommandFixture, tmp_path: Path) -> None:
+    """Offering choices must not initialize a missing database or resolve dotenv credentials."""
+    config = tmp_path / "uninitialized"
+    config.mkdir()
+    (config / "audre.toml").write_text("")
+    data = tmp_path / "empty-data"
+    data.mkdir()
+    assert commands.complete(f"status --config-dir {config} --data-dir {data} --run ") == ()
+    assert not list(data.iterdir())
+    assert commands.complete(f"run --env-file {tmp_path}/absent ") == ("default",)
+
+
+def test_targeted_status_displays_details_evidence_and_log_commands(
+    commands: CommandFixture,
+) -> None:
+    """Specific selections expand; overview stays concise and notices remain visible."""
+    commands.runner.sites["reddit"].mode = "hard"
+    commands.command("run default --non-interactive")
+    run = commands.command("status")["data"]["runs"][0]
+    failed = next(attempt for attempt in run["attempts"] if attempt["outcome"] == "failed")
+    targeted = commands.command(f"status --attempt {failed['id']}")["data"]["runs"][0]
+    assert targeted["attempt_count"] == 1
+    assert targeted["attempts"][0]["latest_error"]["message"]
+    assert "latest_event" not in run
+    commands.shell.defaults = InvocationOptions(
+        directories=DirectoryOverrides(config_dir=commands.runner.setup.paths.config_dir)
+    )
+    commands.output.seek(0)
+    commands.output.truncate()
+    commands.shell.onecmd_plus_hooks(f"status --run {run['id']}")
+    text = commands.output.getvalue()
+    for value in (
+        "Started:",
+        "Finished:",
+        "Elapsed:",
+        "Entities:",
+        "Recorded retries:",
+        "Latest recorded activity:",
+        "Latest recorded error:",
+        f"audre logs --attempt {failed['id']}",
+        "--config-dir",
+    ):
+        assert value in text
+    commands.output.seek(0)
+    commands.output.truncate()
+    commands.shell.onecmd_plus_hooks("status")
+    assert "Started:" not in commands.output.getvalue()

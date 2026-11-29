@@ -32,6 +32,16 @@ Event-only filters belong to `logs`. Both commands accept `--limit` from 1–500
 (default 50). For status this limits run summaries; for logs it controls each
 read batch, and all selected pages are drained. Run IDs identify profile invocations.
 
+Without an ID selector, `status` prints a concise run/plan overview. Selecting
+`--run ID` or `--attempt ID` expands the view with run and attempt boundaries,
+elapsed time, attempt IDs, entities, recorded retries, and the latest retained
+activity and error. The latest error is historical evidence; it does not override
+the current outcome. A lack of retained events is reported explicitly. Recording
+and retention notices accompany counts in both overview and detailed views.
+Copyable `audre logs` commands preserve explicit installation and env-file overrides.
+Targeted JSON status includes `latest_event` and `latest_error` objects (or null)
+for each returned run and attempt, using the same authorization projection as logs.
+
 ## History and live views
 
 ```text
@@ -172,6 +182,19 @@ suggests current users and configured entities using the command's selected path
 including entities that have never been collected. cmd2's documented
 [dynamic completion interface](https://cmd2.readthedocs.io/en/stable/features/completion/)
 is used for these choices.
+
+Completion also covers login profiles/sites, plan/site/outcome filters, step and
+operation filters, error categories, recent run/attempt IDs, and diagnostic exports.
+IDs carry descriptive profile/plan, outcome, and start-time labels. Configuration
+relationships and already-entered selection filters narrow suggestions. Observation
+commands merge current configuration names with retained history, including names
+whose configuration files no longer exist. Suggestions are bounded to 200 values;
+event-derived choices inspect at most 500 recent matching event rows. These are
+suggestions, not restrictions on which valid IDs or names can be entered.
+Completion does not initialize databases, load dotenv credentials, run maintenance,
+or contact collection sites. SQLite history reads use read-only connections with
+short lock waits and a query deadline; unavailable history leaves configuration
+suggestions usable. Directory flags complete directories; `--env-file` completes paths.
 
 ## Output and exit status
 

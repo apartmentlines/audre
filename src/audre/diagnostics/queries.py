@@ -146,7 +146,7 @@ class DiagnosticQueries:
                 session, 0, EventStream.state(session).high_water, evidence_request, allowed
             )
         )
-        return {
+        result: JsonObject = {
             "id": run.id,
             "profile": run.profile,
             "started_at": run.started_at.isoformat(),
@@ -160,10 +160,16 @@ class DiagnosticQueries:
             "error_count": counts.get("error", 0),
             "notices": [notice.model_dump(mode="json") for notice in notices],
         }
+        if request.run_id or request.attempt_id:
+            result.update(self.recorded_activity(session, evidence, allowed))
+        return result
 
-    @staticmethod
     def attempt(
-        session: Session, row: AttemptRow, request: StatusQuery, allowed: frozenset[str] | None
+        self,
+        session: Session,
+        row: AttemptRow,
+        request: StatusQuery,
+        allowed: frozenset[str] | None,
     ) -> JsonObject:
         """Report current scoped state, never substitute a historical outcome for it."""
         entities = set(
@@ -176,12 +182,17 @@ class DiagnosticQueries:
             visible &= set(request.entities)
         partial = allowed is not None and not entities <= allowed
         evidence = EventReader.statement(
-            EventQuery(attempt_id=UUID(row.id), entities=request.entities, severity="debug"),
+            EventQuery(
+                attempt_id=UUID(row.id),
+                entities=request.entities,
+                sites=request.sites,
+                severity="debug",
+            ),
             allowed,
         )
         retries = session.scalar(evidence.with_only_columns(func.max(EventRow.retry_number))) or 0
         latest = session.scalar(evidence.order_by(EventRow.id.desc()).limit(1))
-        return {
+        result: JsonObject = {
             "id": row.id,
             "plan": None if partial else row.plan,
             "entities": [name for name in sorted(visible)],
@@ -195,3 +206,35 @@ class DiagnosticQueries:
                 else None
             ),
         }
+        if request.run_id or request.attempt_id:
+            result.update(self.recorded_activity(session, evidence, allowed))
+        return result
+
+    def recorded_activity(
+        self, session: Session, evidence: Select[EventRow], allowed: frozenset[str] | None
+    ) -> JsonObject:
+        """Expose bounded projected evidence without treating historical events as current state."""
+        result: JsonObject = {}
+        for name, statement in (
+            ("latest_event", evidence),
+            ("latest_error", evidence.where(EventRow.severity == "error")),
+        ):
+            row = session.scalar(statement.order_by(EventRow.id.desc()).limit(1))
+            if row is None:
+                result[name] = None
+                continue
+            projected = self.reader.projection.event(session, row, allowed)
+            result[name] = {
+                key: projected[key]
+                for key in (
+                    "id",
+                    "occurred_at",
+                    "operation",
+                    "message",
+                    "severity",
+                    "category",
+                    "site",
+                    "step",
+                )
+            }
+        return result

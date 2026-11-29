@@ -11,13 +11,16 @@ import sys
 from pathlib import Path
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TextIO
+from typing import TextIO, cast
 
-from cmd2 import Choices, Cmd, Statement, with_argparser
+from cmd2 import Choices, CompletionItem, Cmd, Statement, with_argparser
 from cmd2.exceptions import Cmd2ArgparseError
+from cmd2.pt_utils import Cmd2History
 
 from audre.browser.service import LoginService
 from audre.cli.options import CommandParser, CommonOptions, InvocationOptions
+from audre.cli.editor import ConfigurationEditor
+from audre.cli.completion import CompletionCatalog
 from audre.cli.presentation import HumanOutput
 from audre.cli.event_output import EventOutput
 from audre.cli.log_arguments import LogArguments
@@ -25,6 +28,11 @@ from audre.cli.repl_events import ReplLogController
 from audre.cli.run_events import RunEventView
 from audre.cli.parsers import (
     profile_parser,
+    validate_parser,
+    edit_parser,
+    history_parser,
+    profile_choices,
+    site_choices,
     logs_parser,
     status_parser,
     export_parser,
@@ -67,8 +75,8 @@ def init_parser() -> CommandParser:
 def login_parser() -> CommandParser:
     """Describe explicit private site login for direct and shell use."""
     parser = CommandParser(description="Save and verify a private browser login")
-    parser.add_argument("profile", help="Configured profile name")
-    parser.add_argument("site", help="Registered site name (facebook or reddit)")
+    parser.add_argument("profile", choices_provider=profile_choices, help="Configured profile name")
+    parser.add_argument("site", choices_provider=site_choices, help="Registered site name")
     CommonOptions.add(parser)
     return parser
 
@@ -95,7 +103,21 @@ class AudreShell(Cmd):
             allow_redirection=False,
             auto_load_commands=False,
             persistent_history_file=history_file,
+            shortcuts={"?": "help"},
         )
+        for command in (
+            "alias",
+            "macro",
+            "shortcuts",
+            "run_script",
+            "run_pyscript",
+            "shell",
+            "_relative_run_script",
+        ):
+            setattr(self, f"do_{command}", None)
+        self.remove_settable("scripts_add_to_history")
+        self.editor = ""
+        self.settables["editor"].description = "Editor command override; empty uses VISUAL/EDITOR"
         self.defaults = defaults or InvocationOptions()
         self.prompt = "audre> "
         self.resolver = PathResolver(cwd=cwd)
@@ -108,6 +130,105 @@ class AudreShell(Cmd):
         self.register_postloop_hook(self.leave_repl)
         self.exclude_from_history.append("users")
         LoggingSetup.configure(self.defaults.debug, self.redactor)
+
+    @with_argparser(edit_parser)
+    def do_edit(self: Cmd, args: argparse.Namespace) -> None:
+        """Edit an Audre user configuration file in the selected editor."""
+        cast(AudreShell, self).edit_configuration(args)
+
+    def edit_configuration(self, args: argparse.Namespace) -> None:
+        """Open user configuration in the selected editor without loading the installation."""
+        options = InvocationOptions.from_namespace(args, self.defaults)
+        self.machine_output = options.machine
+        if options.non_interactive:
+            raise ConfigurationError("edit requires interaction; omit --non-interactive")
+        editor = ConfigurationEditor(self.resolver, options)
+        path = editor.target(args.file)
+        command = editor.command(args.editor or self.editor)
+        self.perror(f"Editing {path}", apply_style=False)
+        code = editor.open(path, command)
+        self.command_status = code if code >= 0 else 128 - code
+        self.present(
+            "success" if code == 0 else "error",
+            {
+                "message": (
+                    f"Editor closed: {path}"
+                    if code == 0
+                    else f"Editor exited with status {self.command_status}"
+                ),
+                "path": str(path),
+            },
+        )
+
+    @with_argparser(history_parser)
+    def do_history(self: Cmd, args: argparse.Namespace) -> None:
+        """Show or clear command history; use arrow keys to recall commands."""
+        cast(AudreShell, self).show_history(args)
+
+    def show_history(self, args: argparse.Namespace) -> None:
+        """Inspect or clear history without editing or executing command files."""
+        if args.clear:
+            self.history.clear()
+            if isinstance(self.main_session.history, Cmd2History):
+                self.main_session.history.clear()
+            if self.persistent_history_file:
+                Path(self.persistent_history_file).unlink(missing_ok=True)
+            self.poutput("History cleared.")
+            return
+        for index, item in enumerate(self.history, 1):
+            self.poutput(item.pr(index), apply_style=False)
+
+    def completion_options(self, tokens: dict[str, list[str]]) -> InvocationOptions:
+        """Overlay completion flags on shell defaults without parsing configuration."""
+        changes = {
+            name: Path(tokens[name][-1])
+            for name in ("config_dir", "data_dir", "state_dir", "cache_dir")
+            if tokens.get(name)
+        }
+        return InvocationOptions(
+            directories=DirectoryOverrides(**changes).inherit(self.defaults.directories),
+            env_file=(
+                Path(tokens["env_file"][-1]) if tokens.get("env_file") else self.defaults.env_file
+            ),
+        )
+
+    def edit_choices(self, tokens: dict[str, list[str]]) -> Choices:
+        """Complete user file names rather than repository paths."""
+        files = ConfigurationEditor(self.resolver, self.completion_options(tokens)).files()
+        return Choices(
+            items=[CompletionItem(name, display_meta=str(path)) for name, path in files.items()]
+        )
+
+    def completion_context(
+        self, tokens: dict[str, list[str]]
+    ) -> tuple[InvocationOptions, dict[str, list[str]]]:
+        """Keep refinement suggestions on the active view's installation and selection."""
+        options = self.completion_options(tokens)
+        view = self.log_controller.view
+        if tokens.get("action") != ["refine"] or view is None:
+            return options, tokens
+        paths = view.resources.setup.paths
+        options = InvocationOptions(
+            directories=DirectoryOverrides(
+                config_dir=paths.config_dir,
+                data_dir=paths.data_dir,
+                state_dir=paths.state_dir,
+                cache_dir=paths.cache_dir,
+            )
+        )
+        request = view.resources.follower.request
+        inherited = {
+            key: [str(value) for value in getattr(request, plural)]
+            for key, plural in LogArguments.arrays.items()
+        }
+        inherited["severity"] = [request.severity]
+        for key in ("run", "attempt"):
+            identifier = getattr(request, f"{key}_id")
+            if identifier is not None:
+                inherited[key] = [str(identifier)]
+        for key in tokens.get("clear_filter", []):
+            inherited.pop(key, None)
+        return options, inherited | tokens
 
     def enter_repl(self) -> None:
         """Enable background views only while cmd2 owns its interactive prompt loop."""
@@ -253,7 +374,7 @@ class AudreShell(Cmd):
             headed=args.headed, pacing=args.pacing, execution_mode=args.execution_mode
         )
 
-    @with_argparser(profile_parser)
+    @with_argparser(validate_parser)
     def do_validate(self, args: argparse.Namespace) -> None:
         """Validate selected configuration without browser actions or model generation."""
         with self.configured(args) as (_, setup, credentials, writer):
@@ -366,10 +487,22 @@ class AudreShell(Cmd):
     def do_status(self, args: argparse.Namespace) -> None:
         """Show recent run/attempt outcomes after checking abandoned local ownership."""
         request = self.status_query(args)
-        with self.configured(args) as (_, setup, _, writer):
+        with self.configured(args) as (options, setup, _, writer):
             service = DiagnosticService(setup, writer)
             service.maintain()
-            self.present("success", {"runs": [run for run in service.queries.status(request)]})
+            flags: list[str] = []
+            for name in ("config", "data", "state", "cache"):
+                path = getattr(options.directories, f"{name}_dir")
+                if path is not None:
+                    flags.extend([f"--{name}-dir", str(self.resolver.absolute(path))])
+            if options.env_file is not None:
+                flags.extend(["--env-file", str(self.resolver.absolute(options.env_file))])
+            self.present(
+                "success",
+                {"runs": [run for run in service.queries.status(request)]},
+                detailed=bool(request.run_id or request.attempt_id),
+                command_suffix=" " + shlex.join(flags) if flags else "",
+            )
 
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:
@@ -498,34 +631,21 @@ class AudreShell(Cmd):
                 users.revoke(args.username, args.entity)
             self.present("success", {"message": f"User {args.username}: {operation} completed"})
 
-    def completion_names(self, category: str, tokens: dict[str, list[str]]) -> Choices:
-        """Resolve completion against per-command directory flags without mutating shell defaults."""
+    def completion_names(
+        self, category: str, tokens: dict[str, list[str]], *, historical: bool = False
+    ) -> Choices:
+        """Suggest configuration and history from the invocation's selected installation."""
         try:
-            changes = {
-                name: Path(tokens[name][-1])
-                for name in ("config_dir", "data_dir", "state_dir", "cache_dir")
-                if tokens.get(name)
-            }
-            setup = self.resolver.resolve(
-                DirectoryOverrides(**changes).inherit(self.defaults.directories)
+            options, selection = self.completion_context(tokens)
+            return CompletionCatalog(self.resolver, options).choices(
+                category, selection, historical=historical
             )
-            if category != "users":
-                return Choices.from_values(
-                    path.stem for path in (setup.paths.config_dir / category).glob("*.toml")
-                )
-            if not (setup.paths.config_dir / "audre.toml").is_file():
-                return Choices()
-            database = Database(setup.paths.database_url(setup.settings))
-            try:
-                return Choices.from_values(
-                    user.username for user in UserService(database, setup.paths.config_dir).list()
-                )
-            finally:
-                database.close()
         except Exception:
             return Choices()
 
-    def present(self, status: str, data: JsonObject) -> None:
+    def present(
+        self, status: str, data: JsonObject, *, detailed: bool = False, command_suffix: str = ""
+    ) -> None:
         """Print stable machine envelopes or readable command results."""
         if self.machine_output:
             self.poutput(
@@ -535,8 +655,8 @@ class AudreShell(Cmd):
             )
             return
         if any(name in data for name in ("run", "runs", "events", "users")):
-            for line in HumanOutput.lines(data):
-                self.poutput(line)
+            for line in HumanOutput.lines(data, detailed=detailed, command_suffix=command_suffix):
+                self.poutput(line, apply_style=False)
             return
         if "message" in data:
             self.poutput(str(data["message"]))

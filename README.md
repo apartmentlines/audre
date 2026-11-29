@@ -237,8 +237,22 @@ audre
 
 Inside the shell, omit the `audre` prefix: `validate default`, `run default`,
 `users list`, and the other commands below work the same way. Use `help`,
-`help <command>`, and `exit`. Tab completion assists with commands, users, and
-entities.
+`help <command>` (or `?<command>`), and `exit`. `history` shows entered commands;
+arrow keys recall them, and `history --clear` clears saved and current history.
+The REPL exposes Audre operations and prompt settings. Use your OS shell for
+general command execution and scripting.
+
+Use `edit audre.toml`, `edit profiles/default.toml`, `edit plans/collect_reddit.toml`,
+or `edit .env` to open user configuration. `edit <TAB>` discovers files in the
+selected installation, including entities and the selected credential file.
+The editor uses `VISUAL`, then `EDITOR`; `--editor 'code --wait'` overrides it
+for one invocation, and `set editor 'code --wait'` sets a REPL override.
+Editing works even when application TOML is invalid.
+
+Tab completion includes profiles, entities, plans, sites, users, recent run and
+attempt IDs, log filters, and directory/file arguments. Observation commands
+also suggest retained historical names. `status` stays concise; `status --run ID`
+or `status --attempt ID` shows execution details and commands for reading its logs.
 
 ### Browse collected data locally
 

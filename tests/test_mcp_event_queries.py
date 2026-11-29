@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import delete
 
 from audre.config.initialize import Initializer
+from audre.cli.presentation import HumanOutput
 from audre.config.paths import PathResolver
 from audre.diagnostics.events import AuditLifecycle, EventWriter
 from audre.diagnostics.notifications import NotificationClient
@@ -208,9 +209,46 @@ def test_status_uses_current_state_without_events_and_scopes_evidence(database: 
     )[0]
     assert summary["attempts"] and summary["notices"]
     assert summary["warning_count"] == 0 and summary["error_count"] == 0
+    assert summary["latest_event"] is None and summary["latest_error"] is None
+    for detailed in (False, True):
+        rendered = "\n".join(HumanOutput.lines({"runs": [summary]}, detailed=detailed))
+        assert "Evidence notice (recording_level)" in rendered
+        if detailed:
+            assert "No retained event evidence." in rendered
     assert (
         queries.status(StatusQuery(run_id=run.id.value), allowed_entities=frozenset({"hidden"}))
         == []
     )
     assert queries.status(StatusQuery(until=now)) == []
     assert queries.status(StatusQuery(since=now))
+
+
+def test_targeted_status_projects_mixed_activity_and_error(database: Database) -> None:
+    """Expanded status cannot expose mixed-context event messages to a scoped reader."""
+    writer = EventWriter(database, SecretRedactor())
+    lifecycle = AuditLifecycle(writer)
+    now = datetime.now(UTC)
+    run = lifecycle.start_run("default", "synthetic", 1, "test", "owner", now)
+    attempt = lifecycle.start_attempt(run, "collect", ["visible", "hidden"], now)
+    writer.emit(
+        Event(
+            occurred_at=now,
+            severity="error",
+            operation="private.failure",
+            message="secret failure",
+            run_id=run.id,
+            attempt_id=attempt.id,
+            entities=["visible", "hidden"],
+        )
+    )
+    queries = DiagnosticQueries(database)
+    scoped = queries.status(
+        StatusQuery(run_id=run.id.value), allowed_entities=frozenset({"visible"})
+    )[0]
+    assert "secret failure" not in str(scoped)
+    assert "private.failure" not in str(scoped)
+    assert scoped["latest_error"] and isinstance(scoped["latest_error"], dict)
+    assert scoped["latest_error"]["operation"] == "event.scoped"
+    local = queries.status(StatusQuery(attempt_id=attempt.id.value))[0]
+    assert isinstance(local["latest_error"], dict)
+    assert local["latest_error"]["message"] == "secret failure"

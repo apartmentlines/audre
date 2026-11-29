@@ -108,8 +108,13 @@ class FacebookDiscussion:
         if self.responses is None:
             raise AudreError("Facebook discussion requires active browser response capture")
         self.deadline.check()
-        self.browser.navigate(self.canonical_url(url))
-        self.ready()
+        FacebookPage.navigate(
+            self.browser,
+            self.canonical_url(url),
+            ready=self.ready,
+            deadline=self.deadline,
+            responses=self.responses,
+        )
         self.browser.wait_visible(
             ':is(main,[role="main"],[role="dialog"]):visible',
             timeout_ms=self.deadline.timeout_ms(),

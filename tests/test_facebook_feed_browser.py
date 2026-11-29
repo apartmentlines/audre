@@ -25,6 +25,7 @@ class FacebookFeedFixture:
     def __init__(self) -> None:
         self.condition = "normal"
         self.responses = 0
+        self.navigations = 0
 
     def route(self, route: Route) -> None:
         """Fulfill browser-generated requests locally without independent service calls."""
@@ -38,6 +39,13 @@ class FacebookFeedFixture:
             source = [packets.base(packets.story("20", 1795000000)), packets.info("second")]
             route.fulfill(
                 content_type="application/json", body="\n".join(json.dumps(item) for item in source)
+            )
+            return
+        self.navigations += 1
+        if self.condition == "blank-first" and self.navigations == 1:
+            route.fulfill(
+                content_type="text/html",
+                body='<div hidden><main><div role="feed"></div></main></div>',
             )
             return
         requested = parse_qs(location.query).get("sorting_setting", [""])[0]
@@ -75,24 +83,30 @@ class FacebookFeedFixture:
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("condition", ["normal", "blank-first"])
 def test_facebook_feed_browser_verifies_both_modes_and_captures_scrolled_source_pages(
     tmp_path: Path,
+    condition: str,
 ) -> None:
     """The normal UI drives source pagination; selected query parameters cannot substitute for source mode."""
     fixture = FacebookFeedFixture()
+    fixture.condition = condition
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
+            browser._owned_page().set_viewport_size({"width": 1280, "height": 720})
             browser._owned_page().route("**/*", fixture.route)
             with FacebookFeedBrowser(browser, Facebook(), target, TargetDeadline(120)) as feeds:
                 initial = feeds.open("CHRONOLOGICAL")
+                assert fixture.navigations == (2 if condition == "blank-first" else 1)
                 assert [entry.source_identity for entry in initial.entries] == ["10"]
                 assert initial.cursor == "first" and not feeds.true_end
-                feeds.advance()
-                second = feeds.read()
-                if second.cursor == "first":
+                second = initial
+                for _ in range(4):
                     feeds.advance()
                     second = feeds.read()
+                    if second.cursor != initial.cursor:
+                        break
                 assert [entry.source_identity for entry in second.entries] == ["20"]
                 assert second.cursor == "second" and fixture.responses == 1
                 assert feeds.open("RECENT_ACTIVITY").entries[0].source_identity == "10"

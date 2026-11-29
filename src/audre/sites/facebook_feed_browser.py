@@ -114,7 +114,13 @@ class FacebookFeedBrowser:
         self.seen.clear()
         self.last = None
         self.true_end = False
-        self.browser.navigate(f"{self.target.url}?sorting_setting={mode}")
+        FacebookPage.navigate(
+            self.browser,
+            f"{self.target.url}?sorting_setting={mode}",
+            ready=self.ready,
+            deadline=self.deadline,
+            responses=self.responses,
+        )
         return self.read()
 
     def read(self) -> FacebookFeedBatch:

@@ -29,6 +29,7 @@ class CompleteFacebookFixture:
     def __init__(self) -> None:
         self.mode = "success"
         self.actions: list[str] = []
+        self.navigations = 0
 
     def route(self, route: Route) -> None:
         """Serve only source-generated requests and annotate loading while replies arrive."""
@@ -53,6 +54,13 @@ class CompleteFacebookFixture:
                 data = {"id": "feedback:10", "comments": [comment("180", "179", 80)]}
             route.fulfill(
                 content_type="application/json", body=json.dumps({"data": {"node": data}})
+            )
+            return
+        self.navigations += 1
+        if self.mode == "blank-first" and self.navigations == 1:
+            route.fulfill(
+                content_type="text/html",
+                body='<div hidden><main><div role="dialog"></div></main></div>',
             )
             return
         if self.mode == "unavailable":
@@ -180,7 +188,9 @@ def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("mode", ["success", "background-loading", "hidden-notification"])
+@pytest.mark.parametrize(
+    "mode", ["success", "background-loading", "hidden-notification", "blank-first"]
+)
 def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replies(
     tmp_path: Path,
     mode: str,
@@ -204,6 +214,7 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
             assert last.id == "180" and last.parent is not None and last.parent.id == "179"
             assert last.root is not None and last.root.id == "10"
             assert fixture.actions == ["sort", "text", "reply"]
+            assert fixture.navigations == (2 if mode == "blank-first" else 1)
             browser._owned_page().evaluate(
                 "document.body.insertAdjacentHTML('beforeend','<div role=dialog>Unrelated dialog</div>')"
             )

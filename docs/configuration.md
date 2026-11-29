@@ -122,8 +122,57 @@ audre validate default --config-dir /path/to/config
 
 Initialization saves the data, state, and cache paths. Subsequent commands need
 only `--config-dir`. Explicit command flags override saved paths, which override
-platform defaults. Changing paths or `[database].url` selects storage; it does
-not move existing data. SQLite is the default and verified database backend.
+platform defaults. Changing paths selects new locations; it does not move
+existing data.
+
+## Choose database storage
+
+SQLite is the default: AUDRE stores its database in `audre.sqlite3` in the data
+directory, with no separate database server or driver installation required.
+Leave `url` unset in the `[database]` table of `audre.toml` to use it.
+
+AUDRE also implements PostgreSQL and MySQL/MariaDB backends through SQLAlchemy.
+
+For a server database, install the matching driver in AUDRE's Python environment
+and edit the existing `[database]` table in `audre.toml`. These examples assume
+an existing database and an account permitted to use and update AUDRE's tables.
+Replace `USER`, `PASSWORD`, `HOST`, and `DATABASE` with your connection details
+and adjust the port as needed. Percent-encode special characters in the username
+and password, such as `@` as `%40`.
+
+**MariaDB**, using [SQLAlchemy's PyMySQL dialect](https://docs.sqlalchemy.org/en/20/dialects/mysql.html#mariadb-only-mode):
+
+```sh
+python -m pip install PyMySQL
+```
+
+```toml
+[database]
+url = "mariadb+pymysql://USER:PASSWORD@HOST:3306/DATABASE?charset=utf8mb4"
+```
+
+For MySQL, use `mysql+pymysql://` with the same driver.
+
+**PostgreSQL**, using [SQLAlchemy's Psycopg 3 dialect](https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.psycopg):
+
+```sh
+python -m pip install 'psycopg[binary]'
+```
+
+```toml
+[database]
+url = "postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE"
+```
+
+After saving your chosen URL, initialize or update AUDRE's tables:
+
+```sh
+audre init
+```
+
+Subsequent commands use that database. Changing the URL selects storage; it does
+not transfer existing data. Browser sessions and other local files continue to
+use the configured installation paths.
 
 ## Other settings
 

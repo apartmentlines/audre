@@ -1,7 +1,12 @@
 # AUDRE
 
-AUDRE collects Facebook group and Reddit subreddit discussions, stores the
-results locally, and provides a web reader and read-only MCP access.
+AUDRE collects discussions data, stores the results locally, and provides a web
+reader and read-only MCP access.
+
+The following entities are supported, others could be easily added:
+
+* Facebook groups
+* Reddit subreddits
 
 ## Install
 

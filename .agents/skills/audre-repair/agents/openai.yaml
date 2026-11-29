@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repair AUDRE"
+  short_description: "Diagnose collection defects and verify code fixes"
+  default_prompt: "Use $audre-repair to diagnose this failed collection, fix the demonstrated defect, and verify recovery."

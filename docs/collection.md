@@ -5,6 +5,34 @@ discussions. A plan succeeds only when every target completes its required
 passes. Results become visible together after success; progress counts during
 collection describe observations awaiting publication.
 
+## Inspect published records
+
+Read collected data from the command line without starting a server:
+
+```sh
+audre records --entity reddit_subreddits --limit 10 --json
+audre records --run RUN_ID --limit 10 --json
+```
+
+Replace `RUN_ID` with an ID from `audre status`. A run filter selects records
+observed in that run's successful publications, including unchanged records;
+returned values reflect their current stored content. Failed plans contribute
+no partial records. Check plan outcomes and publication counts alongside the
+records when verifying collection. An empty result can be valid for a quiet source.
+
+Each response contains one page under `data`, with records, schemas,
+`total_matches`, and `next_cursor`. Continue with `--cursor CURSOR` and the same
+filters until `next_cursor` is null. `--mode new_in_context` includes ancestors
+marked with `is_match: false`. Without `--json`, the page is printed as indented
+JSON without the result envelope.
+
+Use `--time-field source_posted`, `first_published` (default), or `content_changed`
+with timezone-aware `--since` and `--until` timestamps. For incremental reads,
+save the completed sweep's `next_after_publication` and pass it as
+`--after-publication`; select `content_changed` to include updates.
+`audre help records` lists selection and response-size options. Local CLI reads
+have access to all stored entities; use [MCP](mcp.md) for account-scoped access.
+
 ## Adjust collection settings
 
 Edit the existing `[steps.settings]` table in the relevant plan:

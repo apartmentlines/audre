@@ -1,0 +1,4 @@
+interface:
+  display_name: "Operate AUDRE"
+  short_description: "Run collection, inspect progress, and verify results"
+  default_prompt: "Use $audre-operate to run the requested collection, monitor it, and verify its published results."

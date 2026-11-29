@@ -26,6 +26,10 @@ Treat documentation as a task-oriented guide for humans and AI agents using AUDR
 * Describe the current user experience. Keep implementation mechanics in source code and tests; record development evidence, investigation history, and progress in the development workflow. Create separate project reports only when requested.
 * Match documentation changes to the user-visible impact of a code change. Finish by checking local links and reviewing the text for relevance, duplication, and brevity.
 
+## Skill maintenance
+
+After each code or documentation change, assess whether it affects the workflows or guidance in `.agents/skills/audre-operate/` or `.agents/skills/audre-repair/`. Review affected skills and make only the adjustments needed to keep their instructions, examples, and references accurate. Keep guidance concise and link to authoritative documentation for details. Leave skills unchanged when their guidance remains accurate; the impact check is required, an edit is conditional.
+
 ## Testing
 
 Note that the full test suite takes a very long time to run, therefore, only run focused tests that you reasonably believe are related to any changes being made, unless the changes involve a large refactor that warrants a full test suite run.

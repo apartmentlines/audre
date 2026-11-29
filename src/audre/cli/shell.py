@@ -26,6 +26,7 @@ from audre.cli.event_output import EventOutput
 from audre.cli.log_arguments import LogArguments
 from audre.cli.repl_events import ReplLogController
 from audre.cli.run_events import RunEventView
+from audre.cli.record_arguments import RecordArguments
 from audre.cli.parsers import (
     profile_parser,
     validate_parser,
@@ -59,6 +60,7 @@ from audre.mcp.service import MCPService
 from audre.web.service import WebService
 from audre.storage.database import Database
 from audre.storage.locks import OwnershipUnavailable
+from audre.storage.queries import RecordQueries
 from audre.users.service import UserService
 from pydantic import ValidationError
 
@@ -504,6 +506,14 @@ class AudreShell(Cmd):
                 command_suffix=" " + shlex.join(flags) if flags else "",
             )
 
+    @with_argparser(RecordArguments.parser)
+    def do_records(self, args: argparse.Namespace) -> None:
+        """Read a bounded page of committed values without collecting or changing records."""
+        request = RecordArguments.query(args)
+        with self.configured(args) as (_, _, _, writer):
+            page = RecordQueries(writer.database).query(request)
+            self.present("success", page.model_dump(mode="json"))
+
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:
         """Read bounded history, follow commits, or manage the active REPL log view."""
@@ -653,6 +663,9 @@ class AudreShell(Cmd):
                     {"schema_version": 1, "status": status, "data": data}, ensure_ascii=False
                 )
             )
+            return
+        if "records" in data:
+            self.poutput(json.dumps(data, ensure_ascii=False, indent=2), apply_style=False)
             return
         if any(name in data for name in ("run", "runs", "events", "users")):
             for line in HumanOutput.lines(data, detailed=detailed, command_suffix=command_suffix):

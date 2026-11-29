@@ -106,6 +106,82 @@ def test_run_validate_status_logs_export_share_real_library_outcomes(
     assert commands.shell.command_status == 2
 
 
+def test_records_page_through_run_publications_and_reject_changed_filters(
+    commands: CommandFixture,
+) -> None:
+    """A completed run can be verified without a server or another collection."""
+    run = commands.command("run default --non-interactive")["data"]["run"]["id"]["value"]
+    selection = f"records --run {run} --limit 1"
+    first = commands.command(selection)["data"]
+    assert first["total_matches"] == 2 and len(first["records"]) == 1
+    assert first["schemas"] and first["next_cursor"]
+    second = commands.command(f"{selection} --cursor {first['next_cursor']}")["data"]
+    assert second["next_cursor"] is None and second["next_after_publication"]
+    records = first["records"] + second["records"]
+    assert {item["record"]["entity"] for item in records} == {
+        "facebook_groups",
+        "reddit_subreddits",
+    }
+    assert all(item["record"]["payload"]["content"] == "Controlled post" for item in records)
+    assert all(site.calls == 1 for site in commands.runner.sites.values())
+    rejected = commands.command(
+        f"{selection} --entity reddit_subreddits --cursor {first['next_cursor']}"
+    )
+    assert rejected["status"] == "configuration" and commands.shell.command_status == 2
+
+
+def test_records_show_only_successful_plan_publications_in_a_failed_run(
+    commands: CommandFixture,
+) -> None:
+    """Unchanged successful observations remain visible; old failed-plan data is excluded."""
+    commands.command("run default --non-interactive")
+    commands.runner.sites["reddit"].mode = "hard"
+    result = commands.command("run default --non-interactive")
+    assert result["status"] == "failed"
+    run = result["data"]["run"]["id"]["value"]
+    records = commands.command(f"records --run {run}")["data"]
+    assert records["total_matches"] == 1
+    assert records["records"][0]["record"]["entity"] == "facebook_groups"
+    empty = commands.command(f"records --run {run} --entity reddit_subreddits")
+    assert empty["status"] == "success" and empty["data"]["records"] == []
+
+
+@pytest.mark.parametrize(
+    "filters", ["--limit 0", "--since 2026-01-01", "--after-publication -1", "--record-id 0"]
+)
+def test_records_reject_invalid_filters(commands: CommandFixture, filters: str) -> None:
+    """Invalid reads return a configuration failure rather than a misleading empty page."""
+    assert commands.command(f"records {filters}")["status"] == "configuration"
+    assert commands.shell.command_status == 2
+    assert all(site.calls == 0 for site in commands.runner.sites.values())
+
+
+def test_records_direct_cli_and_human_output_use_selected_installation(
+    commands: CommandFixture,
+) -> None:
+    """Direct and interactive callers read the same committed data and complete payloads."""
+    run = commands.command("run default --non-interactive")["data"]["run"]["id"]["value"]
+    process = subprocess.run(
+        [
+            "audre",
+            "records",
+            "--run",
+            run,
+            "--config-dir",
+            str(commands.runner.setup.paths.config_dir),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    page = json.loads(process.stdout)["data"]
+    assert page["total_matches"] == 2
+    commands.shell.defaults = InvocationOptions()
+    human = commands.command(f"records --run {run}")
+    assert commands.shell.command_status == 0 and human == page
+
+
 def test_execution_exit_codes_distinguish_defer_failure_overlap_and_cancel(
     commands: CommandFixture,
 ) -> None:

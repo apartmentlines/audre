@@ -126,3 +126,19 @@ Omit the `audre` prefix inside the shell. Use `help`, `help run`, Tab completion
 and `exit`. Arrow keys recall commands; `history --clear` clears saved history.
 `edit` opens configuration, and `set editor 'code --wait'` chooses a shell editor.
 Use your OS shell for cron setup and general scripting.
+
+## Use an agent
+
+This repository includes two skills for agents with local shell access:
+
+- [audre-operate](../.agents/skills/audre-operate/SKILL.md): validate and run
+  collection, monitor progress, diagnose failures, and verify published records.
+- [audre-repair](../.agents/skills/audre-repair/SKILL.md): investigate a code defect,
+  reproduce it, apply a focused fix, and verify recovery.
+
+Give the agent the configuration directory, profile, intended collection scope,
+and whether code repair is part of the task. In a client that discovers repository
+skills, invoke `$audre-operate` or `$audre-repair`. Repairs require access to the
+source checkout and its Python environment. Interactive website login still needs
+a human with a terminal and graphical display. The skills guide work within the
+agent's session; use a scheduler for recurring collection.

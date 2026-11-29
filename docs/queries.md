@@ -1,4 +1,6 @@
-# Record and diagnostic queries
+# Record, analytics and diagnostic queries
+
+## RecordQueries and MCP
 
 `RecordQueries.query(RecordQuery(...))` reads only committed records. Filters
 include internal record IDs, entity names, and profile/plan/run provenance from
@@ -52,6 +54,47 @@ authorized matching records, excluding context. Limits default to 50 matches,
 2,000 total records including ancestors and 4 MB of serialized output. Limits
 can be raised within validated caps. Oversized complete context/payload responses
 fail explicitly; values and ancestor chains are never silently truncated.
+
+## Local browsing and analytics
+
+`BrowseQueries.query(BrowseRequest(...))` selects current records using SQL
+timestamp/ID keysets. The default time field is `source_posted`, with newest
+first ordering; null timestamps sort last in both directions. Request bounds
+are aware UTC instants and half-open. `view="nested"` expands ancestors after
+selecting database-limited matches; `view="chronological"` returns the flat
+sequence. `view="thread"` requires an internal `thread_id`, has no date bounds,
+and accepts a mutually exclusive `focus` or continuation cursor. Thread URLs
+retain originating dates only for the back link. `detail()` reads a complete
+record and its immutable schema explicitly. `view()` includes same-snapshot
+catalog, bounded targets and an all-time entity/target summary.
+
+Browse cursors bind the installation, entity, target, date/time filters, order,
+page size, view/thread and entity publication watermark. The watermark is the
+greatest publication ID referenced by that entity's record observations or feed
+tracking. A changed watermark returns a stale outcome (HTTP 409); refresh the
+same filtered view to start again. Recollection can invalidate a cursor even
+when content did not change. Publications in another entity do not invalidate
+it. These tokens are not credentials and retain no historical payload snapshot.
+
+`AnalyticsService.query(AnalyticsRequest(...))` returns exact generic counts,
+UTC calendar buckets, source-derived discussion measures, optional metrics and
+freshness evidence. `view()` adds a same-snapshot header/catalog for HTTP. Current
+records count once, regardless of observation count. Each request uses one real
+read snapshot. Discussion aggregation scans all current records in the selected
+entity/target in batches of 300 so replies outside selected post dates still
+contribute. Batched SQL ancestor/root queries and query-local numeric root counts
+support exact median/distribution without retaining every JSON payload. No
+dashboard cache, persistent rollup, or worker is required.
+
+Feed evidence is paged in batches of 100 with request/installation/watermark-bound
+`feed_cursor` values. Date filters select record activity and the post cohort;
+freshness remains all-time within the selected entity/target. Generic counts
+survive source-provider failure; affected derived measures become unavailable.
+The [web guide](web.md) defines metrics, missing dates, focus, limits and UI recovery.
+SQLite is the verified dialect; other database dialects require their own
+integration/concurrency checks.
+
+## Diagnostics
 
 `DiagnosticQueries.events(EventQuery(...))` delegates to the shared `EventReader`.
 It accepts run/attempt identity, arrays of entities/profiles/plans/steps/sites/

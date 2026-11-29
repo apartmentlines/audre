@@ -1,0 +1,14 @@
+<section class="summary" aria-label="Collection statistics">
+  <p class="scope">All-time collection · {{ origin.target or 'All targets' }}</p>
+  <dl class="stat-line"><div><dt>Records</dt><dd>{{ summary.records }}</dd></div>
+    {% if summary.posts is not none %}<div><dt>Posts</dt><dd>{{ summary.posts }}</dd></div><div><dt>Comments incl. replies</dt><dd>{{ summary.comments }}</dd></div>{% endif %}
+    {% if summary.unclassified %}<div><dt>Unclassified</dt><dd>{{ summary.unclassified }}</dd></div>{% endif %}
+    <div><dt>Source dates · UTC</dt><dd class="dates">{{ time(summary.source_start) }} — {{ time(summary.source_end) }}</dd></div>
+  </dl>
+  <details><summary>Collection evidence</summary><dl class="metadata">
+    {% if summary.feed_only %}<dt>Latest available feed observation</dt><dd>{{ time(summary.last_observed) }}</dd>{% else %}<dt>First / last committed observations</dt><dd>{{ time(summary.first_observed) }} — {{ time(summary.last_observed) }}</dd>{% endif %}
+    <dt>Latest verified feed run boundary</dt><dd>{{ time(summary.latest_feed_boundary) }}</dd><dt>Unknown source dates</dt><dd>{{ summary.unknown_source_dates }}</dd>
+    <dt>Publication boundary</dt><dd>{{ watermark }}</dd>
+  </dl><p class="subtle">Observations do not establish continuous collection or complete source coverage.</p></details>
+  {% for notice in summary.notices %}<p class="notice">{{ notice }}</p>{% endfor %}
+</section>

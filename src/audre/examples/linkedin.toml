@@ -1,0 +1,37 @@
+name = "linkedin_updates"
+display_name = "Professional updates (example)"
+schema_version = "1"
+tracking_policy = "update"
+
+[identity]
+fields = ["id"]
+include_target = true
+
+[presentation]
+site = "linkedin"
+
+[field_descriptions]
+message = "Observed update or reply text"
+creator = "Observed creator display name"
+impressions = "Latest observed impression count; absent and null values are unknown"
+
+[payload_schema]
+type = "object"
+required = ["id", "category", "message"]
+additionalProperties = true
+
+[payload_schema.properties.id]
+type = "string"
+
+[payload_schema.properties.category]
+enum = ["update", "comment", "reply"]
+
+[payload_schema.properties.message]
+type = ["string", "null"]
+
+[payload_schema.properties.creator]
+type = ["string", "null"]
+
+[payload_schema.properties.impressions]
+type = ["integer", "null"]
+minimum = 0

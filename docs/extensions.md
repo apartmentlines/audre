@@ -161,6 +161,95 @@ Production provider tests exercise real SDK translations against controlled HTTP
 responses. Live account access and model quality require separate authorized
 evidence; neither is claimed by those tests.
 
+## Add a web formatter
+
+Presentation is explicitly composed independently of collection sites. Implement
+`PresentationAdapter` from `audre.presentation.contracts`: a stable `name`,
+`supports(SchemaContext)`, and `present(StoredRecord, SchemaContext)` returning
+`PresentedContent`. Check both immutable schema version and structure; versions
+are entity-local. Current entity configuration is separately identified in the
+context and cannot replace a stored schema's meaning.
+
+Return plain body/title/author/link/metric/field values. Do not return HTML, query
+storage, fetch URLs, instantiate a collector, or mutate supplied data. Shared
+templates own escaping, link validation, identity, dates, ancestry, disclosures
+and navigation. Use an observed title only when actually stored. Missing values,
+explicit null, numeric zero and empty text have different meanings. Unknown
+payload fields remain available through the common raw-data disclosure and full
+record inspection.
+
+Register adapters in `PresentationRegistry.adapters`, then register a site with
+`register_site(name, adapter, analytics=None)`. Built-in entity defaults map
+`facebook_groups` and `reddit_subreddits` to their sites, independently of
+collection plans. Explicit entity settings take precedence. Select a site through an entity's
+`[presentation] site`, or override just the display selection with an explicitly
+configured `adapter`. Unknown registered names fail startup. Unsupported stored
+schemas or a formatter failure use generic display with a notice. Optional
+package-owned specialized template fragments are not part of the current API;
+standard structured fields use the shared templates.
+
+The packaged [`audre.examples.web_extensions`](../src/audre/examples/web_extensions.py)
+and [example entity TOML](../src/audre/examples/linkedin.toml) provide a synthetic
+LinkedIn-like schema using `message`, `creator` and `category`, a pure formatter,
+a compact override, and a separately implemented metrics provider. They are
+reference code, not a LinkedIn integration. Execute their end-to-end example:
+
+```sh
+pytest -q tests/test_web_extensions.py
+```
+
+The test loads actual inherited/replaced/cleared configuration, publishes records,
+and follows the ordinary feed/thread/analytics routes. It also covers unsupported
+stored versions, a generic formatter with custom metrics, and non-discussion JSON.
+
+For embedding with an initialized `Database` and resolved `dict[str, Entity]`:
+
+```python
+from audre.examples.web_extensions import ExampleWebExtensions
+from audre.web.app import create_app
+
+registry = ExampleWebExtensions.registry()
+app = create_app(database, entities, registry=registry)
+```
+
+Ordinary `audre web serve` uses `PresentationRegistry.builtins()`. To ship a new
+formatter through that command, add explicit adapter/provider/site registrations
+at that composition point, then configure the entity. Register the individual
+example classes there; do not call `ExampleWebExtensions.registry()` from
+`builtins()`, because the example factory itself calls `builtins()`. No route,
+storage, collector, payload rewrite or template change is needed.
+
+## Add an analytics provider
+
+`AnalyticsProvider` independently implements `name`, `supports(schema)`, and
+`classify(record, schema)`, returning `post`, `comment`, `reply`, or `record`.
+Register it in `registry.analytics`; bind the entity's `presentation.analytics`
+or the optional site's analytics default. Display adapters need no analytics
+methods. Generic records/dates remain available without a provider.
+
+For additional measures, implement `AggregatingProvider` with `metrics` and
+`accumulator(AggregationContext)`. Each `MetricDefinition` names its label, unit,
+description, and `missing_policy` (`exclude` or `unavailable`). The per-request
+accumulator receives batches of at most 300 detached `AnalyticsRecord` values,
+containing the record, immutable schema context and independently classified kind.
+Only date-selected records with supported schemas reach the optional accumulator.
+These additional source metrics run when their entity is selected. The global
+dashboard uses each record's provider for classification and combines common
+discussion measures across entities without mixing unrelated custom units.
+Keep constant numeric state or bounded series, not source payloads. `finish()`
+returns typed `MetricResult` values with eligibility counts; a result is a finite
+scalar or an ordered, unique-timestamp series of at most 1000 points. Definitions
+and results are limited to 32 registered measures. Use `None` when unavailable.
+
+The example's impressions provider sums explicitly observed current values,
+counts zero as eligible and excludes null/absent values. It makes no historical
+engagement or rate claim. Missing-policy labels describe behavior the provider
+must actually implement. Unsupported schemas remain in generic counts with a
+scoped notice. A failure suppresses affected custom measures, including partial
+sums; classification failures suppress dependent measures. Exceptions are logged
+with sanitized identifiers, not payloads. Implementations are trusted pure
+Python extensions, not sandboxed plugins; configuration cannot load arbitrary code.
+
 ## Reference contracts
 
 - [Configuration](configuration.md): schemas, defaults, merge/credential rules,
@@ -171,3 +260,5 @@ evidence; neither is claimed by those tests.
   recovery, pacing, publication and production-dialect limitations.
 - [Models](models.md), [queries](queries.md), and [MCP](mcp.md): model contracts,
   pagination, authorization and transport limitations.
+- [Web reader](web.md): local serving, views, date filters, metric definitions,
+  extension registration and bounded inspection.

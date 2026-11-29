@@ -4,8 +4,8 @@
 
 AUDRE (Automated Unified Data Retrieval and Extraction) collects website content
 through local browsers and configurable Python/AI workflows. It stores structured
-results and exposes them, along with diagnostics, through an authenticated,
-observation-only MCP service.
+results, provides a local web reader with discussion views and analytics, and
+exposes records and diagnostics through an authenticated, observation-only MCP service.
 
 Collection, local administration, OAuth/MCP serving and the external ChatGPT
 integration checkpoint are implemented and verified. See the
@@ -48,6 +48,9 @@ audre init
 This creates starter configuration, initializes SQLite through Alembic, and
 prints the resolved paths. It neither runs collection nor overwrites existing
 configuration or data when repeated.
+For an existing installation, the same command applies pending database
+migrations and reports the revision change and migration descriptions. It
+reports “Nothing to do” when configuration and schema are already up to date.
 
 Linux defaults follow XDG; macOS and Windows use native paths selected by
 [platformdirs](https://platformdirs.readthedocs.io/en/latest/).
@@ -236,6 +239,26 @@ Inside the shell, omit the `audre` prefix: `validate default`, `run default`,
 `users list`, and the other commands below work the same way. Use `help`,
 `help <command>`, and `exit`. Tab completion assists with commands, users, and
 entities.
+
+### Browse collected data locally
+
+```sh
+audre web serve
+```
+
+Open the printed URL, normally `http://127.0.0.1:8001/`. Entity tabs provide
+nested conversations, a chronological feed, focused full threads, and analytics
+with accessible chart tables. Target and UTC date filters apply to the selected
+entity. The reader uses committed data and needs no profile, source login, model
+credentials, or JavaScript. In the interactive shell, use `web serve`; Ctrl-C
+stops the listener and returns control.
+
+Use `audre web serve --config-dir /srv/audre/config` for a selected installation.
+Configure the listener and display limits in `[web]` in `audre.toml`. This is
+local, unauthenticated read access to every entity in that installation; only
+literal loopback listener addresses are accepted. See the [web guide](docs/web.md)
+for configuration, date and metric definitions, stale-page refresh, large-record
+inspection, and source formatter/provider registration.
 
 ### Serve MCP and manage access
 

@@ -1,0 +1,12 @@
+{% macro text_content(value) -%}
+{% if value == '' %}<span class="empty-value">Empty text</span>{% else %}{% for paragraph in value.replace('\r\n', '\n').split('\n\n') %}{% if paragraph %}<p class="text-paragraph">{{ paragraph }}</p>{% endif %}{% endfor %}{% endif %}
+{%- endmacro %}
+{% macro field_value(value, depth=0) -%}
+{% if value is none %}<span class="empty-value">Not available (null)</span>
+{% elif value is sameas true %}<span class="boolean-value">Yes</span>
+{% elif value is sameas false %}<span class="boolean-value">No</span>
+{% elif value is string %}{{ text_content(value) }}
+{% elif value is mapping %}{% if depth >= 8 %}<span class="subtle">Nested value; read full record for complete data.</span>{% elif value %}<dl class="structured-object">{% for key, child in value.items() %}<dt>{{ key|replace('_', ' ')|capitalize }}</dt><dd>{{ field_value(child, depth+1) }}</dd>{% endfor %}</dl>{% else %}<span class="empty-value">Empty object</span>{% endif %}
+{% elif value is sequence %}{% if depth >= 8 %}<span class="subtle">Nested value; read full record for complete data.</span>{% elif value %}<ul class="structured-list">{% for child in value %}<li>{{ field_value(child, depth+1) }}</li>{% endfor %}</ul>{% else %}<span class="empty-value">Empty list</span>{% endif %}
+{% else %}<span class="numeric-value">{{ value }}</span>{% endif %}
+{%- endmacro %}

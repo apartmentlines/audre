@@ -4,6 +4,9 @@ display_name = "Reddit subreddits"
 schema_version = "2"
 tracking_policy = "update"
 
+[presentation]
+site = "reddit"
+
 [identity]
 fields = ["node_type", "id"]
 include_target = true

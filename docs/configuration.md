@@ -11,11 +11,18 @@ For data/state/cache, precedence is an explicit invocation path, then
 `[paths].data_dir/state_dir/cache_dir`, then platformdirs defaults. Saved paths
 are absolute. Runtime resolution creates no files and never rewrites settings.
 Initialization persists resolved paths and creates the setup.
+`audre init` creates missing configuration files and applies pending database
+migrations independently. Its output reports which files were created, the
+database revisions before and after an upgrade, and each applied migration's
+description. Existing configuration files are preserved. Repeating it with no
+pending work reports “Nothing to do”; first-time setup guidance appears only
+when the application configuration is newly created. JSON output includes
+`database_update.previous_revisions`, `current_revisions`, and `migrations`.
 The selected platformdirs release ignores relative/empty XDG values itself.
 Native macOS/Windows path behavior is delegated to platformdirs; this development
 environment has only verified Linux execution.
 
-The application tables are `paths`, `database`, `browser`, `diagnostics`, `mcp`,
+The application tables are `paths`, `database`, `browser`, `diagnostics`, `mcp`, `web`,
 `models`, `execution`, and `rate_limits`.
 `database.url` is optional; absent it, SQLite is derived from the current data
 directory. URLs do not migrate data. Diagnostic fields are
@@ -23,6 +30,27 @@ directory. URLs do not migrate data. Diagnostic fields are
 `delete_artifacts=true`, and opt-in `screenshots`, `snapshots`, `traces` (false).
 MCP defaults to `listen_address="127.0.0.1"`, `port=8000`, with no
 `public_base_url`. Its required public-origin validation belongs to serving.
+
+The local web reader uses these defaults when `[web]` is absent:
+
+```toml
+[web]
+listen_address = "127.0.0.1"
+port = 8001
+page_size = 50
+max_context_records = 2000
+max_response_bytes = 4000000
+```
+
+Port accepts 1–65535, page size 1–200, context records 200–20000, and HTML
+response bytes 65536–32000000. Context includes matching records and their
+ancestors. `web serve` accepts only literal loopback IPv4/IPv6 listener
+addresses, such as `127.0.0.1` or `::1`; that startup restriction does not affect
+unrelated collection commands. Host/Origin validation restricts requests to the
+configured local port and loopback aliases. Web access is unauthenticated and
+covers all entities in the selected installation. No MCP public origin, OAuth
+account, source credentials or model profile is required. Restart the listener
+to apply configuration/adapter changes. See [the web guide](web.md).
 
 `[browser].identity_mode = "host"` is the default and only supported identity
 mode. Python detects the host OS and selects the matching Camoufox OS while
@@ -99,7 +127,7 @@ overlay shell launch defaults for that command only.
 Entity definitions use `name`, `display_name`, optional `parent`, `schema_version`
 (default `"1"`), `payload_schema` or a registered `schema_ref`, `identity`,
 `field_descriptions`, `mappings`, `tracking_policy` (default `"update"`), and an
-optional `base_url`. Payload schemas use JSON Schema 2020-12 and document-local
+optional `base_url` and `presentation`. Payload schemas use JSON Schema 2020-12 and document-local
 references; validation never retrieves remote schemas. Registered schema rules
 remain explicit Python registrations.
 
@@ -110,6 +138,31 @@ inherited optional URL; `field_descriptions` and `mappings` may likewise be clea
 in full. Setting and clearing the same field is rejected. Required schema/identity
 definitions cannot be cleared. Missing parents and cycles fail before execution.
 An entity's namespace remains its own name regardless of inherited identity rules.
+
+`presentation` binds operational display and analytics names independently of
+collection ownership:
+
+```toml
+[presentation]
+site = "facebook"
+# adapter = "custom_facebook"
+# analytics = "custom_metrics"
+```
+
+Omission inherits the parent's entire block. An explicit block replaces it in
+full, including `{}`/an empty table; `clear = ["presentation"]` removes it.
+Setting and clearing the block together is invalid. Names resolve through
+explicit Python registrations, never module paths in TOML. Adapter selection
+is entity override, then site default, then generic. Analytics selection is
+independent: entity override, optional site default, then generic metadata.
+Unknown configured names fail before listening; a supported registration with an
+unsupported stored schema falls back per record. These operational bindings do
+not enter immutable schema digests or require schema-version changes.
+
+Packaged Facebook/Reddit entity templates bind `site = "facebook"` and
+`site = "reddit"`. Initialization preserves existing entity files. Add the
+matching `[presentation]` block to an installation's entity file to select that
+formatter/provider. Stored-only entities remain available with generic display.
 
 Identity definitions select either `fields = ["node_type", "id"]` (dotted fields are
 supported) or a registered `rule`, with optional `include_target = true` when IDs
@@ -135,7 +188,7 @@ definition requires a new version to preserve interpretation of older records.
 Queries return these definitions once per relevant `(entity, schema_version)`.
 
 Implemented commands include `init`, `login`, `validate`, `run`, `status`, `logs`,
-`diagnostics export`, `mcp serve`, and `users add/list/passwd/delete/grant/revoke`. They share
+`diagnostics export`, `mcp serve`, `web serve`, and `users add/list/passwd/delete/grant/revoke`. They share
 commands with the `audre` interactive shell, alongside `help` and `exit`.
 The shared cmd2 grammar accepts directory/env/debug flags after command arguments; flags supplied
 when launching the shell provide defaults for subsequent commands. `--non-interactive`

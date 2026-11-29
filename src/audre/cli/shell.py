@@ -30,9 +30,10 @@ from audre.cli.parsers import (
     export_parser,
     users_parser,
     mcp_parser,
+    web_parser,
 )
 from audre.config.credentials import CredentialResolver, Credentials
-from audre.config.initialize import Initializer
+from audre.config.initialize import InitializationResult, Initializer
 from audre.config.paths import DirectoryOverrides, PathResolver, Setup
 from audre.config.runtime import RunOverrides
 from audre.diagnostics.redaction import LoggingSetup, SecretRedactor
@@ -47,6 +48,7 @@ from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.domain.event_queries import StatusQuery
 from audre.plans.runner import RunService
 from audre.mcp.service import MCPService
+from audre.web.service import WebService
 from audre.storage.database import Database
 from audre.storage.locks import OwnershipUnavailable
 from audre.users.service import UserService
@@ -166,7 +168,7 @@ class AudreShell(Cmd):
 
     @with_argparser(init_parser)
     def do_init(self, args: argparse.Namespace) -> None:
-        """Create an installation without overwriting existing files or data."""
+        """Create missing configuration and apply pending database migrations."""
         options = InvocationOptions.from_namespace(args, self.defaults)
         self.machine_output = options.machine
         setup = self.resolver.resolve(options.directories)
@@ -318,6 +320,26 @@ class AudreShell(Cmd):
             )
             self.stdout.flush()
             service.run()
+
+    @with_argparser(web_parser)
+    def do_web(self, args: argparse.Namespace) -> None:
+        """Serve the local read-only web interface independently of profiles and collectors."""
+        with self.configured(args) as (_, setup, _, writer):
+            service = WebService(setup, writer.database)
+
+            def starting() -> None:
+                """Publish the actual local connection URL only after the socket binds."""
+                self.present(
+                    "starting",
+                    {
+                        "message": f"Web: {service.address.origin}/ (local read access)",
+                        "connection_url": f"{service.address.origin}/",
+                        "authentication": "none",
+                    },
+                )
+                self.stdout.flush()
+
+            service.run(starting)
 
     @staticmethod
     def status_query(args: argparse.Namespace) -> StatusQuery:
@@ -519,14 +541,42 @@ class AudreShell(Cmd):
         if "message" in data:
             self.poutput(str(data["message"]))
             return
-        self.poutput("Initialization complete. Resolved locations:")
-        paths = data.get("paths")
-        if isinstance(paths, dict):
-            for name, path in paths.items():
-                self.poutput(f"  {name}: {path}")
-        for label in ("created", "preserved", "next_steps"):
-            values = data.get(label)
-            if isinstance(values, list):
-                self.poutput(f"{label.replace('_', ' ').capitalize()}:")
-                for value in values:
-                    self.poutput(f"  {value}")
+        self._present_initialization(InitializationResult.model_validate(data))
+
+    def _present_initialization(self, result: InitializationResult) -> None:
+        """Describe configuration creation and database migration as independent outcomes."""
+        update = result.database_update
+        if update is None:
+            raise ValueError("Initialization result is missing its database outcome")
+        current = ", ".join(update.current_revisions)
+        if not result.created and not update.migrations:
+            self.poutput("Nothing to do. Configuration and database schema are up to date.")
+        if result.created:
+            noun = "file" if len(result.created) == 1 else "files"
+            self.poutput(f"Created {len(result.created)} missing configuration {noun}:")
+            for path in result.created:
+                self.poutput(f"  {path}")
+        else:
+            self.poutput("Configuration: no files needed to be created.")
+        if result.preserved:
+            self.poutput(f"Preserved {len(result.preserved)} existing configuration files.")
+        if not update.previous_revisions:
+            self.poutput(f"Database initialized at schema revision {current}.")
+        elif update.migrations:
+            previous = ", ".join(update.previous_revisions)
+            self.poutput(f"Database upgraded from schema revision {previous} to {current}.")
+        else:
+            self.poutput(
+                f"Database schema already up to date (revision {current}); no migrations applied."
+            )
+        if update.migrations:
+            self.poutput("Applied database migrations:")
+            for migration in update.migrations:
+                self.poutput(f"  {migration.revision}: {migration.description}")
+        self.poutput("Resolved locations:")
+        for name, path in result.paths.items():
+            self.poutput(f"  {name}: {path}")
+        if result.next_steps:
+            self.poutput("Next steps:")
+            for step in result.next_steps:
+                self.poutput(f"  {step}")

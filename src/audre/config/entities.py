@@ -20,6 +20,7 @@ from audre.domain.contracts import (
     JsonObject,
     Name,
     Nonempty,
+    PresentationBinding,
 )
 from audre.domain.errors import ConfigurationError
 from audre.domain.registry import Registry
@@ -39,6 +40,7 @@ class EntityDefinition(Contract):
     mappings: dict[str, str] = Field(default_factory=dict)
     tracking_policy: str | None = None
     base_url: str | None = None
+    presentation: PresentationBinding | None = None
     clear: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -46,9 +48,11 @@ class EntityDefinition(Contract):
         """Reject ambiguous schema selection and conflicting clear instructions."""
         if self.payload_schema is not None and self.schema_ref is not None:
             raise ValueError("choose payload_schema or schema_ref, not both")
-        allowed = {"base_url", "field_descriptions", "mappings"}
+        allowed = {"base_url", "field_descriptions", "mappings", "presentation"}
         if set(self.clear) - allowed:
-            raise ValueError("clear permits only base_url, field_descriptions, mappings")
+            raise ValueError(
+                "clear permits only base_url, field_descriptions, mappings, presentation"
+            )
         if set(self.clear) & self.model_fields_set:
             raise ValueError("cannot both clear and set the same field")
         if len(self.clear) != len(set(self.clear)):

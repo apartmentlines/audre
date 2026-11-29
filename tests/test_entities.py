@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 
 from audre.config.entities import EntityLoader, IdentityResolver, PayloadValidator
-from audre.domain.contracts import Entity, IdentityDefinition, JsonObject
+from audre.domain.contracts import Entity, IdentityDefinition, JsonObject, PresentationBinding
 from audre.domain.errors import ConfigurationError
 from audre.domain.registry import Registry
+from audre.storage.catalog import EntityCatalog
+from audre.storage.database import Database
 
 
 @pytest.fixture
@@ -184,3 +186,52 @@ def test_registered_identity_rule(content_entity: Entity) -> None:
     content_entity.identity = IdentityDefinition(rule="unknown")
     with pytest.raises(ConfigurationError, match="Unknown identity rule"):
         resolver.resolve(content_entity, {"id": "42"}, "one")
+
+
+def test_presentation_inherits_replaces_and_clears(tmp_path: Path) -> None:
+    """Display bindings replace as a whole and never merge record namespaces."""
+    directory = tmp_path / "entities"
+    directory.mkdir()
+    (directory / "base.toml").write_text(
+        'name = "base"\ndisplay_name = "Base"\n'
+        '[payload_schema]\ntype = "object"\n[identity]\nfields = ["id"]\n'
+        '[presentation]\nsite = "facebook"\nadapter = "custom"\nanalytics = "metrics"\n'
+    )
+    child = directory / "child.toml"
+    prefix = 'name = "child"\nparent = "base"\n'
+    loader = EntityLoader(tmp_path)
+    child.write_text(prefix)
+    assert loader.load("child").presentation == loader.load("base").presentation
+    child.write_text(prefix + '[presentation]\nsite = "reddit"\n')
+    assert loader.load("child").presentation == PresentationBinding(site="reddit")
+    child.write_text(prefix + "[presentation]\n")
+    assert loader.load("child").presentation == PresentationBinding()
+    child.write_text(prefix + 'clear = ["presentation"]\n')
+    assert loader.load("child").presentation is None
+    child.write_text(prefix + 'clear = ["presentation"]\n[presentation]\n')
+    with pytest.raises(ConfigurationError, match="cannot both clear and set"):
+        loader.load("child")
+    child.write_text(prefix + '[presentation]\nadapter = "package.module:Class"\n')
+    with pytest.raises(ConfigurationError):
+        loader.load("child")
+
+
+def test_presentation_does_not_change_published_schema(
+    tmp_path: Path, content_entity: Entity
+) -> None:
+    """Operational binding edits retain the exact stored definition and digest."""
+    database = Database(f"sqlite:///{tmp_path / 'schema.sqlite'}")
+    database.upgrade()
+    try:
+        with database.transaction() as session:
+            original = EntityCatalog().ensure_schema(session, content_entity)
+            digest = original.definition_digest
+            definition = original.definition.copy()
+        content_entity.presentation = PresentationBinding(site="facebook", adapter="custom")
+        with database.transaction() as session:
+            current = EntityCatalog().ensure_schema(session, content_entity)
+            assert current.definition_digest == digest
+            assert current.definition == definition
+            assert "presentation" not in current.definition
+    finally:
+        database.close()

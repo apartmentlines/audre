@@ -1,0 +1,18 @@
+{% from "content.html" import text_content, field_value %}
+{% if card.boundary %}<p class="boundary">{{ card.boundary }}</p>{% endif %}
+<article id="record-{{ card.id }}" class="record depth-{{ [card.depth, 6]|min }} {% if not card.is_match %}context{% endif %} {% if card.focused %}focused{% endif %}" tabindex="-1">
+  <header class="record-heading"><div><span class="kind">{{ card.content.kind }}</span>{% if not card.is_match %}<span class="context-label">Context</span>{% endif %}{% if card.focused %}<span class="context-label">Focused record</span>{% endif %}
+  {% if card.content.author %}<strong>{% if card.content.author.url %}<a href="{{ card.content.author.url }}" target="_blank" rel="noopener noreferrer">{{ card.content.author.name or 'Author' }}</a>{% else %}{{ card.content.author.name or 'Author unknown' }}{% endif %}</strong>{% endif %}</div><span class="record-time">{{ card.source_time }}</span></header>
+  {% if card.depth %}<p class="subtle">Depth {{ card.depth }}{% if card.parent_url %} · <a href="{{ card.parent_url }}">View parent</a>{% endif %}</p>{% endif %}
+  {% if card.depth or not card.is_match %}<details class="reply-content" open><summary>{{ 'Context content' if not card.is_match else 'Reply content' }}</summary>{% endif %}
+  {% if card.content.title %}<h3>{{ card.content.title }}</h3>{% endif %}
+  {% if card.content.body is not none %}<div class="record-body">{{ text_content(card.content.body) }}</div>{% endif %}
+  {% if card.body_truncated %}<p class="notice">Text preview. <a href="{{ card.detail_url }}">Read full record</a></p>{% endif %}
+  {% for notice in card.content.notices %}<p class="notice">{{ notice }}</p>{% endfor %}
+  {% for attachment in card.content.attachments %}<p><a href="{{ attachment.url }}" target="_blank" rel="noopener noreferrer">{{ attachment.label }}</a></p>{% endfor %}
+  {% if card.content.metrics %}<dl class="metadata">{% for metric in card.content.metrics %}<dt>{{ metric.label }}</dt><dd>{{ metric.value }} {{ metric.unit }}</dd>{% endfor %}</dl>{% endif %}
+  {% if card.fields %}<details class="collected-fields" open><summary>Collected fields</summary><dl class="collected-values">{% for field in card.fields %}<dt title="{{ field.label }}">{{ field.name|replace('_', ' ')|capitalize }}</dt><dd>{{ field_value(field.value) }}{% if field.truncated %}<span class="subtle">Preview; read full record for complete value.</span>{% endif %}</dd>{% endfor %}</dl></details>{% endif %}
+  <details><summary>Raw data &amp; metadata</summary><dl class="metadata">{% for label, value in card.metadata %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl><pre>{{ card.raw }}</pre>{% if card.raw_truncated %}<p class="notice">JSON preview; <a href="{{ card.detail_url }}">inspect complete record</a>.</p>{% endif %}</details>
+  {% if card.depth or not card.is_match %}</details>{% endif %}
+  <nav class="record-links" aria-label="Record {{ card.id }} actions"><a href="{{ card.thread_url }}">View full thread</a><a href="{{ card.detail_url }}">Read full record</a>{% if card.source_url %}<a href="{{ card.source_url }}" target="_blank" rel="noopener noreferrer">Source ↗</a>{% endif %}</nav>
+</article>

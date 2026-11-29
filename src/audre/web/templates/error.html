@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="empty-state">
+  <p class="eyebrow">View unavailable</p>
+  <h1>{{ title }}</h1>
+  <p role="alert">{{ message }}</p>
+  <p><a class="button" href="{{ reset_url }}">First / refresh</a>
+  {% if smaller_url %}<a class="button secondary" href="{{ smaller_url }}">Use a smaller page</a>{% endif %}
+  {% if detail_url %}<a href="{{ detail_url }}">Inspect record</a>{% endif %}</p>
+  {% if smaller_url %}<form method="get" action="{{ reset_url.split('?')[0] }}" class="target-form"><label>Page size<input name="page_size" type="number" min="1" max="200" value="1"></label><button type="submit">Reset filters</button></form>{% endif %}
+  {% if analytics_filters is not none %}<form method="get" action="{{ reset_url.split('?')[0] }}" class="target-form">{% for key, value in analytics_filters.items() %}{% if key not in ['since', 'until', 'bucket'] %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}<label>From (inclusive) · UTC<input name="since" type="text" placeholder="YYYY-MM-DD or UTC instant" value="{{ analytics_filters.get('since', '') }}"></label><label>Before (exclusive) · UTC<input name="until" type="text" placeholder="YYYY-MM-DD or UTC instant" value="{{ analytics_filters.get('until', '') }}"></label><label>Time buckets<select name="bucket"><option value="month">Monthly</option><option value="week">Weekly</option><option value="day">Daily</option></select></label><button type="submit">Apply corrected filters</button></form>{% endif %}
+</section>
+{% endblock %}

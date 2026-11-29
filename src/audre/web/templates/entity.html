@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<nav class="entity-tabs" aria-label="Entities">{% for tab, link in tabs %}<a href="{{ link }}" {% if tab.name == entity %}aria-current="page"{% endif %}>{{ tab.display_name }}</a>{% endfor %}</nav>
+<header class="entity-heading"><div><p class="eyebrow">Your collection</p><h1>{{ title }}</h1></div></header>
+{% with summary=data.summary, watermark=data.page.watermark %}{% include "summary.html" %}{% endwith %}
+<nav class="view-tabs" aria-label="Entity sections"><a href="{{ back_url }}" aria-current="page">Records</a><a href="{{ analytics_url }}">Analytics</a></nav>
+<nav class="view-tabs" aria-label="Record view"><a href="{{ nested_url }}" {% if origin.view == 'nested' and not is_thread %}aria-current="page"{% endif %}>Nested conversations</a><a href="{{ chronological_url }}" {% if origin.view == 'chronological' and not is_thread %}aria-current="page"{% endif %}>Chronological feed</a></nav>
+{% if not is_thread %}{% include "filters.html" %}{% else %}<p><a href="{{ back_url }}">← Back to filtered records</a></p><h2>All collected records in this thread</h2><p class="subtle">The original browse date window does not restrict this thread.</p>{% endif %}
+<div class="list-heading"><h2>{{ 'Thread' if is_thread else 'Collected records' }}</h2><p>{{ data.page.total_matches }} matching {{ 'descendants' if is_thread else 'records' }} · {{ cards|selectattr('is_match')|list|length }} on this page{% if origin.view == 'nested' or is_thread %}; ancestors shown for context{% endif %}</p></div>
+{% if origin.view == 'nested' and not is_thread %}<p class="subtle">Matching records on this page. A conversation may appear on several pages; open its full thread to follow every collected reply.</p>{% endif %}
+{% for notice in data.page.notices %}<p class="notice">{{ notice }}</p>{% endfor %}
+{% if cards %}<section class="record-list" aria-label="Records">{% for block in blocks %}{% if block.kind == 'open' %}<details class="reply-group" open><summary>Replies and context under record {{ block.parent_id }}</summary>{% elif block.kind == 'close' %}</details>{% else %}{% with card=block.card %}{% include "card.html" %}{% endwith %}{% endif %}{% endfor %}</section>{% else %}<section class="empty-state"><h2>No matching records</h2><p>Try a wider date window or another target. No records here does not prove there was no source activity.</p></section>{% endif %}
+<nav class="pagination" aria-label="Page navigation"><a href="{{ reset_url }}">First / refresh</a>{% if next_url %}<a class="button" rel="next" href="{{ next_url }}">Next records →</a>{% endif %}</nav>
+{% endblock %}

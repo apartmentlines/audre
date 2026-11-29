@@ -4,6 +4,9 @@ display_name = "Facebook groups"
 schema_version = "3"
 tracking_policy = "update"
 
+[presentation]
+site = "facebook"
+
 [identity]
 fields = ["node_type", "id"]
 include_target = true

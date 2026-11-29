@@ -77,6 +77,16 @@ class MCPSettings(Contract):
     public_base_url: str | None = None
 
 
+class WebSettings(Contract):
+    """Bound local browsing resources; listener validation belongs to web startup."""
+
+    listen_address: str = Field(default="127.0.0.1", min_length=1)
+    port: int = Field(default=8001, ge=1, le=65535)
+    page_size: int = Field(default=50, ge=1, le=200)
+    max_context_records: int = Field(default=2000, ge=200, le=20000)
+    max_response_bytes: int = Field(default=4_000_000, ge=65536, le=32_000_000)
+
+
 class ProviderSettings(Contract):
     """Non-secret transport settings; credentials use fixed environment names."""
 
@@ -113,6 +123,7 @@ class ApplicationSettings(Contract):
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
     diagnostics: DiagnosticsSettings = Field(default_factory=DiagnosticsSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
+    web: WebSettings = Field(default_factory=WebSettings)
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
     rate_limits: RateLimitSettings = Field(default_factory=RateLimitSettings)

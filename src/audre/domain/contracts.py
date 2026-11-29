@@ -165,6 +165,14 @@ class IdentityDefinition(Contract):
         return self
 
 
+class PresentationBinding(Contract):
+    """Operational display selection, separate from immutable payload schemas."""
+
+    site: Name | None = None
+    adapter: Name | None = None
+    analytics: Name | None = None
+
+
 class Entity(Contract):
     """Resolved entity metadata, independent of profiles and site ownership."""
 
@@ -178,6 +186,7 @@ class Entity(Contract):
     mappings: dict[str, str] = Field(default_factory=dict)
     tracking_policy: Literal["skip", "update", "version"] = "update"
     base_url: str | None = None
+    presentation: PresentationBinding | None = None
 
 
 class RunId(Contract):

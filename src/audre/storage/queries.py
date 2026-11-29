@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime
-from uuid import UUID
 
 from sqlalchemy import Select, and_, exists, func, select
 from sqlalchemy.orm import Session, aliased
 
-from audre.domain.contracts import AttemptId, JsonObject, RunId, StoredRecord
+from audre.domain.contracts import JsonObject, StoredRecord
 from audre.domain.errors import AudreError, ConfigurationError
 from audre.domain.queries import MatchObservation, QueryRecord, RecordPage, RecordQuery
 from audre.storage.cursors import Cursor, CursorCodec
 from audre.storage.database import Database
-from audre.storage.tables import EntitySchemaRow, PublicationRow, RecordObservationRow, RecordRow
+from audre.storage.tables import PublicationRow, RecordObservationRow, RecordRow
+from audre.storage.materialization import RecordMaterializer
 
 
 class RecordQueries:
@@ -232,37 +232,9 @@ class RecordQueries:
         publication = session.get(PublicationRow, row.last_publication_id)
         if publication is None:
             raise AudreError("Record publication provenance is missing")
-        return StoredRecord(
-            id=row.id,
-            entity=row.entity,
-            source_identity=row.source_identity,
-            source_parent_identity=row.source_parent_identity,
-            source_root_identity=row.source_root_identity,
-            parent_unavailable_reason=row.parent_unavailable_reason,
-            parent_verified_at=row.parent_verified_at,
-            parent_id=row.parent_id,
-            target=row.target,
-            source_url=row.source_url,
-            source_posted_at=row.source_posted_at,
-            source_modified_at=row.source_modified_at,
-            retrieved_at=row.retrieved_at,
-            first_published_at=row.first_published_at,
-            content_changed_at=row.content_changed_at,
-            schema_version=row.schema_version,
-            payload=row.payload,
-            run_id=RunId(value=UUID(publication.run_id)),
-            attempt_id=AttemptId(value=UUID(publication.attempt_id)),
-            profile=publication.profile,
-            plan=publication.plan,
-        )
+        return RecordMaterializer.record(row, publication)
 
     @staticmethod
     def _schemas(session: Session, rows: list[RecordRow]) -> list[JsonObject]:
         """Include each relevant schema snapshot exactly once, even across ancestors."""
-        definitions: list[JsonObject] = []
-        for key in sorted({(row.entity, row.schema_version) for row in rows}):
-            schema = session.get(EntitySchemaRow, key)
-            if schema is None:
-                raise AudreError("Record schema metadata is missing")
-            definitions.append(schema.definition)
-        return definitions
+        return RecordMaterializer.schemas(session, rows)

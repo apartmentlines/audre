@@ -7,6 +7,8 @@ import os
 from importlib.resources import files
 from pathlib import Path
 
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from pydantic import Field
 from sqlalchemy.engine import URL, make_url
 
@@ -16,6 +18,21 @@ from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
 
 
+class AppliedMigration(Contract):
+    """Identify a completed packaged migration and its purpose."""
+
+    revision: str
+    description: str
+
+
+class DatabaseUpdate(Contract):
+    """Report the schema boundary before and after a successful initialization call."""
+
+    previous_revisions: list[str]
+    current_revisions: list[str]
+    migrations: list[AppliedMigration]
+
+
 class InitializationResult(Contract):
     """Describe completed filesystem and migration work without exposing credentials."""
 
@@ -23,13 +40,8 @@ class InitializationResult(Contract):
     created: list[str] = Field(default_factory=list)
     preserved: list[str] = Field(default_factory=list)
     database_initialized: bool = False
-    next_steps: list[str] = Field(
-        default_factory=lambda: [
-            "Configure targets in the selected starter plans.",
-            "Configure optional site credentials or use manual login when available.",
-            "Configure model defaults only for steps that call models.",
-        ]
-    )
+    database_update: DatabaseUpdate | None = None
+    next_steps: list[str] = Field(default_factory=list)
 
 
 class Initializer:
@@ -62,6 +74,12 @@ class Initializer:
         for directory in (paths.config_dir, paths.data_dir, paths.state_dir, paths.cache_dir):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._write(paths.config_dir / "audre.toml", self._application_template(paths), result)
+        if str(paths.config_dir / "audre.toml") in result.created:
+            result.next_steps = [
+                "Configure targets in the selected starter plans.",
+                "Configure optional site credentials or use manual login when available.",
+                "Configure model defaults only for steps that call models.",
+            ]
         templates = files("audre.config").joinpath("templates")
         for relative in self.template_paths:
             self._write(
@@ -70,11 +88,29 @@ class Initializer:
         self._prepare_sqlite(paths.database_url(setup.settings))
         database = Database(paths.database_url(setup.settings))
         try:
-            database.upgrade()
+            result.database_update = self._upgrade_database(database)
             result.database_initialized = True
         finally:
             database.close()
         return result
+
+    def _upgrade_database(self, database: Database) -> DatabaseUpdate:
+        """Record successful schema changes separately from configuration file creation."""
+        with database.engine.connect() as connection:
+            previous = MigrationContext.configure(connection).get_current_heads()
+        database.upgrade()
+        with database.engine.connect() as connection:
+            current = MigrationContext.configure(connection).get_current_heads()
+        scripts = ScriptDirectory.from_config(database.migration_config())
+        revisions = list(scripts.iterate_revisions(current, previous))
+        return DatabaseUpdate(
+            previous_revisions=sorted(previous),
+            current_revisions=sorted(current),
+            migrations=[
+                AppliedMigration(revision=revision.revision, description=revision.doc)
+                for revision in reversed(revisions)
+            ],
+        )
 
     def _write(self, path: Path, content: str, result: InitializationResult) -> None:
         """Use exclusive creation so reruns and concurrent initializers cannot overwrite edits."""

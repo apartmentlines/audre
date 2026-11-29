@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="{{ back_url }}">← Back to entity records</a></p>
+<p class="eyebrow">Complete record inspection</p><h1>{{ title }}</h1>
+{% include "card.html" %}
+<section class="record"><h2>Published data and schema</h2>
+{% if raw.truncated %}<p class="notice">This record exceeds the inline display limit. The preview below is incomplete.</p><p><a class="button" href="{{ data_url }}">Download complete JSON</a></p>{% else %}<p class="subtle">Complete collected values and their published schema definition.</p>{% endif %}
+<pre>{{ raw.text }}</pre>
+</section>
+{% endblock %}

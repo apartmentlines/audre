@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from alembic import command
+import pytest
 from sqlalchemy import select
 
 from audre.cli.options import InvocationOptions
@@ -26,6 +28,19 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
     config = Path(result.paths["config"])
     assert len(result.created) == 7
     assert result.database_initialized
+    assert result.database_update is not None
+    assert result.database_update.previous_revisions == []
+    assert result.database_update.current_revisions == ["0007"]
+    assert [migration.revision for migration in result.database_update.migrations] == [
+        "0001",
+        "0002",
+        "0003",
+        "0004",
+        "0005",
+        "0006",
+        "0007",
+    ]
+    assert result.next_steps
     loader = ConfigurationLoader(config)
     profile = loader.profile("default")
     assert profile.plans == ["collect_facebook", "collect_reddit"]
@@ -73,6 +88,11 @@ def test_repeated_init_preserves_edits_data_and_saved_paths(tmp_path: Path) -> N
         repeated = Initializer().initialize(DirectoryOverrides(config_dir=config))
         assert not repeated.created and len(repeated.preserved) == 7
         assert repeated.paths == initial.paths
+        assert repeated.database_update is not None
+        assert repeated.database_update.previous_revisions == ["0007"]
+        assert repeated.database_update.current_revisions == ["0007"]
+        assert repeated.database_update.migrations == []
+        assert repeated.next_steps == []
         with database.read() as session:
             assert session.get(EntityRow, "retained") is not None
     finally:
@@ -104,6 +124,12 @@ def test_direct_command_flags_json_help_and_errors(tmp_path: Path) -> None:
     envelope = json.loads(result.stdout)
     assert envelope["status"] == "success" and envelope["schema_version"] == 1
     assert envelope["data"]["database_initialized"]
+    assert envelope["data"]["database_update"]["previous_revisions"] == []
+    assert envelope["data"]["database_update"]["current_revisions"] == ["0007"]
+    assert envelope["data"]["database_update"]["migrations"][-1] == {
+        "revision": "0007",
+        "description": "Create durable event positions, cursor secrets and scoped retention intervals.",
+    }
     error = subprocess.run(
         [*command, "init", "--invalid", "--json"],
         capture_output=True,
@@ -147,3 +173,89 @@ def test_shell_reuses_commands_without_leaking_options(tmp_path: Path) -> None:
     shell.onecmd_plus_hooks("help init")
     assert "--env-file" in output.getvalue()
     assert shell.onecmd_plus_hooks("exit")
+
+
+@pytest.mark.parametrize(
+    ("revision", "restore_file"),
+    [("0006", False), ("0007", False), ("0006", True), ("0007", True)],
+)
+def test_init_reports_only_the_work_performed(
+    tmp_path: Path, revision: str, restore_file: bool
+) -> None:
+    """Exercise database-only, configuration-only, combined and no-op calls on real schemas."""
+    config = tmp_path / "existing"
+    overrides = DirectoryOverrides(config_dir=config)
+    Initializer().initialize(overrides)
+    setup = PathResolver().resolve(overrides)
+    database = Database(setup.paths.database_url(setup.settings))
+    try:
+        if revision == "0006":
+            with database.engine.begin() as connection:
+                migration_config = database.migration_config()
+                migration_config.attributes["connection"] = connection
+                command.downgrade(migration_config, revision)
+        with database.transaction() as session:
+            session.add(EntityRow(name="retained"))
+        if restore_file:
+            (config / "profiles" / "default.toml").unlink()
+        original = (config / "audre.toml").read_bytes()
+        output = io.StringIO()
+        shell = AudreShell(
+            InvocationOptions(directories=overrides), stdin=io.StringIO(), stdout=output
+        )
+        shell.onecmd_plus_hooks("init")
+        assert shell.command_status == 0
+        text = output.getvalue()
+        assert "Initialization complete" not in text
+        assert "Next steps" not in text
+        assert "Configure targets" not in text
+        if revision == "0006":
+            assert "Database upgraded from schema revision 0006 to 0007." in text
+            assert "Applied database migrations:" in text
+            assert (
+                "0007: Create durable event positions, cursor secrets and scoped retention intervals."
+                in text
+            )
+            assert "Database initialized" not in text
+        else:
+            assert (
+                "Database schema already up to date (revision 0007); no migrations applied." in text
+            )
+            assert "Applied database migrations" not in text
+        if restore_file:
+            assert "Created 1 missing configuration file:" in text
+            assert "Preserved 6 existing configuration files." in text
+            assert (config / "profiles" / "default.toml").is_file()
+        else:
+            assert "Configuration: no files needed to be created." in text
+            assert "Preserved 7 existing configuration files." in text
+        assert ("Nothing to do." in text) == (revision == "0007" and not restore_file)
+        assert (config / "audre.toml").read_bytes() == original
+        with database.read() as session:
+            assert session.get(EntityRow, "retained") is not None
+            assert (
+                session.connection()
+                .exec_driver_sql("SELECT version_num FROM alembic_version")
+                .scalar()
+                == "0007"
+            )
+    finally:
+        database.close()
+
+
+def test_fresh_init_reports_configuration_database_and_next_steps(tmp_path: Path) -> None:
+    """First-time initialization reports both operations and includes relevant setup guidance."""
+    output = io.StringIO()
+    shell = AudreShell(
+        InvocationOptions(directories=DirectoryOverrides(config_dir=tmp_path / "fresh")),
+        stdin=io.StringIO(),
+        stdout=output,
+    )
+    shell.onecmd_plus_hooks("init")
+    assert shell.command_status == 0
+    text = output.getvalue()
+    assert "Created 7 missing configuration files:" in text
+    assert "Database initialized at schema revision 0007." in text
+    assert "Applied database migrations:" in text
+    assert "Next steps:" in text
+    assert "Nothing to do" not in text

@@ -21,6 +21,7 @@ from pydantic import Field, JsonValue
 from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
 from audre.browser.evidence import BrowserActionTrace
+from audre.browser.failures import BrowserFailureCapture
 from audre.browser.service import LoginService
 from audre.browser.session import BrowserSession, BrowserWorker
 from audre.browser.rate_limits import SiteCooldown
@@ -396,6 +397,7 @@ class AttemptExecutor:
                 settings=self.service.setup.settings.browser,
             )
             browser.traffic = self.traffic(name)
+            browser.failure_capture = BrowserFailureCapture(self.service.writer.redactor, name)
             if self.service.setup.settings.diagnostics.traces:
                 browser.trace = BrowserActionTrace()
             browsers[name] = browser.__enter__()
@@ -449,6 +451,8 @@ class AttemptExecutor:
                 if not self.authenticate(exc, browsers):
                     return None
             except (AudreError, BrowserTimeout) as exc:
+                for browser in browsers.values():
+                    browser.capture_failure("collection", type(exc).__name__)
                 error = self.normalize(exc)
                 EventLogging.event(
                     Event(
@@ -481,6 +485,10 @@ class AttemptExecutor:
                 self.transition(
                     Outcome.RUNNING, "attempt.restarted", "Retrying safe plan from its beginning"
                 )
+            except Exception as exc:
+                for browser in browsers.values():
+                    browser.capture_failure("collection", type(exc).__name__)
+                raise
 
     def pipeline(self, browsers: dict[str, BrowserSession]) -> CollectedRecords:
         """Reuse fixed coverage windows and discard temporary outputs before returning values."""

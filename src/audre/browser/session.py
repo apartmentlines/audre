@@ -209,6 +209,8 @@ class BrowserSession(BrowserPage):
             if self._context is not None:
                 self._context.close()
         finally:
+            if self.failure_capture is not None:
+                self.failure_capture.detach()
             self._context, self._page = None, None
             self._lease.release()
             if self.traffic is not None:

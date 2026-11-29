@@ -15,6 +15,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.evidence import BrowserActionTrace
+from audre.browser.failures import BrowserFailureCapture
 from audre.browser.responses import ResponseBuffer
 from audre.browser.traffic import BrowserTraffic
 from audre.diagnostics.logging import EventLogging
@@ -36,6 +37,7 @@ class BrowserPage:
         self._page = page
         self.traffic: BrowserTraffic | None = None
         self.trace: BrowserActionTrace | None = None
+        self.failure_capture: BrowserFailureCapture | None = None
 
     def recover_read[T](self, operation: Callable[[], T], *, label: str = "read") -> T:
         """Replay only a caller-defined read unit after trusted browser rate-limit evidence."""
@@ -59,12 +61,18 @@ class BrowserPage:
             return result
         except Exception as exc:
             error = type(exc).__name__
+            self.capture_failure(label, error)
             if self.traffic is not None:
                 self.traffic.check()
             raise
         finally:
             if self.trace is not None:
                 self.trace.record(label, started, error)
+
+    def capture_failure(self, operation: str, error_type: str) -> None:
+        """Save passive failure observations before recovery can replace the current document."""
+        if self.failure_capture is not None:
+            self.failure_capture.failure(operation, error_type)
 
     @contextmanager
     def new_page(self) -> Iterator[BrowserPage]:
@@ -79,14 +87,21 @@ class BrowserPage:
         child = BrowserPage(self.worker, self.pacing, page)
         child.traffic = self.traffic
         child.trace = self.trace
+        if self.failure_capture is not None:
+            child.failure_capture = self.failure_capture.fork()
         try:
             yield child
+        except Exception as exc:
+            child.capture_failure("page", type(exc).__name__)
+            raise
         finally:
             self.worker.check_owner()
             try:
                 if not page.is_closed():
                     page.close()
             finally:
+                if child.failure_capture is not None:
+                    child.failure_capture.detach()
                 child._page = None
 
     def _owned_page(self) -> Page:
@@ -97,6 +112,8 @@ class BrowserPage:
             raise AudreError("Browser session is closed")
         if self.traffic is not None:
             self.traffic.active_page = self._page
+        if self.failure_capture is not None:
+            self.failure_capture.attach(self._page)
         return self._page
 
     @property
@@ -150,6 +167,8 @@ class BrowserPage:
         """Retry the same navigation without unwinding the collector's pending work."""
         page = self._owned_page()
         self.pacing.action("navigate")
+        if self.failure_capture is not None:
+            self.failure_capture.begin(url)
         navigation_failure: AudreError | None = None
 
         def observe(response: Response) -> None:
@@ -224,7 +243,8 @@ class BrowserPage:
         self._call(
             lambda: self._owned_page()
             .locator(selector)
-            .first.wait_for(state="visible", timeout=timeout_ms)
+            .first.wait_for(state="visible", timeout=timeout_ms),
+            "wait_visible",
         )
 
     def scroll(self, distance: int) -> None:
@@ -247,7 +267,7 @@ class BrowserPage:
 
     def evaluate(self, expression: str, *, timeout_ms: float = 15_000) -> JsonValue:
         """Read through the rate-limit guard without replaying arbitrary JavaScript."""
-        return self._call(lambda: self._evaluate(expression, timeout_ms=timeout_ms))
+        return self._call(lambda: self._evaluate(expression, timeout_ms=timeout_ms), "evaluate")
 
     def _evaluate(self, expression: str, *, timeout_ms: float) -> JsonValue:
         """Evaluate internal extraction code under a finite browser-side operation timeout."""
@@ -270,7 +290,8 @@ class BrowserPage:
     def wait_until(self, expression: str, timeout_ms: float = 15_000) -> None:
         """Wait for a source readiness condition while dispatching browser response events."""
         handle = self._call(
-            lambda: self._owned_page().wait_for_function(expression, timeout=timeout_ms)
+            lambda: self._owned_page().wait_for_function(expression, timeout=timeout_ms),
+            "wait_until",
         )
         handle.dispose()
 

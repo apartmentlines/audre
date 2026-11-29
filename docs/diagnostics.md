@@ -78,6 +78,23 @@ catches up after an earlier scan. Tail, cursor, resume, and `--after-event` are
 alternative starting positions. Follow cannot be combined with `--until` or
 `--cursor`.
 
+## Inspect page-load failures
+
+Replace `RUN_ID` with the affected run:
+
+```sh
+audre logs --run RUN_ID --operation browser.failure --tail all --json
+```
+
+These events capture JavaScript errors, failed requests, and outstanding requests
+with their ages when collection encounters a browser failure. They are included
+in diagnostic exports without enabling screenshots or traces. Keep `record_level`
+at `warning`, `info`, or `debug` to retain them.
+
+Outstanding requests may be normal background activity; compare them with the
+errors before identifying a cause. Nonzero `dropped_errors`, `dropped_requests`,
+or `capture_errors` indicate incomplete evidence.
+
 ## Export evidence
 
 ```sh

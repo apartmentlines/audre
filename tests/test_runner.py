@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.pool import QueuePool
 
 from audre.browser.pacing import PacingPolicy
+from audre.browser.failures import BrowserFailureCapture
 from audre.browser.session import BrowserSession, BrowserWorker
 from audre.config.credentials import Credentials
 from audre.config.initialize import Initializer
@@ -368,6 +369,28 @@ def test_failure_discards_whole_plan_and_continues_unrelated_plan(
         for event in runner.events()
         if event.operation == "attempt.stopped"
     )
+
+
+@pytest.mark.parametrize("mode,error_type", [("hard", "ValueError"), ("transient", "AudreError")])
+def test_collection_failure_captures_browser_evidence_before_recovery(
+    runner: RunnerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    error_type: str,
+) -> None:
+    """Enable passive capture for normal runs and snapshot both parser and retryable failures."""
+    captured: list[tuple[str, str, str]] = []
+
+    def failure(capture: BrowserFailureCapture, operation: str, kind: str) -> None:
+        assert capture.redactor is runner.writer.redactor
+        captured.append((capture.site, operation, kind))
+
+    monkeypatch.setattr(BrowserFailureCapture, "failure", failure)
+    runner.set_profile(["collect_facebook"])
+    runner.sites["facebook"].mode = mode
+    result = runner.service.run("default")
+    assert captured == [("facebook", "collection", error_type)]
+    assert result.run.outcome == (Outcome.FAILED if mode == "hard" else Outcome.SUCCEEDED)
 
 
 def test_safe_retry_discards_temporary_state_and_records_required_wait(

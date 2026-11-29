@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import platform
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +17,8 @@ from playwright.sync_api import TimeoutError as BrowserTimeout
 from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
 from audre.browser.session import BrowserSession, BrowserWorker
+from audre.diagnostics.logging import EventLogging
+from audre.domain.contracts import Event as DiagnosticEvent
 from audre.domain.contracts import Outcome
 from audre.domain.errors import AudreError, AuthenticationRequired, ErrorCategory
 from audre.domain.interfaces import BrowserOperations
@@ -122,18 +123,17 @@ def local_page() -> Iterator[str]:
 
 
 def test_pacing_variation_fast_required_and_cancellation(
-    caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep reasoned variable human delays, required fast waits and immediate interruption."""
     durations: list[float] = []
+    events: list[DiagnosticEvent] = []
 
     def record(seconds: float) -> bool:
         durations.append(seconds)
         return False
 
-    caplog.set_level(logging.DEBUG, logger="audre.browser.pacing")
-    monkeypatch.setattr(logging.getLogger("audre.browser.pacing"), "handlers", [caplog.handler])
+    monkeypatch.setattr(EventLogging, "event", events.append)
     human = PacingPolicy(random_source=Random(0), waiter=record)
     for _ in range(50):
         human.action("read")
@@ -142,7 +142,12 @@ def test_pacing_variation_fast_required_and_cancellation(
     assert len(set(durations[:50])) == 50
     assert all(0.6 <= delay <= 1.8 for delay in durations[:50])
     assert 10 <= durations[50] <= 30 and 2 <= durations[51] <= 5
-    assert "sustained-work break" in caplog.text and "page review" in caplog.text
+    assert [event.details["reason"] for event in events if event.operation == "browser.wait"][
+        -2:
+    ] == [
+        "sustained-work break",
+        "page review",
+    ]
     fast = PacingPolicy("fast", waiter=record)
     fast.action("read")
     fast.review()

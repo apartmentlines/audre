@@ -1,148 +1,87 @@
-# Discussion collection
+# Understand collected data
 
-The starter plans collect Facebook groups and Reddit subreddits through AUDRE's
-owned Camoufox browser. Each target requires two passes; every target in the plan
-must complete before any records or feed checkpoints publish. A failed required
-feed, incomplete discussion, or later target rolls back the entire plan's work.
+The starter plans collect accessible Facebook group and Reddit subreddit
+discussions. A plan succeeds only when every target completes its required
+passes. Results become visible together after success; progress counts during
+collection describe observations awaiting publication.
 
-`Facebook.collect` and `Reddit.collect` receive trusted settings and a
-`TargetReadContext`, then return a `TargetCollection` containing temporary records
-and validated completion evidence. Read-only history lookups close their database
-transactions before browser work. Collectors cannot publish or advance tracking.
+## Adjust collection settings
 
-## Settings and source windows
+Edit the existing `[steps.settings]` table in the relevant plan:
 
-Set these values in each collection step's `[steps.settings]` table:
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `historical_backstop_days` | 3 | Earliest source time considered by each chronological pass, relative to the fixed run boundary. |
-| `timestamp_overlap_hours` | 24 | Inclusive overlap before that feed's committed newest timestamp, bounded by the backstop. |
-| `collection_timeout_seconds` | 3600 | Active time available per target across both passes and ordinary retries. |
-| `recent_activity_posts` | 25 | Facebook only: distinct discussions selected from Recent Activity. |
-
-Settings belong to the plan step; entities own schemas, identity and update policy.
-Different target policies can use separate plans. Unknown or site-inapplicable
-settings fail validation. The profile independently selects human/fast pacing and
-headless/headed operation.
-
-Each chronological feed uses its own committed checkpoint:
-
-```text
-backstop = run_start - historical_backstop_days
-cutoff = backstop if checkpoint is absent else max(
-    checkpoint - timestamp_overlap_hours, backstop
-)
+```toml
+[steps.settings]
+historical_backstop_days = 3
+timestamp_overlap_hours = 24
+collection_timeout_seconds = 3600
 ```
 
-The eligible interval is `[cutoff, run_start]`, inclusive. The UTC whole-second
-run boundary stays fixed across targets and retries. Equality is processed;
-encountering a known record never terminates traversal. Source ordering and the
-entire loaded batch are checked before accepting a strictly older boundary.
-Recognized pinned/recommended placements cannot terminate the chronological feed.
-Unknown eligible timestamps, unexplained ordering changes, and truncation before
-the cutoff fail explicitly. Positive source evidence is required for exhaustion.
+For Facebook, the table also supports `recent_activity_posts = 25`.
 
-Only qualifying feed observations advance that feed's timestamp. Incidental
-thread content and old ancestors do not. A successful empty read retains the
-timestamp and advances completion provenance. Initial historical limits and gaps
-excluded by the backstop are reported. Overlap mitigates delayed visibility; it
-cannot recover arbitrarily delayed indexing or moderation.
+| Setting | Effect |
+| --- | --- |
+| `historical_backstop_days` | Maximum age considered by chronological feeds, measured from the run boundary |
+| `timestamp_overlap_hours` | How far before the last successful feed timestamp to reread, limited by the backstop |
+| `collection_timeout_seconds` | Active time allowed per target across its passes and ordinary retries |
+| `recent_activity_posts` | Number of distinct Facebook Recent Activity discussions to inspect |
 
-## Reddit subreddits
+Increase the backstop before an initial run if you need more history. Increasing
+it later does not force a full backfill: existing feed checkpoints and overlap
+still determine the start. Larger windows or activity samples can take longer.
+Login assistance and site cooldown time are excluded from active deadlines.
 
-Reddit requires verified New Posts and the community-wide Recent Comments feed.
-Both are checked before substantial collection and during traversal. Unavailable
-comments, wrong redirects or mode loss fail the plan.
+## Understand repeat runs
 
-The New Posts pass collects every eligible post's title, full accessible text and
-metadata. A feed card with an omitted body or truncation control requires a
-discussion read, including for a stored post. Omission cannot replace known text
-with a title-only value. Other complete post observations do not require expanding
-every thread; the separate comments pass discovers recent comments independently.
+On the first collection, each chronological feed reads back to the historical
+backstop. On later runs it starts from the later of the backstop or its last
+successful timestamp minus the overlap. The end boundary stays fixed for the
+attempt; records exactly on a boundary are included.
 
-Recent Comments has its own cutoff. It includes replies on old posts. A missing
-root causes retrieval of the post and all accessible comments/replies, regardless
-of age, before returning to the unread feed queue and validated cursor. Completed
-discussions are reused within the attempt. Existing committed parents can establish
-context without fetching them solely for batch membership. Missing intermediate
-parents or a comment absent from the main thread require verified context or
-direct-permalink reads.
+For example, with a three-day backstop and 24-hour overlap, a feed whose last
+successful timestamp is an hour ago rereads roughly 25 hours. After a week
+without collection, the next run covers only the last three days. Increase your
+collection frequency to avoid such gaps. Overlap helps with delayed visibility
+but cannot recover every late moderation or indexing change.
 
-Modern discussion markup and the legacy comments listing use consistent rendered
-text extraction, preserving paragraphs and preformatted text. Comment bodies exclude
-descendant replies and interface labels. Published URLs use stable source IDs;
-source paths used for navigation remain scoped and validated. Whole-second listing
-times retain their precision while finer discussion timestamps remain on records.
-Image descriptions, media transcripts and external linked articles are not collected.
+Recollected records keep their identity. Starter entities update changed values;
+omitted fields preserve known data. A refreshed missing-parent verification time
+can count as an update even when the discussion text is unchanged.
 
-## Facebook groups
+## Reddit coverage
 
-The New Posts pass verifies chronological ordering, reaches its cutoff, and fully
-expands the accessible discussion for every qualifying post. Comments and replies
-within those discussions have no separate age cutoff.
+Every target requires both **New Posts** and the community-wide **Recent Comments**
+feed. They maintain separate timestamps. Recent Comments can discover new replies
+on old posts; AUDRE fetches missing discussion context when needed.
 
-The mandatory Recent Activity pass selects the first configured number of distinct
-in-scope discussion IDs in displayed order, or a positively verified end of feed.
-It has no date cutoff. Duplicate IDs consume no extra slots. A discussion already
-completed in New Posts counts toward the activity sample; its traversal is reused
-unless new source evidence requires refreshing it. Confirmed individually
-unavailable selected discussions retain their sample position and exclusion proof.
+Collected posts include their accessible text and metadata. Complete feed posts
+do not require fetching every old comment: the comments pass discovers recent
+comments separately. Discussions fetched for missing context include all
+accessible comments and replies, including older ones.
 
-The browser reads scoped document data and responses generated by ordinary UI
-actions; it sends no independent GraphQL requests. Quoted/attached stories are not
-additional group posts. Explicit attachment-only posts receive a bracketed
-`[AUDRE: ...]` description distinguishing images, shared posts with images and
-generic attachments. This is generated metadata, not OCR or quoted source text;
-actual accompanying text is retained and media is not downloaded.
+An unavailable required feed or incomplete discussion fails the plan. Images,
+media transcripts, and external linked articles are outside collection coverage.
 
-Recent Activity is a limited sample, not a guarantee that every new comment on
-every old group post was found. The source changes during traversal, so the two
-passes are not a transactional website snapshot. Counts and explicit exclusions
-qualify the completion report.
+## Facebook coverage
 
-## Identity, hierarchy and completion
+**New Posts** reads back to its cutoff and expands accessible comments and replies
+for each qualifying post, regardless of the comments' age.
 
-Starter identities combine canonical target, `node_type` (`post` or `comment`)
-and source ID. `kind` describes `post`, `comment` or `reply`; replies share the
-comment identity namespace. Reddit retains `t3_`/`t1_` source prefixes. Public
-author fields and source timestamps are retained when observed; modification
-times are never inferred.
+**Recent Activity** inspects the first configured number of distinct discussions
+in displayed order, or the available feed if shorter. It has no date cutoff.
+Discussions already read in New Posts count toward this sample.
 
-Replies reference their immediate parent and separately retain their root post.
-Cross-target/entity links, contradictory parents, cycles and self-links fail.
-Missing fields cannot erase known data. A source-confirmed deleted or removed
-ancestor may remain unresolved, with its source identity, reason and verification
-time preserved. No ancestor body is fabricated and no reply is attached to an
-invented root. Later collection resolves that relationship atomically. A fresh
-verification timestamp is relationship metadata and can count as an update even
-when content is unchanged.
+Recent Activity is a sample: new comments on other old posts may be missed.
+Textless attachments receive an `[AUDRE: ...]` description; that description is
+generated metadata, not OCR or source text. Media is not downloaded.
 
-Full discussions use an iterative queue for comments, nested replies, text
-expansions and source-linked continuations. They require a verified inclusive
-mode. A focused continuation may inherit that mode only with matching source-link,
-thread, focused-comment and parent evidence. Empty discussions require positive
-empty-source evidence. There is no successful count or reply-depth cap; all
-accessible continuation work must be exhausted.
+## Interpret missing content and counts
 
-Each load must make progress through new identities, content, cursors or verified
-control exhaustion. Three consecutive completed loads without progress, repeated
-cursors, missing parent evidence, unreadable source structure, response-budget
-exhaustion or an active deadline failure prevent publication. Controls target the
-English interface. Finite readiness and parsing limits also apply in fast mode.
+Deleted or removed ancestors can leave labeled gaps in a conversation. AUDRE
+preserves known parent relationships and the reason for an unavailable parent;
+it does not invent missing text. A later collection can resolve the gap.
 
-HTTP 429 or positive quota-exhaustion evidence pauses site traffic under the shared
-[cooldown policy](configuration.md). The same attempt resumes safe reads with
-completed discussions and feed position retained. Trusted cooldown and explicit
-human login time are excluded from active deadlines. Ordinary transient failures
-use the runner's finite retry policy. See [runs.md](runs.md).
-
-## Verification
-
-Headless fixtures cover full traversal, old roots, deep parent chains, feed loss,
-timestamp boundaries, missing context, repeat stability, throttling and atomic
-rollback. Actual authenticated first/repeat runs and developer content reviews
-are recorded separately in the [enhancement checklist](../data-retrieval-implementation-checklist.md)
-and [browser investigation](retrieval-browser-investigation.md). Their particular
-counts and source availability establish those observations, not universal coverage
-of inaccessible or future source content.
+Coverage depends on what your logged-in account can access. Collection controls
+target the English website interface. Source changes during collection, hidden
+content, and Facebook's activity sample limit completeness. A successful run
+reports completed coverage of those passes, not a snapshot of everything on the
+website. See [browsing and analytics](web.md) for interpreting stored counts.

@@ -1,130 +1,113 @@
-# Typed plan steps
+# Configure advanced plans
 
-`StepLibrary` explicitly registers input/output schemas, implementations and
-model-available tools. Each implementation declares Pydantic `input_type` and
-`output_type` contracts. `RegisteredStep` also declares its kind, settings type,
-required sites and optional preflight validation. Tools declare their description,
-settings type and required sites. Registrations supply code; TOML does not import
-or execute arbitrary Python expressions.
+Use this guide when you need different targets, collection policies, or AI steps.
+For the supplied workflows, [editing targets and profiles](configuration.md) is
+sufficient. Plans select capabilities already installed in AUDRE; a TOML name
+cannot add support for a new website or import Python code.
 
-`Pipeline.prepare(plan, models)` resolves these registrations before execution.
-It rejects wrong contracts/kinds, missing or forward references, known missing
-fields and incompatible reference types, invalid literal inputs/settings,
-undeclared required sites and unavailable tools. AI requirements check the
-effective provider/model, credentials and required capabilities. Python steps
-that never call models require neither defaults nor credentials. Collection
-preflight checks statically resolved entities and targets against the plan's
-declarations; runtime checks also apply to dynamic inputs and AI tool arguments.
+## Create a plan with a different collection policy
 
-`Pipeline.execute(prepared, context)` runs ordered steps on the context's owning
-worker. Inputs and outputs are validated at each boundary. Intermediate outputs,
-loop state and model conversations remain in memory for this attempt. A failure
-returns no pipeline result. The engine has no database session or publisher.
-`PipelineResult.final` is the configured last step's output, or `None` if that
-step was skipped; it does not implicitly concatenate intermediate outputs.
-Whole-plan reconciliation/publication belongs to the runner.
-
-## References, conditions and loops
-
-An input value that is an entire reference retains its JSON type:
-
-- `$plan.name`, `$plan.targets`, `$plan.sites`, `$plan.entities` read plan values.
-- `$steps.<earlier-id>` reads a complete validated output; append `.field` paths
-  to read object fields. References cannot read a future or skipped producer.
-- `$loop.iteration` is the current one-based iteration.
-- `$loop.previous` is the preceding iteration's validated JSON output, initially
-  null. A field path into a missing previous output fails explicitly.
-- `$$text` is the literal string `$text`. Embedded text is not interpolated.
-
-References can appear inside lists or objects. There is no expression evaluator,
-array indexing language or general workflow graph. Dynamic JSON fields receive
-full validation when their values become available.
-
-Conditions compare one preceding step's output field to an explicit JSON value:
+In the configuration directory printed by `audre init`, copy
+`plans/collect_reddit.toml` to `plans/reddit_weekly.toml`. Change its top-level
+`name` to `reddit_weekly`, supply your targets, and edit the existing collection
+settings. For example:
 
 ```toml
-[steps.condition]
-step = "inspect"
-field = "ready"
-equals = true
+[steps.settings]
+historical_backstop_days = 7
+timestamp_overlap_hours = 48
+collection_timeout_seconds = 7200
 ```
 
-A nonmatching condition skips the step and records a diagnostic event. A later
-step that requires that missing output fails rather than receiving an invented
-null. Comparisons use exact JSON equality, avoiding boolean/integer coercion.
+Add `reddit_weekly` to your profile's `plans` list, then validate that profile:
 
-A bounded loop repeats the same step with current iteration/previous-output
-context and stops only when its validated output matches the condition:
+```sh
+audre validate default
+```
+
+Two plans using Reddit must run sequentially. Plans writing the same entity and
+target share records and feed checkpoints, so different windows do not establish
+independent collection histories. Review [repeat-run behavior](collection.md#understand-repeat-runs).
+
+## Store a separate collection
+
+To keep a separate Reddit dataset, create `entities/research_reddit.toml`:
 
 ```toml
-[steps.loop]
-max_iterations = 3
-until_field = "done"
-equals = true
+name = "research_reddit"
+parent = "reddit_subreddits"
+display_name = "Research Reddit"
 ```
 
-Reaching the limit without a match is an exhausted execution failure. The next
-attempt begins at the first step with fresh loop state. Complex decisions remain
-inside registered Python code or AI-driven steps.
+This inherits the starter record definition while keeping its own data namespace.
+In your copied plan, change the top-level `entities` to `["research_reddit"]`
+and the collection step's `inputs.entity` to `"research_reddit"`. Validate again.
+The new entity has its own MCP grant; see [accounts](mcp.md#manage-accounts-and-access).
 
-## AI control and tools
+An inherited entity merges field descriptions and mappings by name; supplied
+schema, identity, and presentation definitions replace their inherited blocks.
+Keep the starter schema and identity for built-in collectors. For a custom
+entity definition, `tracking_policy` chooses `skip` (keep existing records),
+`update` (replace changed values), or `version` (also retain revisions). Changed
+schema or field meanings require a new `schema_version`.
 
-`AIImplementation` has the same declared input/output contracts as a Python
-implementation. It receives the configured objective, validated inputs, current
-loop context, selected tool definitions and output schema. It can return an
-answer directly or request supplied tools repeatedly. AUDRE validates arguments,
-dispatches tools synchronously on the owning worker, validates returned values,
-and continues the conversation with matching call IDs and signed continuation.
+## Choose an AI collection step
 
-There is no plan-level single-call/iterative mode. AI settings bound work:
+The starter Python steps need no model. If you want model-directed tool use,
+first [configure a provider and model](models.md). In a Reddit plan, replace the
+existing collection step and its settings with:
 
-| Setting | Default |
+```toml
+[[steps]]
+id = "collect"
+kind = "ai"
+implementation = "ai_collect"
+input_schema = "collection_request"
+output_schema = "collected_records"
+inputs = { targets = "$plan.targets", entity = "reddit_subreddits" }
+objective = "Collect every supplied target using reddit_collect and return its complete result."
+tools = ["reddit_collect"]
+
+[steps.settings]
+max_model_requests = 8
+max_tool_calls = 32
+max_conversation_bytes = 4194304
+
+[steps.settings.tool_settings.reddit_collect]
+historical_backstop_days = 3
+timestamp_overlap_hours = 24
+collection_timeout_seconds = 3600
+```
+
+Keep the plan's `sites`, `entities`, and `targets` declarations; match the input
+entity to your plan. Validate before running. The budgets limit work per step
+iteration; exhausting one fails the step. Tool collection settings belong under
+`tool_settings`, while Python collection uses `[steps.settings]` directly.
+Model calls incur provider charges, and retries can repeat them.
+
+## Connect steps and control repetition
+
+Steps run in file order. A plan publishing entities must finish with
+`collected_records`; outputs from earlier steps are not automatically combined.
+Use these references as complete input values:
+
+| Reference | Value |
 | --- | --- |
-| `max_model_requests` | 8 |
-| `max_tool_calls` | 32 |
-| `max_conversation_bytes` | 4 MiB |
-| `model_settings` | Empty; shared/provider defaults apply. |
-| `tool_settings` | Per-selected-tool settings, validated against registration. |
+| `$plan.targets`, `$plan.name`, `$plan.sites`, `$plan.entities` | Declared plan values |
+| `$steps.STEP_ID` or `$steps.STEP_ID.field` | An earlier step's output or field |
+| `$loop.iteration` | Current iteration, starting at 1 |
+| `$loop.previous` | Previous output, initially null |
+| `$$text` | Literal `$text` |
 
-Exhausting a budget fails the step. Unknown tools, invalid arguments/results,
-model failures and tool exceptions stop execution; shared transient,
-authentication and cancellation categories propagate to the runner. A model
-cannot choose its own targets, credentials, traversal budgets, site ownership
-or publication capability outside the supplied tool contract.
+References work inside lists and objects; embedded string interpolation and
+array-index expressions are unsupported. Reading a skipped step's output fails.
 
-Built-in collection operations are registered for each explicitly registered
-site as `<site>_collect`, using `collection_request` and `collected_records`.
-They are available as Python steps and read-only collection tools. Their inputs
-contain `entity` and `targets`; traversal bounds come from trusted settings.
-They receive copied committed tracking windows and cannot advance them.
-Their output includes coupled target-completion evidence as well as records.
-The attempt privately retains the actual browser-read receipts; final output
-must match those receipts. Model-produced success claims, omitted targets, altered
-source records or fabricated checkpoint evidence cannot establish completion.
-The runner rechecks this evidence before whole-plan publication.
-Entity normalization uses the invocation's identity resolver, including explicitly
-registered identity rules, so collection and later publication share the same policy.
-`ai_collect` exposes the same contracts with AI control; its objective and chosen
-collection tools must be supplied explicitly. The generated starter plans use
-Python collection and do not require model credentials.
+For an installed step that returns a `ready` field, a later step can use
+`[steps.condition]` with `step = "EARLIER_STEP_ID"`, `field = "ready"`, and
+`equals = true`. Replace the ID with the preceding step's ID. A mismatch skips
+that later step.
 
-Both step kinds receive independently inherited provider/model selection.
-Python code can call `context.models.request(...)` with that selection. The
-bound model service checks worker ownership and credentials at the call boundary;
-it rejects a request that tries to replace the effective step selection.
-
-Diagnostics correlate model requests, tool calls, step iterations and skips
-with run, attempt, profile, plan, step and declared entities. They retain usage
-and operation counts, not prompts, source values, reasoning or step outputs.
-Browser handles never cross workers. SDK HTTP state is isolated as described in
-[models.md](models.md); model-selected browser actions still execute on the
-plan's owning worker.
-
-Verification compares Python and controlled AI implementations against arithmetic
-examples and their unchanged downstream consumers. Additional tests exercise
-loops, branching, missing outputs, preflight failures, model/tool budgets,
-scope rejection, dynamic Python model calls, cancellation and foreign-worker
-rejection. A headless browser test executes an AI-selected read tool and all
-four production SDK translations with controlled HTTP responses while the
-browser remains usable on its owner. These tests do not claim live model quality;
-developer semantic checks remain checkpoint 21.
+For a step returning `done`, add `[steps.loop]` with `max_iterations = 3`,
+`until_field = "done"`, and `equals = true`. It repeats until the output matches;
+reaching the limit fails the attempt. Use these controls only with steps whose
+outputs provide the named fields, and validate the selected profile after edits.

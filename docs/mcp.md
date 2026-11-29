@@ -1,94 +1,23 @@
-# MCP serving and authentication
+# Connect MCP clients
 
-`audre mcp serve` runs independently of collection, using the selected installation
-and its existing database. It neither selects a profile nor launches a browser or
-model. `mcp serve` inside the shell uses the same service. Common directory,
-environment-file, debug, and JSON flags apply to both forms.
+MCP provides read-only access to collected records, schemas, logs, and execution
+status. It runs independently of collection and cannot start jobs or change
+configuration. Choose local development access or authenticated remote access.
 
-For request diagnostics, start the server and attach a local log viewer in another
-terminal using the same installation:
+## Connect locally
 
-```text
-audre mcp serve --config-dir .audre-dev/config
-audre logs --config-dir .audre-dev/config --operation library.log --debug --tail 0 --follow
+```sh
+audre mcp serve --no-auth
 ```
 
-OAuth authorization, registration, and token responses log their route and HTTP
-status at INFO; rejected requests log at WARNING. A DEBUG view also includes MCP,
-discovery, and stylesheet request statuses and elapsed time. Boundary warnings
-distinguish a Host mismatch from a null or untrusted Origin. Request summaries
-omit query strings, credentials, cookies, authorization codes, and response bodies.
+Connect your local MCP client to the printed URL, normally
+`http://127.0.0.1:8000/mcp`. This mode requires a literal loopback listener address
+and exposes all local entities and diagnostics without accounts. Keep it local;
+use OAuth for public ingress. Ctrl-C stops the server.
 
-The four tools are `records`, `schemas`, `events`, and `status`. They expose
-typed query contracts, including record IDs, entity/provenance/time filters,
-new-only and ancestor-context modes, schema metadata, and pagination. No tools
-control plans, credentials, configuration, accounts, or models.
+## Connect through HTTPS and OAuth
 
-## Event history and execution status
-
-`events` returns already-recorded history promptly. It never subscribes, waits for
-future events, or streams a tool response, and it does not need the local notification
-broker. Clients can request later catch-up explicitly. These are tool arguments:
-
-```json
-{"query":{"entities":["reddit_subreddits"],"sites":["reddit"],"severity":"debug","since":"2026-11-28T00:00:00Z","until":"2026-11-29T00:00:00Z","page_size":100}}
-```
-
-Event filters are singular `run_id`/`attempt_id`, arrays `entities`, `profiles`,
-`plans`, `steps`, `sites`, `operations`, `categories`, `outcomes`, minimum `severity`
-(default `info`), and aware `since`/`until` (inclusive/exclusive). Arrays use OR;
-different dimensions use AND. Operation matching is exact. `warn` aliases `warning`.
-`tail` accepts a nonnegative integer or `"all"`; default selection is latest 50
-matches without time bounds, otherwise all matches in the interval. Each call
-returns at most `page_size` events (default 50, range 1–500), oldest first.
-
-```json
-{"query":{"entities":["reddit_subreddits"],"tail":10}}
-{"query":{"entities":["reddit_subreddits"],"tail":"all","page_size":100}}
-{"query":{"entities":["reddit_subreddits"],"cursor":"SNAPSHOT_TOKEN","page_size":100}}
-{"query":{"entities":["reddit_subreddits"],"tail":0}}
-{"query":{"entities":["reddit_subreddits"],"resume":"RESUME_TOKEN"}}
-```
-
-The result contains `schema_version`, structured `events`, `next_cursor`,
-`resume_cursor` and `notices`. Finish snapshot pages using `next_cursor`; when
-it becomes null, save `resume_cursor` for later catch-up. `tail: 0` initializes a
-position without returning history. Tail, cursor and resume are mutually exclusive.
-Repeat identical normalized filters on continuation; page size can change.
-New commits do not alter an existing snapshot's horizon. Empty results still give
-a resume position. CLI NDJSON framing and raw numeric global positions are not
-part of the MCP contract.
-
-Permissions and account state are rechecked on every call. Encrypted cursors bind
-principal, credential generation, current scope, filters and database generation;
-tampering, another account, permission changes and restored databases invalidate
-them. Unscoped events stay local. Mixed-entity events hide shared messages, context,
-details and artifacts; only authorized entity-specific detail remains. Filtering
-cannot probe hidden context. `event.scoped` selects the safe mixed-event label.
-Inaccessible execution IDs return no evidence without disclosing their existence.
-`retention_gap` and `recording_level` notices are likewise scoped; gaps do not claim
-that deleted events matched every other filter. No global high-water or match counts
-are exposed. Lower recording settings cannot be repaired by requesting DEBUG later.
-
-`status` has its own query: run/attempt IDs, arrays of entities/profiles/plans/sites/
-outcomes, run-start `since`/`until`, and `page_size` as a limit on run summaries.
-Outcome filters use current state. Event-only arguments such as severity, tail,
-operations and cursors are rejected. It returns concise authorized attempt states,
-retry metadata, retained warning/error counts and scoped notices. A partially
-authorized attempt has unknown outcome and hidden shared plan details; a remote
-run outcome is `scoped`. Site filtering uses available authorized site evidence.
-Run/attempt state remains available when lifecycle events were not recorded.
-
-```json
-{"query":{"entities":["reddit_subreddits"],"outcomes":["retrying","awaiting_login"],"page_size":20}}
-```
-
-Tool discovery publishes these schemas and read-only annotations. Live or bounded
-waiting MCP calls are deferred; use local CLI following for live observation.
-
-## OAuth serving
-
-Configure a dedicated public HTTPS origin with no path prefix:
+Edit the existing `[mcp]` table in `audre.toml`:
 
 ```toml
 [mcp]
@@ -97,99 +26,121 @@ port = 8000
 public_base_url = "https://audre.example.com"
 ```
 
-Forward HTTPS ingress to the listener, preserving the public Host header.
-Advertised URLs come from configuration; forwarded headers cannot override
-issuer or resource identity. The service rejects other Host headers and foreign
-Origin headers. Requests without an Origin header are supported for MCP clients.
-The operator supplies ingress; AUDRE does not provision it.
+Replace the public URL with your HTTPS origin, without a path prefix. Configure
+your tunnel or reverse proxy to forward to the listener and preserve the public
+Host header. AUDRE supplies the OAuth endpoints; you supply HTTPS ingress.
 
-Create an account with `audre users add NAME` and grant entities with
-`audre users grant NAME ENTITY`. Grants can precede collection. Then run:
+Create an account and grant the entities it may read:
 
-```text
+```sh
+audre users add alice
+audre users grant alice reddit_subreddits
+audre users grant alice facebook_groups
 audre mcp serve
 ```
 
-The printed connection URL is `https://YOUR_HOST/mcp`. The service exposes
-OAuth authorization-server discovery, protected-resource discovery, `/register`,
-`/authorize`, and `/token` at the same origin. Authlib handles dynamic client
-registration, authorization-code exchange, S256 PKCE, and refresh grants.
-Public clients use PKCE; confidential clients may register HTTP Basic or form
-client authentication. Redirects match registered URLs exactly and require
-HTTPS, except literal loopback HTTP callback IPs.
+Account creation prompts for a password. Configure your client with the printed
+`https://YOUR_HOST/mcp` URL and OAuth. For a client supporting dynamic registration,
+let it register its own client ID; optional manually supplied client ID/secret
+fields can remain empty. Enter the AUDRE username and password on AUDRE's sign-in
+page. An OAuth client ID identifies an application, not your AUDRE user.
 
-For a ChatGPT connection, select OAuth with dynamic client registration and
-leave optional client ID and client secret fields empty. These fields identify
-an OAuth application, not an AUDRE user. Enter the AUDRE username and password
-only on AUDRE's sign-in and consent page. An unregistered client ID produces
-`invalid_client` before login; the server logs the error category without
-including the authorization URL, state, or credentials.
+Clients need authorization-code OAuth with S256 PKCE and resource
+`https://YOUR_HOST/mcp`, with scope `audre:read`. Dynamic registration is supported;
+client-ID metadata document retrieval is not. Restarting AUDRE retains registered
+clients and authorization. Expired or invalidated credentials require reconnecting.
 
-Consent requires an AUDRE password and explicitly permits only reading the
-account's currently granted entities. Signed, expiring consent sessions bind
-CSRF tokens to the authorization request. Authorization and token requests
-must include `resource=https://YOUR_HOST/mcp`; the scope is `audre:read`.
-Consent responses use `Referrer-Policy: strict-origin` so browser form submissions
-retain their same-origin identity without sending authorization paths or query
-parameters in the referrer. Null and foreign request origins remain rejected.
-The consent page's `form-action` policy permits AUDRE and the validated callback
-origin so Chromium browsers can follow the OAuth redirect after submission.
-Only registered, validated redirect destinations enter that policy.
+## Manage accounts and access
 
-Authorization codes expire after five minutes and are consumed atomically.
-Access tokens expire after one hour. Refresh credentials rotate and have an
-absolute thirty-day lifetime. Replaying a rotated refresh credential revokes
-remaining credentials for that user/client pair. Password changes, deletion,
-and inactive accounts invalidate access; entity revocation affects the next
-query even while an access token remains unexpired.
-
-The database stores code/token digests, hashed confidential-client secrets, and
-automatically generated session-signing material. Initialized installation
-permissions protect this material. Restarting the service retains clients,
-unused codes, tokens, and consent-session signing state. No manual OAuth schema
-or secret setup is needed after `audre init`.
-
-Protected reads enforce current grants before counts, schemas, ancestor
-expansion, and diagnostic summaries. Unscoped events remain local. Mixed-entity
-diagnostics exclude unauthorized fields. OAuth protocol state writes do not
-grant access to application mutations.
-
-## Local development without authentication
-
-```text
-audre mcp serve --no-auth --config-dir .audre-dev/config
+```sh
+audre users list
+audre users passwd alice
+audre users grant alice reddit_subreddits
+audre users revoke alice facebook_groups
+audre users delete alice
 ```
 
-This invocation requires a literal loopback listener IP (`127.0.0.1` or `::1`),
-uses a local HTTP URL, and requires no public origin, users, grants, or OAuth
-state. It exposes all local entities and local diagnostics, including unscoped
-events, through the same four read-only tools. OAuth endpoints are not mounted.
-Host/Origin checks allow only the configured local address. The startup message
-explicitly identifies authentication as disabled. Do not expose this mode
-through public ingress. Omitting the flag restores mandatory OAuth.
+New users start with no entity access. Grants can precede collection. Accounts
+are separate from collection profiles and website logins. Usernames start with
+an ASCII letter or digit and accept letters, digits, dots, underscores, and
+hyphens (1–100 characters); they are normalized to lowercase. Passwords accept
+12–1024 characters and exclude line breaks and NUL.
 
-## Verification and client limits
+Revocation affects the next query. Password changes invalidate existing access;
+deleting an account preserves collected data. Deletion prompts for confirmation.
+For automation, `add` and `passwd` accept `--password-stdin` to read one line from
+redirected input; `delete --yes` confirms deletion. Passwords are supplied through
+hidden prompts or stdin, never command arguments.
 
-Real loopback HTTP tests cover both modes, code/refresh expiry, S256 enforcement,
-CSRF and redirect rejection, token resource/issuer checks, refresh replay, two
-users, permission changes, record counts and ancestor scope, mixed diagnostics,
-and service restart. Separate CLI processes exercise both modes, custom paths,
-an alternate env file, and grants before first collection. The built wheel was
-also tested from an isolated installation directory, including headless native
-login, starter-plan collection, and MCP. OAuth tests simulate HTTPS ingress over local HTTP; they do
-not prove deployment TLS or the external ChatGPT client.
+## Query records and status
 
-Dynamic registration is supported; client-ID metadata document retrieval is not
-advertised. Actual ChatGPT discovery, consent, queries, revocation, password
-invalidation and retained access after restart passed developer checkpoint 24;
-see [the client evidence](developer-checkpoint-c.md).
+The client discovers four tools:
 
-The headless consent tests cover Camoufox/Firefox and Chromium, including browser
-origin/referrer handling and redirects for both approval and denial. Install the
-additional test browser with `python -m playwright install chromium` before
-running `pytest -m browser`. The HTML and CSS are included in the wheel under
-`audre/mcp/templates` and `audre/mcp/static` by the `src/audre` package selection.
+| Tool | Use |
+| --- | --- |
+| `records` | Filter and page through records, optionally with ancestors |
+| `schemas` | Understand the fields of permitted entities |
+| `events` | Read recorded logs and catch up later |
+| `status` | Inspect current runs, plan outcomes, and scheduled retries |
 
-The implementation uses the installed Authlib grant interfaces and MCP 2.x
-`MCPServer`. See [Authlib's authorization-server documentation](https://docs.authlib.org/en/latest/flask/1/authorization-server.html)
-and the [MCP authorization specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization).
+For a conversational client, ask “Show recent Reddit comments with their parent
+posts” or “Explain why the latest collection failed.” For direct tool calls, use
+the discovered schema. These are example `records` arguments:
+
+```json
+{"query":{"entities":["reddit_subreddits"],"mode":"new_in_context","time_field":"source_posted","since":"2026-11-28T00:00:00Z","until":"2026-11-29T00:00:00Z","page_size":50}}
+```
+
+Replace the dates with the interval you want. `since` is inclusive; `until` is
+exclusive. `time_field` accepts `source_posted`, `first_published` (default), or
+`content_changed`. `new_only` returns matches; `new_in_context` also includes
+available ancestors, which are marked as context and can repeat between pages.
+
+Pass `next_cursor` as `cursor` with the same selection until it is null. Pages fix which
+observations match but return current stored values. For incremental reading,
+save the completed sweep's `next_after_publication` and supply it as
+`after_publication` on the next sweep. Use `content_changed` to include updates,
+or `first_published` for newly collected records. Responses contain complete
+payloads and schemas; overly large responses fail explicitly. Reduce `page_size`
+or increase the response bounds exposed by the tool schema.
+
+## Read logs through a client
+
+These are `events` arguments, followed by a `status` example:
+
+```json
+{"query":{"entities":["reddit_subreddits"],"severity":"warning","tail":50}}
+```
+
+```json
+{"query":{"entities":["reddit_subreddits"],"outcomes":["retrying","awaiting_login"],"page_size":20}}
+```
+
+Events are bounded history, not a live stream. Pass `next_cursor` as `cursor`
+to finish pages, then use `resume_cursor` as `resume` to catch up later with the
+same filters. Supply only one of `tail`, `cursor`, or `resume` per request.
+`tail: 0` starts a position without returning history. Use the local
+[log follower](diagnostics.md#follow-and-filter-logs) for live monitoring.
+
+Permissions are checked on every request. Users see only their granted entities;
+partially visible runs can report a scoped or unknown outcome. Local-only events
+stay local. Permission changes can invalidate cursors; start a new query then.
+
+## Troubleshoot a connection
+
+In a second terminal using the same installation:
+
+```sh
+audre logs --operation library.log --debug --tail 0 --follow
+```
+
+| Problem | Check |
+| --- | --- |
+| Discovery cannot reach AUDRE | HTTPS ingress, listener port, and the configured public origin |
+| Host or Origin rejected | Proxy preserves the public Host; the client uses the configured origin |
+| `invalid_client` before login | Use dynamic registration or the client's registered ID, rather than an AUDRE username |
+| Login succeeds but no records appear | Entity grants, selected installation, and successful collection |
+| Access stops after a password or grant change | Reauthorize or restart the query with current permissions |
+
+Use [diagnostic export](diagnostics.md#export-evidence) when logs alone are
+insufficient.

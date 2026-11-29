@@ -1,136 +1,128 @@
-# Profile runs and publication
+# Run and schedule collection
 
-Foreground `audre run` prints its ID promptly and streams concise INFO progress to
-stderr. Add `--debug` for detailed operations. The final result goes to stdout,
-including one envelope with `--json`. Collection continues if its renderer fails.
-Another terminal can use `audre logs --run RUN_UUID --tail all --follow` for replay
-and live activity, or `--tail 0 --follow` for new events only. The same command in
-the interactive REPL keeps an editable prompt; `logs refine` changes filters and
-`logs stop` detaches. Detaching a viewer never cancels collection. See
-[diagnostics](diagnostics.md) for continuation and output contracts.
+## Save a website login
 
-`RunService.validate(profile)` resolves only the profile's selected plans,
-entities, explicit registrations and required model capabilities. Selected empty
-target lists, missing references, invalid site URLs, conflicting published schema
-versions and incompatible final contracts fail before browsers open. Unselected
-starter plans and unset MCP configuration do not block a collection. A Python
-step that dynamically calls a model validates that call at its service boundary.
+```sh
+audre login default reddit
+audre login default facebook
+```
 
-`RunService.run(profile)` immediately acquires the resolved profile file's lease,
-then validates and creates new run/attempt IDs. Sequential plans follow configured
-order. Parallel plans must have disjoint declared site sets. Each worker creates
-and closes its own browser contexts; it receives no shared ORM session. Pacing,
-visibility and execution mode remain independent invocation settings.
+Run the command for each site selected by your profile. It requires a terminal
+and graphical display. Complete login privately in the opened browser, including
+any challenges, then close its window normally. AUDRE verifies the saved session
+headlessly. An unverified result means collection cannot yet rely on that session;
+repeat login and check that the account can access your targets.
 
-Tracking reads close before collection starts. Each replay gets a new private
-temporary directory and fresh step outputs. The configured last step supplies
-`CollectedRecords`; a skipped final step can produce an empty publication only
-when no required collection or retained receipt is omitted.
-Intermediate collection results are never implicitly combined. Plans declaring
-entities must finish with that contract. Steps have no publisher capability.
+Sessions belong to a profile and site. During interactive collection, AUDRE can
+pause for manual login. Unattended runs try configured credentials when available,
+then defer plans that still need assistance and continue other plans.
 
-Browser and temporary-resource cleanup must succeed before publication. The
-publisher locks all declared entities, reconciles against current committed data,
-and commits records, identity observations, revisions, target aliases and feed
-checkpoints in one
-transaction. Failure, cancellation or login deferral discards the plan's results;
-other plans retain their successful commits. SQLite write transactions acquire
-the write reservation at entry so parallel short audit writes cannot deadlock
-while upgrading read snapshots. Read transactions remain separate snapshots.
+## Run a profile
 
-## Tracking and target resolution
+```sh
+audre validate default
+audre run default
+```
 
-`CollectedRecords.targets` records each requested target's observed canonical
-identity. Aliases require supporting records or validated empty-target completion
-evidence. This lets
-named Facebook groups retain incremental tracking after resolving to numeric
-URLs. Aliases share the collection's transaction and publication provenance;
-they never record traversal position or incomplete results.
+The run prints its ID and progress, then each plan's outcome and publication
+counts. One run contains the selected plans; an attempt is one execution of a
+plan. Use the run ID with [status and logs](diagnostics.md).
 
-A new invocation snapshots independently committed feed tracking by entity, site,
-canonical target and feed. Reddit has post and comment checkpoints; Facebook has
-a post checkpoint. The fixed UTC run boundary and configured overlap/backstop
-define each feed's source interval. History records can supply ancestors but
-cannot establish successful feed coverage or seed a checkpoint.
-
-Both mandatory passes produce validated completion receipts. The publisher checks
-their scope, boundaries and supporting staged records before atomically committing
-all target proposals. Context-only records never advance a feed timestamp. A
-verified empty completion retains the newest timestamp while advancing completion
-provenance; a failed plan advances neither. Reconciliation never moves tracking
-backward or lets a stale attempt replace newer completion provenance. These are
-source-coverage checkpoints, not resumable execution positions. See
-[collection.md](collection.md) for source-specific limits.
-
-## Retry, login and cancellation
-
-Registration declares `retry_safe` for both steps and tools. It defaults to false.
-Built-in collection operations are read-only and explicitly safe to repeat. AI
-replay also requires every supplied tool to be safe. A transient failure replays
-such a plan from its beginning, without reusing intermediate outputs. Paid model
-calls may repeat. Unknown exceptions are hard failures, and SDK retries remain
-disabled so retry ownership is centralized.
-
-The `[execution]` application settings are:
-
-| Setting | Default |
+| One-run override | Effect |
 | --- | --- |
-| `max_workers` | 4 |
-| `max_attempts` | 3, including the initial execution |
-| `initial_backoff_seconds` | 2 |
-| `max_backoff_seconds` | 60 |
-| `max_retry_wait_seconds` | 300 total across transient waits |
-| `jitter_fraction` | 0.2 |
-| `max_auth_recoveries` | 2 per plan attempt |
+| `audre run default --headed` | Show the collection browser |
+| `audre run default --pacing fast` | Remove intentional pacing delays |
+| `audre run default --execution-mode parallel` | Run plans concurrently when their sites do not overlap |
+| `audre run default --env-file /path/to/account.env` | Select credentials for this invocation |
+| `audre run default --non-interactive` | Defer work needing human assistance |
 
-For ordinary transient errors, backoff grows exponentially with bounded jitter. A server's retry delay is a
-minimum; if it exceeds the remaining wait budget, the plan fails exhausted
-without retrying early. Retry events include the number and next eligible time.
-Cancellation interrupts retry waits and is checked between meaningful operations,
-before publication and during native browser login. In-flight browser/model
-requests retain their configured finite timeouts.
+Overrides leave the profile file unchanged. A second run of the same profile is
+declined while it is active. Plans publish only after all required targets and
+passes succeed. Failed, deferred, or cancelled plans publish no partial results;
+successful plans in the same run retain their results.
 
-Browser HTTP 429 uses `[rate_limits]`, independently of these attempt/wait limits.
-The attempt remains in a visible retrying state while its site's browser traffic
-is paused. A durable site lease and cooldown prevent another collection process
-sharing the state directory from immediately retrying. After the wait, the same
-attempt resumes a verified read unit, retaining completed discussions, passes and
-the unread Reddit comment queue. Throttling does not restart the whole pipeline
-or consume ordinary retry attempts. It continues until recovery or cancellation.
-The fixed source window remains unchanged, and records/checkpoints remain
-unpublished until the complete plan succeeds. Trusted cooldown time, starting
-when the response is observed, is excluded from active target deadlines. See
-[configuration.md](configuration.md) for defaults, server timing and scope.
+## Schedule unattended runs
 
-Authentication first records a warning and awaiting-login state. Available
-credentials are submitted at most once per owned site session. Unattended work
-then defers immediately if authentication remains unverified. Interactive work
-can open standalone Camoufox, wait for private login and verify saved state
-headlessly after the window closes. Human assistance is serialized across
-parallel workers; unrelated collection continues. The original warning remains
-in history after recovery. A recovered safe plan replays with fresh temporary
-state. An unsafe plan cannot silently repeat external actions.
+First complete a manual run with the intended profile and credentials. Find the
+installed executable for your scheduler:
 
-## Crash recovery and evidence
+```sh
+command -v audre
+```
 
-Only after obtaining a profile's exclusive lease does the runner reconcile its
-nonterminal local-host audit history. A matching durable publication proves that
-an attempt committed; otherwise the attempt is interrupted. The old run is
-closed as interrupted, and the new invocation starts from the beginning with new
-IDs. No step or conversation is reconstructed. Browser profiles and committed
-records are retained; abandoned temporary directories are removed only after
-their kernel owner leases are available.
+For example, this cron entry runs hourly. Replace the executable, configuration,
+and output paths with absolute paths from your installation; ensure the log
+directory exists:
 
-Events persist independently of collection. Failures retain normalized categories,
-exception types and traceback locations without local variables, raw source
-values or provider response bodies. Model prompts and intermediate outputs are
-not persistent execution state.
+```cron
+0 * * * * /path/to/bin/audre run default --config-dir /path/to/config --non-interactive >> /path/to/job.log 2>&1
+```
 
-Runner integration tests cover real SQLite transactions and ownership, sequential
-ordering, parallel worker isolation, independent rollback, retry/exhaustion,
-unsafe-operation refusal, cancellation, credential-attempt limits, verified and
-unverified recovery, target aliases, closed tracking reads and crash reconciliation.
-Generated starter TOML also runs twice through real headless Camoufox against
-controlled Facebook/Reddit pages, preserving nested parents and deduplicating the
-second run. Actual authenticated evidence and developer source-content comparisons
-are recorded separately in the [retrieval checklist](../data-retrieval-implementation-checklist.md).
+Run as the same OS user that owns the installation. Supply any environment
+variables the job needs, or use `.env`. Scheduling more frequently than a run
+can finish causes overlapping starts to be declined. Check `audre status` for
+deferred logins and failures; a scheduler cannot complete browser challenges.
+
+## Retries and rate limits
+
+Ordinary transient failures can restart a safe plan from the beginning. Model
+calls may be charged again. The `[execution]` table in `audre.toml` controls:
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `max_workers` | 4 | Maximum concurrent plan workers |
+| `max_attempts` | 3 | Total attempts, including the first |
+| `initial_backoff_seconds` | 2 | Initial transient retry delay |
+| `max_backoff_seconds` | 60 | Maximum calculated backoff |
+| `max_retry_wait_seconds` | 300 | Total ordinary retry wait budget |
+| `jitter_fraction` | 0.2 | Variation in calculated backoff |
+| `max_auth_recoveries` | 2 | Login recovery limit per plan attempt |
+
+Site throttling uses a separate cooldown. The affected site's traffic pauses;
+the same attempt resumes with completed work retained. Default waits escalate
+from 15 to 30 to 60 minutes, with positive jitter. Longer server delays are
+honored. Cooldown continues until recovery or cancellation and is excluded from
+the active collection deadline.
+
+Edit the existing defaults in `audre.toml`, or add a partial site override:
+
+```toml
+[rate_limits.defaults]
+initial_cooldown_seconds = 900
+multiplier = 2
+max_cooldown_seconds = 3600
+jitter_fraction = 0.1
+server_margin_seconds = 30
+recovery_successes = 5
+recovery_window_seconds = 600
+
+[rate_limits.sites.reddit]
+initial_cooldown_seconds = 1800
+```
+
+The margin extends server-specified waits. Recovery resets escalation only after
+the configured successful navigations span the recovery window. Workers sharing
+the state directory share site cooldowns, which persist across restarts. Leave
+that state intact so restarts respect the next permitted attempt.
+
+## Stop or restart
+
+Ctrl-C in the foreground run requests cancellation. An in-flight operation can
+take until its timeout to stop. Ctrl-C in a separate log viewer only detaches
+that viewer.
+
+After a crash or cancelled run, invoke `audre run default` again. It starts a new
+run using saved sessions, committed records, and successful feed checkpoints.
+Unpublished work from the previous process is discarded. Records already
+collected are deduplicated according to their entity definition.
+
+## Use the interactive shell
+
+```sh
+audre
+```
+
+Omit the `audre` prefix inside the shell. Use `help`, `help run`, Tab completion,
+and `exit`. Arrow keys recall commands; `history --clear` clears saved history.
+`edit` opens configuration, and `set editor 'code --wait'` chooses a shell editor.
+Use your OS shell for cron setup and general scripting.

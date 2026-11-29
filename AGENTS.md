@@ -14,6 +14,18 @@ Ignore all files in the `archive` directory unless specifically directed by the 
 
 Your current Python environment should already contain audre installed as an editable package. If it does not, then stop work and ask the developer to fix the issue -- this is the primary environment that you run tests/linting/formatting in -- only create another environment if a task or operation requires an isolated Python environment.
 
+## Documentation
+
+Treat documentation as a task-oriented guide for humans and AI agents using AUDRE.
+
+* Keep `README.md` a brief developer quickstart: install, configure one source, validate, log in, complete an initial run, inspect results, read logs, and export diagnostics. Lead with copyable commands and link to the manual for detail.
+* Use `docs/` as the user manual. Organize pages around tasks such as configuring collection, scheduling runs, browsing results, connecting clients, and troubleshooting. Maintain `docs/README.md` as the task index.
+* Give every paragraph a user purpose: help the reader perform a task, choose a setting, interpret a result, or recover from a problem. Retain technical details when they directly support one of those purposes.
+* Give each topic one authoritative home and link to it from related guides. Prefer updating an existing guide and removing redundant prose when behavior changes.
+* Keep examples minimal and executable. State prerequisites, identify placeholders, show where configuration belongs, and explain the expected result. Verify commands, defaults, and settings against CLI help, generated configuration, and current behavior.
+* Describe the current user experience. Keep implementation mechanics in source code and tests; record development evidence, investigation history, and progress in the development workflow. Create separate project reports only when requested.
+* Match documentation changes to the user-visible impact of a code change. Finish by checking local links and reviewing the text for relevance, duplication, and brevity.
+
 ## Testing
 
 Note that the full test suite takes a very long time to run, therefore, only run focused tests that you reasonably believe are related to any changes being made, unless the changes involve a large refactor that warrants a full test suite run.

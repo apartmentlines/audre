@@ -9,12 +9,11 @@ Camoufox browsers, processes it through configurable plans, and publishes it for
 authenticated, observation-only access through MCP. People and operating agents
 control AUDRE through a command interface backed by an importable Python library.
 
-This is the integrated initial implementation specification. It records agreed
-behavior and architecture, not an assertion that software has been implemented.
-Implementation begins after specification approval and authorization to build.
-The README is a companion developer quick-start specification. Its setup and
-usage instructions must expose undefined developer-facing contracts rather than
-invent commands or configuration that this specification has not established.
+This specification records the agreed behavior and architecture. The
+implementation checklist and its acceptance evidence record verification status.
+The README provides the developer quick start and follows the interfaces defined
+here. For collection behavior, the discussion retrieval enhancement specification
+takes precedence where its more detailed requirements apply.
 
 This document governs the implementation. Named commands, flags, configuration
 keys, generated filenames, and defaults in sections 4, 8, 9, and 10 are required
@@ -155,7 +154,8 @@ Resolve and validate inheritance before execution:
 - Reject missing parents and cycles.
 - Keep metadata-inheritance merging distinct from record-update merging.
 
-The exact syntax for clearing an inherited optional value remains to be designed.
+Use `clear = ["base_url"]` to remove an inherited optional value; the metadata
+maps `field_descriptions` and `mappings` can also be explicitly cleared.
 Inheriting identity rules does not share the parent's identity namespace.
 
 ### 3.3 Profiles and browser sessions
@@ -442,7 +442,8 @@ runtime failure within a valid plan.
 
 User administration, MCP serving, and diagnostic command names are defined in
 their respective sections. Output schemas and detailed exit-code assignments
-remain implementation work. A separate HTTP control API is not required.
+are documented in `docs/configuration.md` and `docs/diagnostics.md`. A separate
+HTTP control API is not required.
 MCP is a separate observation interface.
 
 ### 4.3 Initialization
@@ -559,8 +560,8 @@ Never include passwords in history, logs, diagnostics, or command output.
 Keep administration in the shared Python library. These commands are local
 administrative operations for a trusted operator with access to the installation;
 entity read grants do not confer administration rights. Do not expose
-administration through MCP. Authorization-service initialization remains to be
-implemented behind the `init` and `mcp serve` setup flow in sections 4.3 and 9.1,
+administration through MCP. Authorization-service initialization belongs behind
+the `init` and `mcp serve` setup flow in sections 4.3 and 9.1,
 without additional manual database provisioning. A small login/consent flow for
 OAuth is distinct from a web administration interface.
 
@@ -1113,7 +1114,7 @@ Verify the complete ChatGPT flow during implementation: authorization code with
 PKCE, discovery, client registration, audience/resource handling, and token
 expiry/refresh. Library selection alone does not establish interoperability.
 Credential enrollment and local password recovery use section 4.4's commands.
-Exact HTTP integration and token lifecycle mechanics remain engineering work;
+HTTP integration and token lifecycle mechanics are documented in `docs/mcp.md`;
 the setup flow must not require undocumented manual OAuth database edits.
 Generate and securely retain any service-owned signing/session material needed
 by that integration automatically. Do not require an operator to invent token
@@ -1137,6 +1138,15 @@ name as provenance. Capture:
 Exclude passwords, session cookies, tokens, and other authentication secrets.
 Control capture/export of sensitive page content. Export does not automatically
 send evidence to an AI service.
+
+Opt-in browser evidence records the final owned page before an attempt closes
+its contexts. Page capture requires passive authenticated-state evidence and
+excludes login pages and password fields. Snapshots contain redacted visible
+text; viewport screenshots mask inputs, embedded content and sensitive text.
+Browser action traces record bounded operation/timing/error metadata without
+URLs, selectors, input values or raw network traffic. They are AUDRE JSON traces,
+not Playwright archives. Capture limitations and unavailable evidence are explicit;
+diagnostic capture failures do not change the collection outcome.
 
 Provide local diagnostic commands through the shared library and cmd2 shell
 (omit the `audre` prefix inside the shell):
@@ -1204,6 +1214,13 @@ Adding or replacing a component must remain local to its concern:
 | New model provider | Registration/configuration, adapter if needed, and shared contract tests |
 | Model backend replacement | Implement AUDRE's existing contract without rewriting plans |
 | Future proxy service | Network configuration integration without changing plan/site logic |
+
+Site registration includes source-specific entity validation. Shared collection
+evidence accepts registered site names and named chronological feeds without
+requiring every entity to use discussion fields. The Facebook/Reddit contracts
+retain their mandatory coupled passes and discussion-specific checks. Other site
+implementations define and verify their required source passes. All sites use
+the same receipt validation, atomic publication and generic entity storage.
 
 ## 12. Illustrative initial pseudo-plan
 
@@ -1320,8 +1337,7 @@ Deliberately deferred product/operator choices are:
 
 Hosting and HTTPS ingress remain operator choices. Raise material changes to
 agreed behavior with the user, one at a time; routine implementation details
-are the implementer's responsibility. This document and its review do not
-authorize writing the application before the user's implementation approval.
+are the implementer's responsibility.
 
 ## 15. Technical references
 

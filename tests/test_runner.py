@@ -40,7 +40,8 @@ from audre.domain.errors import (
     ConfigurationError,
     ErrorCategory,
 )
-from audre.domain.interfaces import BrowserOperations, Site, StepContext
+from audre.domain.interfaces import BrowserOperations, IdentityResolution, Site, StepContext
+from audre.sites.collection import RecordNormalizer
 from audre.domain.registry import Registry
 from audre.plans.runner import RunService
 from audre.plans.steps import CollectSiteStep, RegisteredStep, StepLibrary
@@ -122,6 +123,10 @@ class ControlledSite:
 
     def canonical_target(self, target: str) -> str:
         return FacebookTarget(target).url if self.name == "facebook" else RedditTarget(target).url
+
+    def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
+        """Apply the same source contract as the built-in discussion adapters."""
+        RecordNormalizer(entity, identities).validate_entity()
 
     def open_login(self, browser: BrowserOperations) -> None:
         browser.navigate(self.login_url)

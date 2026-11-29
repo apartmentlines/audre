@@ -1,9 +1,10 @@
 # Dependency baseline
 
-Checked 2026-11-27 on Linux x86_64, CPython 3.14.10. The repository initially
-contained four staged design documents and no application code or commits.
-No applicable `AGENTS.md` was present in the repository or its ancestors.
-The staged documents remain owned by the user; implementation changes are unstaged.
+Verified on Linux x86_64 with CPython 3.14.10 and SQLite 3.37.2. The active
+`audre` environment installs this repository as an editable package. Runtime
+dependencies are pinned in `pyproject.toml`; `requirements-dev.lock` records the
+resolved development set. See [acceptance evidence](acceptance.md) for the final
+verification results and the distinction between controlled and live checks.
 
 Selected releases from the package index:
 
@@ -17,7 +18,7 @@ Selected releases from the package index:
 | Authlib | 1.9.10 | Flask authorization server and grant implementations |
 | MCP SDK | 2.3.0 | Official Python SDK, HTTP transport |
 
-The HTTP integration will use Starlette/Uvicorn for MCP and mount the supported
+The HTTP integration uses Starlette/Uvicorn for MCP and mounts the supported
 Authlib Flask authorization server through a2wsgi. This keeps OAuth grant logic
 inside Authlib and transport-specific asynchronous work outside synchronous
 plans/browser workers. Supporting libraries: platformdirs, python-dotenv,
@@ -34,21 +35,23 @@ Official references inspected:
   and [supported Flask server](https://docs.authlib.org/en/stable/oauth2/authorization-server/flask/authorization-server.html).
 - [Official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
 
-Compatibility risks to verify at their ordered gates:
+Verification scope and limitations:
 
-- Camoufox's released API and browser build may differ from current documentation.
-  Import/install checks do not prove persistence, visibility handoff, humanization,
-  or live website authentication. Phase 12 requires a real local browser; phase 14
-  requires developer login and target access. Xvfb and DISPLAY=:1 are available.
-- Pydantic AI, cmd2, and MCP have newer major versions. Inspect installed APIs when
-  implementing adapters; do not copy older signatures blindly. Model contracts
-  need provider translation tests; actual model evidence is separate.
-- Authlib server integration must enforce PKCE, audience/resource binding and
-  current authorization. Actual ChatGPT discovery and token behavior remain a
-  required phase 24 checkpoint, regardless of local HTTP test success.
-- SQLite is the development database. PostgreSQL/MariaDB selection, hosting,
-  real targets and business-specific plans remain deferred operator choices.
+- Camoufox Python 0.5.9, browser 158.0.1-beta.41 and Playwright 1.62.0 have real
+  headless persistence, ownership, pacing, recovery and collection fixture coverage.
+  Developer checkpoints separately verify actual site login and source content.
+  Linux is the verified execution platform; macOS/Windows browser behavior is
+  unverified even though native directory resolution is supported.
+- All four provider adapters exercise real SDK translation with controlled HTTP
+  responses. No live model provider is claimed verified; the starter plans do
+  not call models or require provider credentials.
+- Authlib PKCE, resource binding, token lifecycle and current authorization have
+  HTTP/process/browser coverage. Actual ChatGPT/Vivaldi connection, scoped queries,
+  revocation, password invalidation and restart passed developer checkpoint 24.
+- SQLite is verified. Production PostgreSQL/MariaDB selection and dialect testing,
+  production hosting, and business-specific plans remain operator choices.
 
 OAuth/MCP uses the installed Authlib grant interfaces and MCP 2.x `MCPServer`.
 Real HTTP integration and installed-wheel verification are recorded in phases
-22–23. Actual ChatGPT integration remains the separate phase 24 gate.
+22–23. Actual ChatGPT integration evidence is recorded in
+[checkpoint C](developer-checkpoint-c.md).

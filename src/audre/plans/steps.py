@@ -20,7 +20,6 @@ from audre.domain.errors import AuthenticationRequired, ConfigurationError
 from audre.domain.interfaces import Site, StepContext, StepImplementation
 from audre.domain.registry import Registry
 from audre.domain.retrieval import CollectionCompletion, TargetCollection
-from audre.sites.collection import RecordNormalizer
 
 
 class EmptySettings(Contract):
@@ -80,7 +79,7 @@ class CollectSiteStep:
             raise ConfigurationError("Collection references an undeclared entity")
         if self.site.name not in context.browsers:
             raise ConfigurationError("Collection references an unowned site")
-        RecordNormalizer(context.entities[request.entity], context.identities).validate_entity()
+        self.site.validate_entity(context.entities[request.entity], context.identities)
         settings = self.site.collection_settings.model_validate(context.settings).model_dump(
             mode="json"
         )
@@ -107,6 +106,8 @@ class CollectSiteStep:
                     or completion.scope.site != self.site.name
                     or completion.requested_target != target
                     or completion.run_start != context.collection_attempt.run_start
+                    or self.site.canonical_target(completion.scope.target)
+                    != completion.scope.target
                 ):
                     raise ConfigurationError(
                         "Collection evidence exceeds its requested source scope"
@@ -182,7 +183,7 @@ class StepLibrary:
                 f"{name}_collect",
                 RegisteredTool(
                     operation,
-                    f"Complete both required {name} collection passes for every requested target",
+                    f"Complete all required {name} collection passes for every requested target",
                     operation.site.collection_settings,
                     frozenset({name}),
                     retry_safe=True,

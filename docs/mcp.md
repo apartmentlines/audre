@@ -116,8 +116,9 @@ login, starter-plan collection, and MCP. OAuth tests simulate HTTPS ingress over
 not prove deployment TLS or the external ChatGPT client.
 
 Dynamic registration is supported; client-ID metadata document retrieval is not
-advertised. Actual ChatGPT discovery, consent, queries, and revocation remain
-the required developer checkpoint 24.
+advertised. Actual ChatGPT discovery, consent, queries, revocation, password
+invalidation and retained access after restart passed developer checkpoint 24;
+see [the client evidence](developer-checkpoint-c.md).
 
 The headless consent tests cover Camoufox/Firefox and Chromium, including browser
 origin/referrer handling and redirects for both approval and denial. Install the

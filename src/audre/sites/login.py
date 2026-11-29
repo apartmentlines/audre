@@ -10,7 +10,12 @@ from urllib.parse import urlsplit
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from audre.domain.contracts import Entity, JsonObject
-from audre.domain.interfaces import BrowserOperations, CollectionBrowserOperations, StepContext
+from audre.domain.interfaces import (
+    BrowserOperations,
+    CollectionBrowserOperations,
+    IdentityResolution,
+    StepContext,
+)
 from audre.domain.errors import AuthenticationRequired
 from audre.domain.retrieval import TargetCollection
 from pydantic import BaseModel
@@ -28,6 +33,10 @@ class FormLoginSite(ABC):
     submit_selector: str
     challenge_paths: tuple[str, ...] = ()
     collection_settings: type[BaseModel]
+
+    @abstractmethod
+    def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
+        """Validate the source's payload and identity contract before browsing."""
 
     @abstractmethod
     def canonical_target(self, target: str) -> str:

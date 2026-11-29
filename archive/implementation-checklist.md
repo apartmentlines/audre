@@ -654,26 +654,26 @@ the intended external client successfully connects and enforces permissions.
 
 **Depends on:** all preceding phases. **Spec:** 2, 11, 13–14.
 
-- [ ] **25.1** Update the README to describe implemented behavior in its established
+- [x] **25.1** Update the README to describe implemented behavior in its established
   overview/dependencies/install/configuration/running order. Preserve the user's
   style and generic naming; remove the design-stage notice only when accurate.
-- [ ] **25.2** Document how to add a site, entity, step, and provider; include
+- [x] **25.2** Document how to add a site, entity, step, and provider; include
   configuration schemas, fixed credential names, defaults, merge rules, output
   formats, exit statuses, collection bounds, and known integration limitations.
-- [ ] **25.3** Ensure site/provider extension contract tests demonstrate isolated
+- [x] **25.3** Ensure site/provider extension contract tests demonstrate isolated
   additions, with no changes required to unrelated adapters or entity storage.
-- [ ] **25.4** Run the complete relevant pytest suite. Run basedpyright if available;
+- [x] **25.4** Run the complete relevant pytest suite. Run basedpyright if available;
   run flake8 with `~/.flake8` if available; fix issues. Run black afterward if
   available, then rerun checks affected by any formatting/code changes.
-- [ ] **25.5** Reconcile every row of the spec's acceptance table with the coverage
+- [x] **25.5** Reconcile every row of the spec's acceptance table with the coverage
   map below and concrete evidence. Record platform/browser versions and distinguish
   fixtures, real processes, real browsers, live providers, and actual ChatGPT tests.
-- [ ] **25.6** If a production database has been selected, verify its migrations
+- [x] **25.6** If a production database has been selected, verify its migrations
   and integration behavior before claiming production readiness. Otherwise retain
   the explicit PostgreSQL/MariaDB deferral; SQLite does not prove either dialect.
-- [ ] **25.7** Inspect the final diff for regressions, secrets, placeholders, stale
+- [x] **25.7** Inspect the final diff for regressions, secrets, placeholders, stale
   requirements, and accidental changes to user work. Do not stage/commit unless asked.
-- [ ] **25.G** Gate: required implementation and acceptance evidence are complete;
+- [x] **25.G** Gate: required implementation and acceptance evidence are complete;
   report remaining intentional deferrals and any unverified external coverage
   honestly. Mark the tracked plan complete only when its required gates are met.
 
@@ -757,3 +757,82 @@ significant checkpoint; reference artifacts rather than pasting large logs.
 Completion evidence should distinguish passed tests, developer confirmation,
 explicitly deferred scope, and blocked checks. Never record passwords, API keys,
 cookies, OAuth tokens, or private source content in this log.
+
+### Phase 25 final reconciliation
+
+- Confirmed the existing editable environment at
+  `/home/hunmonk/.pyenv/versions/audre/bin/python`: CPython 3.14.10, editable AUDRE
+  from this repository. Read the current specs, README, checklist, AGENTS.md and
+  Python skill/rules. Phases 01–24 and the retrieval enhancement gates are complete;
+  their live/manual evidence is retained. The retrieval spec controls collection
+  requirements where it is more specific. No additional live collection is needed.
+- **25.1–25.3:** Updated current operating documentation and added
+  `docs/extensions.md` with site/entity/step/provider registration, schema,
+  credential, recovery and verification contracts. Corrected shared collection
+  contracts that prevented a registered third site from using another entity
+  shape or named feed. Facebook/Reddit retain mandatory coupled passes and
+  discussion validation. `tests/test_extensions.py` verifies a third catalog site
+  through real headless Camoufox, shared publication/tracking/query services,
+  two profile directories, deduplication and a later update. Existing pipeline
+  tests exercise separately registered providers, tools and replacement steps.
+  Focused contracts/runner/pipeline verification: **45 passed**, two browser cases
+  deselected; the dedicated catalog browser test passed separately.
+- Acceptance audit identified optional screenshot/trace flags without capture
+  implementations. Added bounded private browser-action traces, authenticated
+  final-page snapshots and masked viewport screenshots, with explicit unavailable
+  evidence and export/retention integration. Headless tests inspect actual PNG
+  mask pixels, redacted text, login-page exclusion and a real runner-generated
+  diagnostic bundle. Initial focused diagnostic/extension group: **11 passed**.
+  These additions reopen the relevant diagnostics verification under phase 25;
+  the final full-suite result below closes that verification.
+- **25.5 complete:** `docs/acceptance.md` maps all 25 spec acceptance areas to
+  concrete tests and the completed developer checkpoints, distinguishing
+  controlled, database/process, browser, live/manual and actual ChatGPT evidence.
+  It records source coverage limits and Linux/browser versions.
+- **25.6:** No production database has been selected. PostgreSQL/MariaDB migration
+  and integration verification remain an explicit pre-deployment requirement;
+  neither is claimed verified by SQLite tests. Live model inference and
+  macOS/Windows execution remain unverified external coverage, not completed tests.
+- No staging or committing was performed by the implementation work, and private
+  browser/data/account state has not been changed by phase 25.
+- Final focused capture/export checks passed: **6 tests in 58.87 seconds**, plus
+  **4 diagnostic-operation tests** including unavailable capture preserving a
+  successful collection outcome. Current basedpyright has zero errors/warnings;
+  developer-configured flake8 and Black checks pass (155 source/test files).
+  `pip check` reports no broken requirements. Local documentation links resolve.
+- Rebuilt and installed the wheel into `/tmp/audre-phase25-installed`, using the
+  existing interpreter/dependencies. All **121 packaged source/resource files**
+  match the worktree. The installed module path points to that isolated artifact;
+  CLI initialization creates seven files and a migration-0006 SQLite database
+  with integrity `ok`; repeat init preserves the setup. Wheel SHA-256:
+  `21d7fb67263caee6380a88b695639934697c01bb6f2e8614ff91dcfaee5a87ee`.
+  Rechecked this final wheel against both source and installed bytes after the
+  logging style adjustment; fresh/repeated isolated CLI initialization passed.
+- The initial broad regression completed with **352 passed in 1350.75 seconds**,
+  using `python -m pytest -q -W error --tb=short`. Diagnostic capture changes were
+  added after that process imported the application, so this result alone does
+  not close 25.4; the final code-state result is recorded below.
+- **25.7 complete:** Reviewed the final implementation, tests and documentation
+  against the main acceptance matrix and the completed retrieval gates. No private
+  development artifacts or detected credential patterns are included. Diff
+  whitespace checks pass. Developer edits to AGENTS.md and the developer-owned
+  index are preserved; subsequent checklist/evidence edits remain unstaged.
+  The developer explicitly requested no commit.
+- **25.4 complete:** The final `python -m pytest -q -W error --tb=short` run
+  exited successfully with **355 passed in 1365.05 seconds (22:45)**; log:
+  `/tmp/audre-phase25-final-pytest.log`. All browser cases ran headlessly with
+  controlled/local content. The formatting-only logging adjustment made during
+  that run also passed all four affected diagnostic-operation tests separately.
+  Final `basedpyright` reports zero errors/warnings;
+  `flake8 --config /home/hunmonk/.flake8 src tests` and subsequent
+  `black --check src tests` pass (155 files).
+- **25.G complete:** All 25 acceptance rows have concrete evidence in
+  `docs/acceptance.md`; their test references and local documentation links were
+  checked. Both implementation checklists have no remaining unchecked tasks.
+  Final wheel/source/installed-byte matching, clean/repeated initialization,
+  SQLite integrity, static checks and diff review pass. The retrieval spec's
+  coupled passes, source windows, cooldown and publication guarantees remain
+  authoritative. PostgreSQL/MariaDB selection/testing, live model inference and
+  native macOS/Windows execution retain their documented limits; none is claimed
+  verified. Hosting, proxy policy, cloud interaction, installable plugin discovery
+  and direct model CLI remain intentional deferrals.

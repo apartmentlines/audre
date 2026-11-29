@@ -79,6 +79,26 @@ def test_private_export_contains_run_logs_versions_and_explicit_evidence_availab
         assert all(not name.endswith(".zip") for name in bundle.namelist())
 
 
+def test_unavailable_page_capture_preserves_collection_outcome(
+    diagnostics: tuple[RunnerFixture, DiagnosticService],
+) -> None:
+    """A source without passive capture markers still publishes and reports missing evidence."""
+    fixture, service = diagnostics
+    fixture.setup.settings.diagnostics.snapshots = True
+    fixture.setup.settings.diagnostics.screenshots = True
+    fixture.setup.settings.diagnostics.traces = True
+    result = fixture.service.run("default")
+    assert result.run.outcome == Outcome.SUCCEEDED
+    assert fixture.count(RecordRow) == 2
+    events = [event for event in fixture.events() if event.operation == "browser.evidence"]
+    assert len(events) == 2
+    assert all(event.severity == "warning" and event.details["unavailable"] for event in events)
+    with zipfile.ZipFile(service.export(result.run.id.value)) as bundle:
+        evidence = json.loads(bundle.read("evidence.json"))["artifacts"]
+        assert len(evidence) == 2
+        assert all(item["kind"] == "trace" and item["included"] for item in evidence)
+
+
 def test_retention_protects_live_runs_active_evidence_and_permanent_publications(
     diagnostics: tuple[RunnerFixture, DiagnosticService],
 ) -> None:

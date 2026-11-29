@@ -200,11 +200,15 @@ class Site(Protocol):
 
     @property
     def collection_settings(self) -> type[BaseModel]:
-        """Declare the site's validated coupled collection settings."""
+        """Declare the site's validated collection settings."""
         ...
 
     def canonical_target(self, target: str) -> str:
         """Validate and normalize a configured target without browser access."""
+        ...
+
+    def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
+        """Check source-specific schema and identity requirements before browsing."""
         ...
 
     def open_login(self, browser: BrowserOperations) -> None:
@@ -222,7 +226,7 @@ class Site(Protocol):
     def collect(
         self, target: str, entity: Entity, settings: JsonObject, context: StepContext
     ) -> TargetCollection:
-        """Return one complete coupled target read with verified source coverage."""
+        """Return one complete target read with verified source coverage."""
         ...
 
 

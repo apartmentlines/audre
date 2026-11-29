@@ -15,7 +15,8 @@ visibility and execution mode remain independent invocation settings.
 
 Tracking reads close before collection starts. Each replay gets a new private
 temporary directory and fresh step outputs. The configured last step supplies
-`CollectedRecords`; a skipped final step produces an empty successful publication.
+`CollectedRecords`; a skipped final step can produce an empty publication only
+when no required collection or retained receipt is omitted.
 Intermediate collection results are never implicitly combined. Plans declaring
 entities must finish with that contract. Steps have no publisher capability.
 

@@ -1,6 +1,8 @@
 # AUDRE discussion retrieval enhancement specification
 
-Status: ready for implementation, subject to the live availability gate in section 3.
+Status: implemented and verified; see the completed
+[retrieval checklist](data-retrieval-implementation-checklist.md) for evidence
+and coverage limits. Sections 3 and 12 define the live verification requirements.
 
 ## 1. Purpose and authority
 

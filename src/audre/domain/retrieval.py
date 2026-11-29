@@ -1,10 +1,10 @@
-"""Validate coupled discussion collection evidence before atomic publication."""
+"""Validate source collection evidence and mandatory discussion passes before publication."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 import re
-from typing import Annotated, Literal, Self
+from typing import Literal, Self
 
 from pydantic import AwareDatetime, Field, model_validator
 
@@ -33,18 +33,18 @@ class CollectionScope(Contract):
     """Identify one entity's canonical community independently of profile or plan."""
 
     entity: Name
-    site: Literal["reddit", "facebook"]
+    site: Name
     target: Nonempty
 
     @model_validator(mode="after")
     def canonical_site_target(self) -> Self:
         """Reject ambiguous targets and cross-site completion evidence."""
-        pattern = (
-            r"https://www\.reddit\.com/r/[a-z0-9_]+/"
-            if self.site == "reddit"
-            else r"https://www\.facebook\.com/groups/[A-Za-z0-9._-]+/"
-        )
-        if re.fullmatch(pattern, self.target) is None:
+        patterns = {
+            "reddit": r"https://www\.reddit\.com/r/[a-z0-9_]+/",
+            "facebook": r"https://www\.facebook\.com/groups/[A-Za-z0-9._-]+/",
+        }
+        pattern = patterns.get(self.site)
+        if pattern is not None and re.fullmatch(pattern, self.target) is None:
             raise ValueError("Collection scope requires a canonical URL for its site")
         return self
 
@@ -97,7 +97,7 @@ class FeedObservation(Contract):
 class FeedCompletion(Contract):
     """Describe verified chronological completion and the eligible staged items."""
 
-    pass_name: Literal["posts", "comments"]
+    pass_name: Name
     cutoff: AwareDatetime
     reason: Literal["cutoff_reached", "feed_exhausted"]
     boundary_timestamp: AwareDatetime | None = None
@@ -111,6 +111,8 @@ class FeedCompletion(Contract):
     @model_validator(mode="after")
     def valid_boundary(self) -> Self:
         """Require an older boundary for cutoff completion and preserve timestamp ties."""
+        if self.pass_name == "activity":
+            raise ValueError("Activity uses distinct-sample completion, not chronological tracking")
         if self.reason == "cutoff_reached":
             if self.boundary_timestamp is None or self.boundary_timestamp >= self.cutoff:
                 raise ValueError("Cutoff completion requires a strictly older source boundary")
@@ -145,9 +147,7 @@ class ActivityCompletion(Contract):
         return self
 
 
-type PassCompletion = Annotated[
-    FeedCompletion | ActivityCompletion, Field(discriminator="pass_name")
-]
+type PassCompletion = FeedCompletion | ActivityCompletion
 
 
 class IndividualExclusion(Contract):
@@ -159,23 +159,27 @@ class IndividualExclusion(Contract):
 
 
 class CollectionCompletion(Contract):
-    """Require both passes for one independently verified canonical community."""
+    """Describe verified source passes, requiring both passes for the built-in discussions."""
 
     scope: CollectionScope
     requested_target: Nonempty
     source_target_id: Nonempty
     run_start: AwareDatetime
-    passes: list[PassCompletion] = Field(min_length=2, max_length=2)
+    passes: list[PassCompletion] = Field(min_length=1)
     exclusions: list[IndividualExclusion] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def complete_site_operation(self) -> Self:
         """Reject missing passes and observations newer than the fixed attempt boundary."""
-        expected = {"posts", "comments" if self.scope.site == "reddit" else "activity"}
-        if self.source_target_id != self.scope.target.rstrip("/").rsplit("/", 1)[-1]:
-            raise ValueError("Source target identity disagrees with the canonical community")
-        if {item.pass_name for item in self.passes} != expected:
-            raise ValueError("Collection requires both site-specific passes")
+        names = [item.pass_name for item in self.passes]
+        if len(names) != len(set(names)):
+            raise ValueError("Collection completion contains duplicate passes")
+        if self.scope.site in {"reddit", "facebook"}:
+            expected = {"posts", "comments" if self.scope.site == "reddit" else "activity"}
+            if self.source_target_id != self.scope.target.rstrip("/").rsplit("/", 1)[-1]:
+                raise ValueError("Source target identity disagrees with the canonical community")
+            if set(names) != expected:
+                raise ValueError("Collection requires both site-specific passes")
         excluded = [item.source_identity for item in self.exclusions]
         if len(excluded) != len(set(excluded)):
             raise ValueError("Confirmed individual exclusions must be deduplicated")
@@ -220,7 +224,10 @@ class TargetCollection(Contract):
                             "Feed observation's staged source timestamp exceeds the run boundary"
                         )
                     expected_kind = "post" if item.pass_name == "posts" else "comment"
-                    if record.payload.get("node_type") != expected_kind:
+                    if (
+                        scope.site in {"reddit", "facebook"}
+                        and record.payload.get("node_type") != expected_kind
+                    ):
                         raise ValueError("Feed observation has the wrong source node type")
             else:
                 excluded = {proof.source_identity for proof in self.completion.exclusions}

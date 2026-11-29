@@ -2,8 +2,9 @@
 
 `UserService` implements create/list/password-change/delete/grant/revoke operations
 for a trusted local operator. The `users` CLI commands call these same services.
-OAuth protocol integration remains pending. Account subjects are UUIDs and are independent of profiles,
-website credentials, model providers and the username's spelling.
+OAuth uses these accounts through Authlib. Account subjects are UUIDs and are
+independent of profiles, website credentials, model providers and the username's
+spelling.
 
 Usernames contain 1–100 ASCII letters, digits, dots, underscores or hyphens and
 begin with a letter or digit. They are normalized to lowercase for consistent
@@ -39,4 +40,5 @@ Schema reads can return permitted configured definitions before collection and
 retain versioned published definitions afterward. Unscoped events stay local.
 Mixed-entity event details are restricted to permitted entity-specific fields;
 remote summaries and counts exclude hidden attempts and errors. The actual OAuth
-token protocol and ChatGPT integration remain phases 22–24 verification work.
+token protocol and ChatGPT integration are verified in phases 22–24; see
+[the recorded client evidence](developer-checkpoint-c.md).

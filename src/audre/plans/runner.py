@@ -19,6 +19,7 @@ from pydantic import Field, JsonValue
 
 from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
+from audre.browser.evidence import BrowserActionTrace
 from audre.browser.service import LoginService
 from audre.browser.session import BrowserSession, BrowserWorker
 from audre.browser.rate_limits import SiteCooldown
@@ -29,6 +30,7 @@ from audre.config.loader import ConfigurationLoader
 from audre.config.paths import Setup
 from audre.config.runtime import RunOverrides
 from audre.diagnostics.events import AuditLifecycle, EventWriter
+from audre.diagnostics.browser import BrowserDiagnostics
 from audre.diagnostics.runtime import RuntimeMetadata
 from audre.domain.contracts import (
     Contract,
@@ -291,7 +293,12 @@ class AttemptExecutor:
             self.tracking = TrackingReader(self.service.database).read(self.prepared)
             with self.service.worker_factory() as worker:
                 browsers = self.browsers(worker)
-                collection = self.execute(browsers)
+                try:
+                    collection = self.execute(browsers)
+                finally:
+                    BrowserDiagnostics(self.service.setup, self.service.writer).finish(
+                        browsers, self.service.sites, self.profile_run, self.attempt
+                    )
             self.check()
             if collection is None:
                 self.transition(
@@ -352,6 +359,8 @@ class AttemptExecutor:
                 settings=self.service.setup.settings.browser,
             )
             browser.traffic = self.traffic(name)
+            if self.service.setup.settings.diagnostics.traces:
+                browser.trace = BrowserActionTrace()
             browsers[name] = browser.__enter__()
         return browsers
 

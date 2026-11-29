@@ -32,7 +32,7 @@ class CollectionTracking:
 
     def read(self, scope: CollectionScope) -> dict[str, FeedTracking]:
         """Return a detached snapshot; absent coverage stays absent even if records exist."""
-        feeds = ("posts", "comments") if scope.site == "reddit" else ("posts",)
+        feeds = self.builtin_feeds(scope.site) or ()
         result = {name: FeedTracking() for name in feeds}
         with self.database.read() as session:
             rows = session.scalars(
@@ -45,7 +45,8 @@ class CollectionTracking:
             for row in rows:
                 if row.target != scope.target:
                     raise AudreError("Feed target digest collision")
-                if row.feed not in result:
+                allowed = self.builtin_feeds(scope.site)
+                if allowed is not None and row.feed not in allowed:
                     raise AudreError("Stored feed is not supported by its site")
                 result[row.feed] = FeedTracking(
                     newest_timestamp=row.newest_timestamp,
@@ -67,17 +68,15 @@ class CollectionTracking:
                 )
             )
             for row in rows:
-                if row.site not in {"reddit", "facebook"} or row.target_digest != self.digest(
-                    row.target
-                ):
+                if row.target_digest != self.digest(row.target):
                     raise AudreError("Stored collection tracking scope is invalid")
                 scope = CollectionScope(
                     entity=row.entity,
-                    site="reddit" if row.site == "reddit" else "facebook",
+                    site=row.site,
                     target=row.target,
                 )
-                allowed = {"posts", "comments"} if scope.site == "reddit" else {"posts"}
-                if row.feed not in allowed:
+                allowed = self.builtin_feeds(scope.site)
+                if allowed is not None and row.feed not in allowed:
                     raise AudreError("Stored feed is not supported by its site")
                 feeds = result.setdefault((scope.entity, scope.site, scope.target), {})
                 feeds[row.feed] = FeedTracking(
@@ -86,6 +85,11 @@ class CollectionTracking:
                     publication_id=row.publication_id,
                 )
         return result
+
+    @staticmethod
+    def builtin_feeds(site: str) -> tuple[str, ...] | None:
+        """Keep required discussion feeds explicit; other sites name their own feeds."""
+        return {"reddit": ("posts", "comments"), "facebook": ("posts",)}.get(site)
 
     def reconcile(
         self, session: Session, completions: Sequence[CollectionCompletion], publication_id: int

@@ -1,4 +1,4 @@
-"""Store opt-in sanitized text evidence only beneath managed diagnostic paths."""
+"""Store opt-in sanitized evidence only beneath managed diagnostic paths."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ class ArtifactStore:
 
     def write_text(
         self,
-        kind: Literal["snapshot", "export"],
+        kind: Literal["snapshot", "trace", "export"],
         content: str,
         now: datetime,
         *,
@@ -46,14 +46,42 @@ class ArtifactStore:
             raise AudreError("Authentication page capture is prohibited")
         if kind == "snapshot" and not self.settings.snapshots:
             raise AudreError("Page snapshots are disabled")
+        if kind == "trace" and not self.settings.traces:
+            raise AudreError("Browser action traces are disabled")
+        return self._write(
+            kind, self.redactor.text(content).encode("utf-8"), ".txt", now, run_id, event_id
+        )
+
+    def write_screenshot(
+        self, content: bytes, now: datetime, *, run_id: RunId
+    ) -> ArtifactReference:
+        """Store an already masked browser PNG after explicit capture opt-in."""
+        if not self.settings.screenshots:
+            raise AudreError("Browser screenshots are disabled")
+        if not content.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise AudreError("Screenshot is not a PNG")
+        return self._write("screenshot", content, ".png", now, run_id, None)
+
+    def _write(
+        self,
+        kind: Literal["snapshot", "trace", "export", "screenshot"],
+        content: bytes,
+        suffix: str,
+        now: datetime,
+        run_id: RunId | None,
+        event_id: int | None,
+    ) -> ArtifactReference:
+        """Persist bounded private evidence and metadata, removing files on rollback."""
+        if len(content) > 16_777_216:
+            raise AudreError("Diagnostic evidence exceeds capture byte limit")
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         identifier = uuid4()
-        relative = f"{identifier}.txt"
+        relative = f"{identifier}{suffix}"
         path = self.root / relative
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                stream.write(self.redactor.text(content))
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
             with self.database.transaction() as session:
                 session.add(
                     ArtifactRow(

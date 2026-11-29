@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from audre.sites.login import FormLoginSite
 from audre.domain.contracts import Entity, JsonObject
-from audre.domain.interfaces import StepContext
+from audre.domain.interfaces import IdentityResolution, StepContext
+from audre.sites.collection import RecordNormalizer
 from audre.domain.retrieval import RedditRetrievalSettings, TargetCollection
 from audre.sites.reddit_retrieval import RedditRetrieval
 from audre.sites.retrieval import TargetReadContext
@@ -27,6 +28,10 @@ class Reddit(FormLoginSite):
     password_selector = 'input[name="password"]:visible'
     submit_selector = 'button[type="submit"]:visible'
     challenge_paths = ("/account/sso", "/verify", "/challenge")
+
+    def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
+        """Require stable discussion identities and source-node schema metadata."""
+        RecordNormalizer(entity, identities).validate_entity()
 
     def canonical_target(self, target: str) -> str:
         """Validate subreddit configuration before opening a browser."""

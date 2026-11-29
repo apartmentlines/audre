@@ -143,12 +143,15 @@ Revocation must affect the next query. Password change requires fresh
 authentication. After authenticating again, restart the service and verify
 continued authorized reads; ordinary restart must retain authentication state.
 
-## Current evidence
+## Recorded checkpoint evidence
 
 The development installation has real published Facebook/Reddit samples from
 checkpoint 21. On 2026-11-28, public HTTPS authorization discovery returned 200
 with the configured issuer and registration endpoint. The dedicated `mcp-review`
-account exists with only the `reddit_subreddits` grant.
+account had only the `reddit_subreddits` grant for this checkpoint. The developer
+subsequently granted Facebook access and replaced both sample datasets with the
+verified retrieval-run data. The IDs and access scope below describe the
+checkpoint installation; consult current records and grants before repeating probes.
 
 ChatGPT dynamic registration subsequently succeeded and the developer reached
 the AUDRE consent page. Browser form submission exposed a response-policy error:

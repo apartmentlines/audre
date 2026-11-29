@@ -37,12 +37,34 @@ An export creates a mode-0600 ZIP in the managed diagnostic artifact directory
 and reports its absolute path. It contains a readable summary, structured run
 and attempt summaries, redacted event pages, runtime/dependency versions,
 non-secret configured settings, and an evidence manifest. Supported available
-text snapshots are redacted again before inclusion. Missing, expired, active,
+text snapshots and action traces are redacted again before inclusion; masked PNG
+screenshots are included as captured. Missing, expired, active,
 oversized or unsupported evidence is identified explicitly; previous exports
 are not recursively embedded. Browser profiles, `.env` files, cookies and
 credentials are never copied. Nothing is sent to a model or external service.
-Capture of snapshots remains opt-in. Screenshot/trace capture is not implemented;
-the export never assumes those formats are safe to copy.
+Capture is opt-in through `[diagnostics]`: `snapshots`, `screenshots`, and `traces`
+default to false. At the end of each attempt, before closing its browsers, enabled
+capture records the final owned page and/or action history. This is the page still
+open at that boundary; a secondary discussion tab already closed by the collector
+is not reconstructed. Capture failure records unavailable evidence without changing
+the collection outcome.
+
+Page capture requires a passive positive account marker on the expected origin;
+login URLs and pages containing password inputs are excluded. Non-form site
+extensions without such a marker report page capture as unavailable. Text snapshots
+exclude forms, editable fields, scripts, hidden and embedded content and redact
+known credentials and credential-shaped text. Screenshots capture the current
+viewport with inputs, editable fields, embedded frames/media and known or
+credential-shaped text masked. Screenshots still contain visible source content;
+enable capture only when that content may be retained locally and exported.
+
+Traces use the `audre.browser-actions.v1` JSON format: operation names, UTC
+completion times, elapsed seconds and exception types. They contain no selectors,
+entered values, URLs, JavaScript, cookies, headers or request/response bodies.
+The last 1,000 actions are retained with an explicit dropped-action count. These
+are AUDRE action traces, not Playwright trace archives. Snapshot traversal and
+artifact/export sizes are bounded; oversized evidence is reported unavailable.
+Artifacts use private mode-0600 files and participate in ordinary retention.
 
 Versions and effective profile settings are captured in `run.configuration`
 events when a run starts. `runtime.json` describes the export environment; older

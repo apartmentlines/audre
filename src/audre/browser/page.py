@@ -5,12 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import math
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import Error as BrowserError, Page, Response
 from pydantic import JsonValue, TypeAdapter
 
 from audre.browser.pacing import PacingPolicy
+from audre.browser.evidence import BrowserActionTrace
 from audre.browser.responses import ResponseBuffer
 from audre.browser.traffic import BrowserTraffic
 from audre.domain.errors import AudreError, ErrorCategory, RateLimitInterrupted
@@ -29,30 +31,36 @@ class BrowserPage:
         self.pacing = pacing
         self._page = page
         self.traffic: BrowserTraffic | None = None
+        self.trace: BrowserActionTrace | None = None
 
-    def recover_read[T](self, operation: Callable[[], T]) -> T:
+    def recover_read[T](self, operation: Callable[[], T], *, label: str = "read") -> T:
         """Replay only a caller-defined read unit after trusted browser rate-limit evidence."""
         while True:
             try:
-                return self._call(operation)
+                return self._call(operation, label)
             except RateLimitInterrupted:
                 if self.traffic is None:
                     raise
                 self.traffic.recover()
 
-    def _call[T](self, operation: Callable[[], T]) -> T:
+    def _call[T](self, operation: Callable[[], T], label: str = "read") -> T:
         """Prefer observed throttling over secondary browser errors caused by quiescence."""
-        if self.traffic is not None:
-            self.traffic.check()
+        started, error = monotonic(), None
         try:
+            if self.traffic is not None:
+                self.traffic.check()
             result = operation()
-        except Exception:
+            if self.traffic is not None:
+                self.traffic.check()
+            return result
+        except Exception as exc:
+            error = type(exc).__name__
             if self.traffic is not None:
                 self.traffic.check()
             raise
-        if self.traffic is not None:
-            self.traffic.check()
-        return result
+        finally:
+            if self.trace is not None:
+                self.trace.record(label, started, error)
 
     @contextmanager
     def new_page(self) -> Iterator[BrowserPage]:
@@ -66,6 +74,7 @@ class BrowserPage:
         page = context.new_page()
         child = BrowserPage(self.worker, self.pacing, page)
         child.traffic = self.traffic
+        child.trace = self.trace
         try:
             yield child
         finally:
@@ -93,7 +102,7 @@ class BrowserPage:
 
     def navigate(self, url: str) -> None:
         """Navigate with real readiness waits and an optional review pause."""
-        self.recover_read(lambda: self._navigate(url))
+        self.recover_read(lambda: self._navigate(url), label="navigate")
 
     def _navigate(self, url: str) -> None:
         """Retry the same navigation without unwinding the collector's pending work."""
@@ -136,7 +145,7 @@ class BrowserPage:
         """Use Camoufox cursor humanization and Playwright actionability waits."""
         page = self._owned_page()
         self.pacing.action("click")
-        self._call(lambda: page.locator(selector).click())
+        self._call(lambda: page.locator(selector).click(), "click")
 
     def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
         """Enter text without logging values, including private login inputs."""
@@ -144,13 +153,13 @@ class BrowserPage:
         self.pacing.action("type")
         locator = page.locator(selector)
         if paced and self.pacing.mode == "human":
-            self._call(lambda: locator.fill(""))
+            self._call(lambda: locator.fill(""), "fill")
             for character in value:
                 self.pacing.check()
-                self._call(lambda: locator.press_sequentially(character))
+                self._call(lambda: locator.press_sequentially(character), "type")
                 self.pacing.wait("typing interval", 0.04, 0.12)
         else:
-            self._call(lambda: locator.fill(value))
+            self._call(lambda: locator.fill(value), "fill")
 
     def text(self, selector: str) -> str:
         """Read a visible element after the library's necessary readiness wait."""
@@ -189,7 +198,7 @@ class BrowserPage:
                 if self.pacing.mode == "human"
                 else remaining
             )
-            self._call(lambda: page.mouse.wheel(0, direction * amount))
+            self._call(lambda: page.mouse.wheel(0, direction * amount), "scroll")
             remaining -= amount
             if remaining:
                 self.pacing.wait("scroll interval", 0.15, 0.4)

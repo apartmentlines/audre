@@ -11,6 +11,9 @@ Collection, local administration, OAuth/MCP serving and the external ChatGPT
 integration checkpoint are implemented and verified. See the
 [implementation specification](implementation-spec.md) and
 [implementation checklist](implementation-checklist.md) for scope and verification.
+The [extension guide](docs/extensions.md) covers new sites, entities, steps and
+providers. [Acceptance evidence](docs/acceptance.md) records verification scope
+and remaining deployment choices.
 
 ## Dependencies
  

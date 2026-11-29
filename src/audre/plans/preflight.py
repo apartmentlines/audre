@@ -15,7 +15,6 @@ from audre.domain.registry import Registry
 from audre.models.service import ModelService
 from audre.plans.pipeline import Pipeline, PreparedPlan
 from audre.plans.steps import CollectedRecords, CollectSiteStep
-from audre.sites.collection import RecordNormalizer
 from audre.storage.database import Database
 from audre.storage.tables import EntitySchemaRow
 from audre.storage.tracking import CollectionTracking
@@ -95,24 +94,27 @@ class Preflight:
 
     def collection_entities(self, prepared: PreparedPlan, entities: dict[str, Entity]) -> None:
         """Validate source collection identity contracts before opening browser profiles."""
-        selected: set[str] = set()
+        selected: set[tuple[str, str]] = set()
         for step in prepared.steps:
             operation = step.registration.implementation
             tools = [
                 self.pipeline.library.tools.resolve(name).implementation
                 for name in step.definition.tools
             ]
-            if isinstance(operation, CollectSiteStep) or any(
-                isinstance(tool, CollectSiteStep) for tool in tools
-            ):
+            for collector in [operation, *tools]:
+                if not isinstance(collector, CollectSiteStep):
+                    continue
                 entity = step.definition.inputs.get("entity")
                 selected.update(
-                    [entity]
-                    if isinstance(entity, str) and entity in entities
-                    else prepared.plan.entities
+                    (collector.site.name, name)
+                    for name in (
+                        [entity]
+                        if isinstance(entity, str) and entity in entities
+                        else prepared.plan.entities
+                    )
                 )
-        for name in selected:
-            RecordNormalizer(entities[name], self.identities).validate_entity()
+        for site, name in sorted(selected):
+            self.sites.resolve(site).validate_entity(entities[name], self.identities)
 
     def schemas(self, entities: dict[str, Entity]) -> None:
         """Compare published schema meanings in a short read without registering new versions."""

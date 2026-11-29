@@ -240,7 +240,7 @@ class DiagnosticService:
         )
 
     def evidence(self, bundle: zipfile.ZipFile, run_id: UUID) -> list[JsonObject]:
-        """Copy only supported sanitized text evidence; never recursively embed earlier bundles."""
+        """Copy bounded sanitized text and masked PNGs, never earlier export bundles."""
         with self.database.read() as session:
             rows = list(
                 session.scalars(
@@ -266,7 +266,7 @@ class DiagnosticService:
                     item["availability"] = "unavailable"
                 elif row.active:
                     item["reason"] = "active evidence is not copied"
-                elif row.kind == "snapshot" and path.suffix == ".txt":
+                elif row.kind in {"snapshot", "trace"} and path.suffix == ".txt":
                     if path.stat().st_size > 16_777_216:
                         item["reason"] = "text evidence exceeds export byte limit"
                     else:
@@ -275,6 +275,17 @@ class DiagnosticService:
                             destination, self.writer.redactor.text(path.read_text(encoding="utf-8"))
                         )
                         item["included"], item["path"] = True, destination
+                elif row.kind == "screenshot" and path.suffix == ".png":
+                    if path.stat().st_size > 16_777_216:
+                        item["reason"] = "image evidence exceeds export byte limit"
+                    else:
+                        content = path.read_bytes()
+                        if content.startswith(b"\x89PNG\r\n\x1a\n"):
+                            destination = f"evidence/{row.id}.png"
+                            bundle.writestr(destination, content)
+                            item["included"], item["path"] = True, destination
+                        else:
+                            item["reason"] = "invalid PNG evidence"
                 else:
                     item["reason"] = "artifact is not supported text evidence"
             except OSError, UnicodeError, AudreError:

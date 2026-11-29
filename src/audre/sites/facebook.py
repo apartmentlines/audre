@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from audre.sites.login import FormLoginSite
 from audre.domain.contracts import Entity, JsonObject
-from audre.domain.interfaces import StepContext
+from audre.domain.interfaces import IdentityResolution, StepContext
+from audre.sites.collection import RecordNormalizer
 from audre.domain.retrieval import FacebookRetrievalSettings, TargetCollection
 from audre.sites.facebook_retrieval import FacebookRetrieval
 from audre.sites.retrieval import TargetReadContext
@@ -30,6 +31,10 @@ class Facebook(FormLoginSite):
     password_selector = 'input[name="pass"]:visible'
     submit_selector = 'button[name="login"]:visible, input[name="login"]:visible'
     challenge_paths = ("/checkpoint", "/two_step_verification", "/recover", "/confirmemail")
+
+    def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
+        """Require stable discussion identities and source-node schema metadata."""
+        RecordNormalizer(entity, identities).validate_entity()
 
     def canonical_target(self, target: str) -> str:
         """Validate group configuration before opening a browser."""

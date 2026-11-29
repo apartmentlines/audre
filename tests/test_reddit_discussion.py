@@ -170,6 +170,61 @@ class FocusedRedditFixture:
 
 
 @pytest.mark.browser
+def test_reddit_empty_discussion_requires_explicit_zero_and_no_remaining_work(
+    tmp_path: Path,
+) -> None:
+    """Accept a verified empty tree without a sort menu, preserving contradictory evidence."""
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    source = (
+        "<style>shreddit-post,shreddit-comment-tree,shreddit-comment{display:block}</style>"
+        '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+        '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+        'permalink="/r/fixture/comments/abc/title/" post-title="Empty discussion"></shreddit-post>'
+    )
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit-empty", PacingPolicy("fast")) as browser:
+            page = browser._owned_page()
+            page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=source))
+            browser.navigate(target.url + "comments/abc/?sort=new")
+            cases = [
+                ('total-comments="0"', "", "", True),
+                ("", "", "", False),
+                ('total-comments="1"', "", "", False),
+                ('total-comments="0"', CompleteRedditFixture.comment("one", None, 0), "", False),
+                ('total-comments="0"', "<button>View more comments</button>", "", False),
+                (
+                    'total-comments="0"',
+                    '<a slot="more-comments-permalink" href="/r/fixture/comments/abc/comment/one/">More replies</a>',
+                    "",
+                    False,
+                ),
+                (
+                    'total-comments="0"',
+                    "",
+                    '<shreddit-comments-sort-dropdown path="/svc/comments?sort=best"></shreddit-comments-sort-dropdown>',
+                    False,
+                ),
+            ]
+            for attributes, children, sort, expected in cases:
+                page.set_content(
+                    source
+                    + sort
+                    + f'<shreddit-comment-tree post-id="t3_abc" {attributes}>'
+                    + children
+                    + "</shreddit-comment-tree>"
+                )
+                adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", TargetDeadline(30))
+                traversal = DiscussionTraversal(adapter, adapter.deadline, lambda: None)
+                if expected:
+                    snapshot = traversal.snapshot()
+                    assert snapshot.inclusive and snapshot.settled
+                    assert [item.id for item in adapter.items()] == ["t3_abc"]
+                else:
+                    with pytest.raises(AudreError, match="inclusive comment mode"):
+                        traversal.snapshot()
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize(
     "mode",
     [

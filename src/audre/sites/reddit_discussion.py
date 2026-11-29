@@ -31,6 +31,7 @@ class RedditDiscussion:
             .find(e=>e.getAttribute('thingid') === tree.getAttribute('thingid'));
         return {
             post: tree?.getAttribute('post-id'),
+            total_comments: tree?.getAttribute('total-comments'),
             permalink: tree?.getAttribute('permalink'),
             focus: tree?.getAttribute('thingid'),
             focus_present: !!focused,
@@ -141,7 +142,16 @@ class RedditDiscussion:
         if any(identifier != self.post_id for identifier in self.data.posts):
             raise AudreError("Reddit discussion source contains another post")
         comments = [item for item in self.data.comments.values() if item.post == self.post_id]
-        inclusive = mode.get("inclusive") is True or focused
+        empty = (
+            mode.get("total_comments") == "0"
+            and mode.get("sort_available") is False
+            and not comments
+            and not state.controls
+            and not state.continuations
+            and not state.collapsed
+            and not state.busy
+        )
+        inclusive = mode.get("inclusive") is True or focused or empty
         continuations = [*state.continuations, *self.missing_parent_urls()]
         if inclusive:
             self.continuation_urls.update(self.canonical_url(url) for url in continuations)

@@ -120,10 +120,15 @@ class CompleteFacebookFixture:
         """.replace("MODE", json.dumps(self.mode))
         account_label = "Account, your profile" if self.mode == "background-loading" else "Account"
         asset = '<img src="/pending-image.gif" alt="">' if self.mode == "background-loading" else ""
+        notification = (
+            '<div role="dialog" aria-label="Notifications" hidden>Notifications</div>'
+            if self.mode == "hidden-notification"
+            else ""
+        )
         route.fulfill(
             content_type="text/html",
             body=(
-                f'<html><body><button aria-label="{account_label}">Account</button><main>'
+                f'<html><body>{notification}<button aria-label="{account_label}">Account</button><main>'
                 '<div role="dialog" hidden><button role="button">View 99 replies</button></div>'
                 '<div role="dialog"><div role="dialog" aria-modal="true"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
                 '<button role="button" id="sort" onclick="menu()"><span>Most relevant</span></button>'
@@ -175,7 +180,7 @@ def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("mode", ["success", "background-loading"])
+@pytest.mark.parametrize("mode", ["success", "background-loading", "hidden-notification"])
 def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replies(
     tmp_path: Path,
     mode: str,

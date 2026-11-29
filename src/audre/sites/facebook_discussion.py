@@ -111,7 +111,8 @@ class FacebookDiscussion:
         self.browser.navigate(self.canonical_url(url))
         self.ready()
         self.browser.wait_visible(
-            'main,[role="main"],[role="dialog"]', timeout_ms=self.deadline.timeout_ms()
+            ':is(main,[role="main"],[role="dialog"]):visible',
+            timeout_ms=self.deadline.timeout_ms(),
         )
         self.page.seen.clear()
         self.page.read(self.responses)

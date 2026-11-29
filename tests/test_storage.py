@@ -87,7 +87,7 @@ def test_clean_upgrade_idempotence_and_schema_drift(database: Database) -> None:
     }
     database.upgrade()
     with database.engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
         assert connection.scalar(text("PRAGMA foreign_keys")) == 1
         config = database.migration_config()
         config.attributes["connection"] = connection

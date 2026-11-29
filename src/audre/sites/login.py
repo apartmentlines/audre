@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import logging
+from datetime import UTC, datetime
+from audre.diagnostics.logging import EventLogging
+from audre.domain.contracts import Event
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from urllib.parse import urlsplit
@@ -117,7 +119,15 @@ class FormLoginSite(ABC):
             browser.click(self.submit_selector)
             browser.wait_visible(self.authenticated_selector, timeout_ms=10_000)
         except BrowserTimeout:
-            logging.getLogger(__name__).warning(f"{self.name}: login needs human verification")
+            EventLogging.event(
+                Event(
+                    occurred_at=datetime.now(UTC),
+                    severity="warning",
+                    operation="login.credentials.unverified",
+                    message="Credential attempt needs human verification",
+                    site=self.name,
+                )
+            )
             return False
         return self.authenticated(browser)
 

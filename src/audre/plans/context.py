@@ -7,7 +7,9 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event as Cancellation, get_ident
+from time import monotonic
 from audre.config.entities import IdentityResolver
+from audre.diagnostics.context import EventContext
 
 from audre.domain.contracts import (
     AttemptId,
@@ -43,25 +45,17 @@ class ScopedEvents:
     def emit(self, event: Event) -> None:
         """Reject cross-scope diagnostics and fill omitted ownership fields."""
         self.context.check_owner()
-        fields = {
-            "run_id": self.context.run_id,
-            "attempt_id": self.context.attempt_id,
-            "profile": self.context.profile,
-            "plan": self.context.plan.name,
-            "step": self.context.definition.id,
-        }
-        for name, expected in fields.items():
-            actual = getattr(event, name)
-            if actual is not None and actual != expected:
-                raise AudreError("Step diagnostic belongs to a different execution scope")
         if set(event.entities) - set(self.context.entities):
             raise AudreError("Step diagnostic references an undeclared entity")
         self.destination.emit(
-            Event.model_validate(
-                event.model_dump()
-                | fields
-                | {"entities": event.entities or list(self.context.entities)}
-            )
+            EventContext(
+                run_id=self.context.run_id,
+                attempt_id=self.context.attempt_id,
+                profile=self.context.profile,
+                plan=self.context.plan.name,
+                step=self.context.definition.id,
+                entities=tuple(self.context.entities),
+            ).apply(event)
         )
 
 
@@ -77,12 +71,64 @@ class ScopedModels:
         self.context.check()
         if request.selection != self.context.model_selection:
             raise ConfigurationError("Model request must use the effective step selection")
-        result = self.service.request(request)
+        metadata: JsonObject = {
+            "provider": request.selection.provider,
+            "model": request.selection.model,
+        }
+        self.context.diagnostics.emit(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="model.selection",
+                message="Model request configured",
+                details=metadata
+                | {
+                    "tool_count": len(request.tools),
+                    "structured": request.output_schema is not None,
+                },
+            )
+        )
+        self.context.diagnostics.emit(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="info",
+                operation="model.started",
+                message="Model request started",
+                details=metadata,
+            )
+        )
+        started = monotonic()
+        try:
+            result = self.service.request(request)
+        except (Exception, KeyboardInterrupt) as exc:
+            self.context.diagnostics.emit(
+                Event(
+                    occurred_at=datetime.now(UTC),
+                    severity="error",
+                    operation="model.completed",
+                    message="Model request interrupted",
+                    category=(
+                        exc.category
+                        if isinstance(exc, AudreError)
+                        else (
+                            ErrorCategory.CANCELLATION
+                            if isinstance(exc, KeyboardInterrupt)
+                            else ErrorCategory.HARD
+                        )
+                    ),
+                    details=metadata
+                    | {
+                        "duration_seconds": monotonic() - started,
+                        "failure_type": type(exc).__name__,
+                    },
+                )
+            )
+            raise
         self.context.diagnostics.emit(
             Event(
                 occurred_at=datetime.now(UTC),
                 severity="error" if result.error else "info",
-                operation="model_request_completed",
+                operation="model.completed",
                 message="Step model request completed",
                 category=result.error.category if result.error else None,
                 details={
@@ -92,6 +138,7 @@ class ScopedModels:
                     "tool_calls": len(result.tool_calls),
                     "input_tokens": result.usage.input_tokens,
                     "output_tokens": result.usage.output_tokens,
+                    "duration_seconds": monotonic() - started,
                 },
             )
         )

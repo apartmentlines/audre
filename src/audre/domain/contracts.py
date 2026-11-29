@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from audre.domain.errors import ErrorCategory
+from audre.domain.severity import SeverityName
 
 type Name = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$", max_length=100)]
 type Nonempty = Annotated[str, StringConstraints(min_length=1)]
@@ -295,7 +296,7 @@ class Event(Contract):
     """Diagnostic input; redaction must happen before any persistence/export."""
 
     occurred_at: AwareDatetime
-    severity: Literal["debug", "info", "warning", "error"]
+    severity: SeverityName
     operation: Nonempty
     message: str
     category: ErrorCategory | None = None

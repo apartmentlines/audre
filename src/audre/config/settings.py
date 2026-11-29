@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from audre.domain.contracts import Contract, ModelSelection
 from audre.domain.errors import ConfigurationError
+from audre.domain.severity import SeverityName
 from audre.config.rate_limits import RateLimitSettings
 
 
@@ -58,6 +59,7 @@ class BrowserSettings(Contract):
 class DiagnosticsSettings(Contract):
     """Independent age-based retention and opt-in sensitive-content capture."""
 
+    record_level: SeverityName = "debug"
     event_retention_days: int = Field(default=30, ge=1)
     artifact_retention_days: int = Field(default=7, ge=1)
     delete_events: bool = True

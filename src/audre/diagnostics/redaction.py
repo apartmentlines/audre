@@ -84,12 +84,14 @@ class LoggingSetup:
     @staticmethod
     def configure(debug: bool, redactor: SecretRedactor) -> None:
         """Replace AUDRE handlers when each shell command resolves its credentials."""
+        from audre.diagnostics.logging import EventLogHandler
+
         logger = logging.getLogger("audre")
         for existing in logger.handlers:
             existing.close()
         handler = logging.StreamHandler()
         handler.addFilter(RedactingFilter(redactor))
         handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-        logger.handlers = [handler]
-        logger.setLevel(logging.DEBUG if debug else logging.INFO)
+        logger.handlers = [EventLogHandler(redactor, handler, debug)]
+        logger.setLevel(logging.DEBUG)
         logger.propagate = False

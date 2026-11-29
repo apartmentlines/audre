@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.diagnostics.progress import CollectionProgress
+
 from datetime import UTC, datetime
 
 from audre.domain.contracts import Event, JsonObject
@@ -51,6 +53,7 @@ class FacebookRetrieval:
         self.unavailable: dict[str, IndividualUnavailable] = {}
         self.expansions = 0
         self.reused = 0
+        self.progress = CollectionProgress(context.emit, self.scope)
         self.active_pass = "preflight"
         self.feed_batches = 0
         self.context_fetches = 0
@@ -59,11 +62,17 @@ class FacebookRetrieval:
         """Retain cancellation, ownership and the target clock across both feed and discussion reads."""
         self.context.check()
         self.deadline.check()
+        self.progress.observe(self.accumulator.progress_counts())
 
     def event(
         self, operation: str, message: str, details: JsonObject, *, warning: bool = False
     ) -> None:
         """Keep completion diagnostics scoped and free of content and pagination tokens."""
+        if operation == "collection.pass.started":
+            self.progress.scope = self.scope
+            self.progress.start(str(details["pass"]))
+        elif operation == "collection.pass.completed":
+            self.progress.observe(self.accumulator.progress_counts(), final=True)
         self.context.emit(
             Event(
                 occurred_at=datetime.now(UTC),
@@ -133,7 +142,7 @@ class FacebookRetrieval:
         except IndividualUnavailable as exc:
             self.unavailable[identifier] = exc
             self.event(
-                "collection_individual_unavailable",
+                "collection.individual.unavailable",
                 "Source confirmed an unavailable discussion",
                 {
                     "source_id": identifier,
@@ -151,6 +160,7 @@ class FacebookRetrieval:
     def read_discussion(self, identifier: str) -> DiscussionResult:
         """Restart only an incomplete discussion from its verified source document."""
         self.context_fetches += 1
+        self.progress.traversal("discussion.expand")
         with FacebookDiscussion(
             self.browser, self.site, self.target, identifier, self.deadline
         ) as adapter:
@@ -167,7 +177,7 @@ class FacebookRetrieval:
             self.context.feeds(self.scope).get("posts", FeedTracking()),
         )
         self.event(
-            "collection_pass_started",
+            "collection.pass.started",
             "Required Facebook New Posts read started",
             {
                 "pass": "posts",
@@ -179,7 +189,7 @@ class FacebookRetrieval:
         if window.coverage_gap is not None:
             start, end = window.coverage_gap
             self.event(
-                "collection_coverage_gap",
+                "collection.coverage.gap",
                 "Historical backstop excludes an unverified interval",
                 {
                     "pass": "posts",
@@ -206,6 +216,7 @@ class FacebookRetrieval:
                     cursor=batch.cursor,
                     completed_load=completed_load,
                 )
+                self.progress.traversal("posts.next_page", {"buffered": feed.has_buffered_page})
                 completed_load = False if feed.has_buffered_page else feed.advance()
                 batch = feed.read()
         completion = traversal.completion()
@@ -222,7 +233,7 @@ class FacebookRetrieval:
                 )
         completion = completion.model_copy(update={"observations": observations})
         self.event(
-            "collection_pass_staged",
+            "collection.pass.completed",
             "Facebook New Posts staged for coupled publication",
             {
                 "pass": "posts",
@@ -238,7 +249,7 @@ class FacebookRetrieval:
         self.active_pass = "activity"
         limit = self.settings.recent_activity_posts
         self.event(
-            "collection_pass_started",
+            "collection.pass.started",
             "Required Facebook Recent Activity read started",
             {
                 "pass": "activity",
@@ -269,6 +280,7 @@ class FacebookRetrieval:
                     cursor=batch.cursor,
                     completed_load=completed_load,
                 )
+                self.progress.traversal("activity.next_page", {"buffered": feed.has_buffered_page})
                 completed_load = False if feed.has_buffered_page else feed.advance()
                 batch = feed.read()
         for identifier, signals in selected.items():
@@ -282,7 +294,7 @@ class FacebookRetrieval:
             ],
         )
         self.event(
-            "collection_pass_staged",
+            "collection.pass.completed",
             "Facebook Recent Activity staged for coupled publication",
             {
                 "pass": "activity",

@@ -208,6 +208,7 @@ class RunRow(Base):
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     outcome: Mapped[str] = mapped_column(String(30))
+    record_level: Mapped[str] = mapped_column(String(10), default="debug", server_default="debug")
 
 
 class AttemptRow(Base):
@@ -232,11 +233,39 @@ class AttemptEntityRow(Base):
     entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
 
 
+class EventStreamRow(Base):
+    """Retain generation and committed event position independently of event retention."""
+
+    __tablename__ = "event_stream"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    generation: Mapped[str] = mapped_column(String(36))
+    high_water: Mapped[int] = mapped_column(Integer, default=0)
+    cursor_key: Mapped[str] = mapped_column(String(44))
+
+
+class EventGapRow(Base):
+    """Record compact deletion intervals with minimal scope and no event contents."""
+
+    __tablename__ = "event_gaps"
+    __table_args__ = (CheckConstraint("first_id <= last_id", name="ordered_interval"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    first_id: Mapped[int] = mapped_column(Integer, index=True)
+    last_id: Mapped[int] = mapped_column(Integer, index=True)
+    scope_key: Mapped[str] = mapped_column(String(64), index=True)
+    entities: Mapped[list[str]] = mapped_column(JSON)
+
+
 class EventRow(Base):
     """Sanitized historical diagnostics committed independently of publication."""
 
     __tablename__ = "events"
-    __table_args__ = {"sqlite_autoincrement": True}
+    __table_args__ = (
+        Index("ix_events_run_id_id", "run_id", "id"),
+        Index("ix_events_operation_id", "operation", "id"),
+        Index("ix_events_attempt_id_id", "attempt_id", "id"),
+        {"sqlite_autoincrement": True},
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     occurred_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     run_id: Mapped[str | None] = mapped_column(

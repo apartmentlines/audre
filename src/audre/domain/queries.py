@@ -65,37 +65,3 @@ class RecordPage(Contract):
     next_cursor: str | None
     next_after_publication: int | None
     consistency: Literal["fixed_membership_current_values"] = "fixed_membership_current_values"
-
-
-class DiagnosticQuery(Contract):
-    """Incremental diagnostic filters shared by local and authorized remote services."""
-
-    entities: list[Name] = Field(default_factory=list)
-    run_id: UUID | None = None
-    profile: Name | None = None
-    plan: Name | None = None
-    site: Name | None = None
-    severity: Literal["debug", "info", "warning", "error"] | None = None
-    category: str | None = None
-    outcome: str | None = None
-    since: AwareDatetime | None = None
-    until: AwareDatetime | None = None
-    after_event_id: int = Field(default=0, ge=0)
-    page_size: int = Field(default=50, ge=1, le=500)
-    cursor: str | None = None
-
-    @model_validator(mode="after")
-    def valid_interval(self) -> Self:
-        """Keep time windows half-open and ordered."""
-        if self.since is not None and self.until is not None and self.since >= self.until:
-            raise ValueError("since must precede until")
-        return self
-
-
-class EventPage(Contract):
-    """A stable event-ID page, including any gaps left by diagnostic retention."""
-
-    events: list[JsonObject]
-    next_cursor: str | None
-    next_after_event_id: int
-    snapshot_event_id: int

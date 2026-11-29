@@ -82,6 +82,14 @@ class LoginService:
         success = operation in {"authentication_recovered", "login_verified"}
         cancelled = operation == "login_cancelled"
         started = operation == "login_started"
+        labels = {
+            "authentication_recovered": "login.recovered",
+            "authentication_restart_unverified": "login.unverified",
+            "login_started": "login.started",
+            "login_verified": "login.verified",
+            "login_cancelled": "login.cancelled",
+        }
+        label = labels[operation]
         self.writer.append(
             Event(
                 occurred_at=datetime.now(UTC),
@@ -91,8 +99,8 @@ class LoginService:
                     if cancelled
                     else None if success or started else ErrorCategory.AUTHENTICATION
                 ),
-                operation=operation,
-                message=operation.replace("_", " "),
+                operation=label,
+                message=label.replace(".", " "),
                 profile=profile,
                 site=site,
                 outcome=(

@@ -1,5 +1,14 @@
 # Profile runs and publication
 
+Foreground `audre run` prints its ID promptly and streams concise INFO progress to
+stderr. Add `--debug` for detailed operations. The final result goes to stdout,
+including one envelope with `--json`. Collection continues if its renderer fails.
+Another terminal can use `audre logs --run RUN_UUID --tail all --follow` for replay
+and live activity, or `--tail 0 --follow` for new events only. The same command in
+the interactive REPL keeps an editable prompt; `logs refine` changes filters and
+`logs stop` detaches. Detaching a viewer never cancels collection. See
+[diagnostics](diagnostics.md) for continuation and output contracts.
+
 `RunService.validate(profile)` resolves only the profile's selected plans,
 entities, explicit registrations and required model capabilities. Selected empty
 target lists, missing references, invalid site URLs, conflicting published schema

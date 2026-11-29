@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from importlib.resources import files
 from pathlib import Path
+from threading import Lock
+from typing import TYPE_CHECKING
 
 from alembic import command
 from alembic.config import Config
@@ -15,12 +17,18 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import ConnectionPoolEntry
 
+if TYPE_CHECKING:
+    from audre.diagnostics.notifications import EventNotifications
+
 
 class Database:
     """Share an engine across services while giving every operation its own session."""
 
     def __init__(self, url: str | URL) -> None:
         self.engine: Engine = create_engine(url, hide_parameters=True)
+        self.observe_transaction: Callable[[], AbstractContextManager[None]] | None = None
+        self._event_notifications: EventNotifications | None = None
+        self._notification_lock = Lock()
         if self.engine.dialect.name == "sqlite":
             event.listen(self.engine, "connect", self._configure_sqlite)
             event.listen(self.engine, "begin", self._begin_sqlite)
@@ -46,9 +54,25 @@ class Database:
     @contextmanager
     def transaction(self) -> Iterator[Session]:
         """Commit successful short work and rollback failures in a private session."""
-        with self.engine.connect().execution_options(audre_write=True) as connection:
-            with Session(connection, expire_on_commit=False) as session, session.begin():
-                yield session
+        observation = self.observe_transaction() if self.observe_transaction else nullcontext()
+        with observation:
+            with self.engine.connect().execution_options(audre_write=True) as connection:
+                with Session(connection, expire_on_commit=False) as session, session.begin():
+                    yield session
+
+    def enable_event_notifications(self) -> None:
+        """Install lazy registration before writes without requiring a service for reads."""
+        if self.observe_transaction is None:
+            self.observe_transaction = self._observe_events
+
+    def _observe_events(self) -> AbstractContextManager[None]:
+        """Create the installation-specific notifier only on the first actual write."""
+        from audre.diagnostics.notifications import EventNotifications
+
+        with self._notification_lock:
+            if self._event_notifications is None:
+                self._event_notifications = EventNotifications(self)
+            return self._event_notifications.transaction()
 
     @contextmanager
     def read(self) -> Iterator[Session]:
@@ -76,6 +100,9 @@ class Database:
 
     def close(self) -> None:
         """Release pooled connections when the owning service shuts down."""
+        if self._event_notifications is not None:
+            self._event_notifications.close()
+            self._event_notifications = None
         self.engine.dispose()
 
     def cursor_identity(self) -> str:

@@ -1,0 +1,169 @@
+"""Exercise the real cmd2 prompt and log controls through an isolated pseudo-terminal."""
+
+from __future__ import annotations
+
+import os
+import select
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from datetime import UTC, datetime
+
+from audre.config.initialize import Initializer
+from audre.config.paths import PathResolver
+from audre.diagnostics.events import EventWriter
+from audre.diagnostics.events import AuditLifecycle
+from audre.diagnostics.reader import EventReader
+from audre.diagnostics.redaction import SecretRedactor
+from audre.domain.contracts import Event
+from audre.domain.event_queries import LocalEventQuery
+from audre.storage.database import Database
+
+
+class TerminalSession:
+    """Bound every terminal read and keep captured bytes for useful failure reports."""
+
+    def __init__(self, *, prompt_fixture: bool = False) -> None:
+        self.master, slave = os.openpty()
+        self.process = subprocess.Popen(
+            (
+                [sys.executable, str(Path(__file__).parent / "workers" / "repl_worker.py")]
+                if prompt_fixture
+                else [sys.executable, "-m", "audre"]
+            ),
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env=os.environ | {"TERM": "xterm-256color", "PROMPT_TOOLKIT_NO_CPR": "1"},
+            start_new_session=True,
+        )
+        os.close(slave)
+        self.captured = b""
+
+    def send(self, value: str) -> None:
+        os.write(self.master, value.encode())
+
+    def until(self, value: str, timeout: float = 10) -> bytes:
+        deadline = time.monotonic() + timeout
+        received = b""
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([self.master], [], [], max(0, deadline - time.monotonic()))
+            if ready:
+                received += os.read(self.master, 65536)
+                if value.encode() in received:
+                    self.captured += received
+                    return received
+        self.captured += received
+        raise AssertionError(f"Terminal did not show {value!r}: {self.captured!r}")
+
+    def close(self) -> None:
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait(timeout=5)
+            os.close(self.master)
+
+
+def test_repl_stream_preserves_partial_input_and_supports_controls() -> None:
+    """A live alert prints above a real prompt; the partially entered command still executes."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    database = Database(setup.paths.database_url(setup.settings))
+    writer = EventWriter(database, SecretRedactor())
+    terminal = TerminalSession(prompt_fixture=True)
+    try:
+        terminal.until("audre>")
+        terminal.send("logs --tail 0 --follow\n")
+        terminal.until("Following logs")
+        terminal.send("logs ref")
+        writer.emit(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="warning",
+                operation="test",
+                message="LIVE-PROMPT-MARKER",
+            )
+        )
+        terminal.until("LIVE-PROMPT-MARKER")
+        terminal.send("ine --severity debug\n")
+        terminal.until("Log filters updated")
+        writer.emit(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="test.detail",
+                message="DEBUG-PROMPT-MARKER",
+            )
+        )
+        terminal.until("DEBUG-PROMPT-MARKER")
+        terminal.send("question\n")
+        terminal.until("EXCLUSIVE-QUESTION:")
+        writer.emit(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="info",
+                operation="test",
+                message="QUEUED-PROMPT-MARKER",
+            )
+        )
+        terminal.send("private-answer\n")
+        output = terminal.until("QUEUED-PROMPT-MARKER")
+        assert output.index(b"ANSWER:private-answer") < output.index(b"QUEUED-PROMPT-MARKER")
+        terminal.send("logs stop\n")
+        terminal.until("Log view stopped")
+        terminal.send("exit\n")
+        assert terminal.process.wait(timeout=10) == 0
+        assert b"\x1b[" in terminal.captured
+    finally:
+        terminal.close()
+        database.close()
+
+
+def test_direct_follow_interrupt_detaches_without_cancelling_run() -> None:
+    """The direct machine follower responds to Ctrl+C and preserves ongoing run state."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    database = Database(setup.paths.database_url(setup.settings))
+    writer = EventWriter(database, SecretRedactor())
+    run = AuditLifecycle(writer).start_run(
+        "default", "synthetic", os.getpid(), "synthetic", "owner", datetime.now(UTC)
+    )
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "audre",
+            "logs",
+            "--run",
+            str(run.id.value),
+            "--tail",
+            "0",
+            "--follow",
+            "--json",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert process.stdout is not None
+        readable, _, _ = select.select([process.stdout], [], [], 10)
+        assert readable
+        assert b'"type":"checkpoint"' in process.stdout.readline()
+        process.send_signal(signal.SIGINT)
+        output, errors = process.communicate(timeout=10)
+        assert process.returncode == 130, errors
+        assert b'"reason":"detached"' in output
+        assert (
+            EventReader(database).scan(LocalEventQuery(run_id=run.id.value)).run_outcome
+            == "running"
+        )
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        database.close()

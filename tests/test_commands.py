@@ -47,6 +47,13 @@ class CommandFixture:
         self.shell.onecmd_plus_hooks(command)
         return json.loads(self.output.getvalue())
 
+    def events(self, command: str) -> list[dict[str, Any]]:
+        """Read the versioned NDJSON contract of a log viewer."""
+        self.output.seek(0)
+        self.output.truncate()
+        self.shell.onecmd_plus_hooks(command)
+        return [json.loads(line) for line in self.output.getvalue().splitlines()]
+
 
 @pytest.fixture
 def commands(monkeypatch: pytest.MonkeyPatch) -> Iterator[CommandFixture]:
@@ -83,8 +90,9 @@ def test_run_validate_status_logs_export_share_real_library_outcomes(
     run = status["data"]["runs"][0]
     assert run["attempt_count"] == 2
     run_id = run["id"]
-    logs = commands.command(f"logs --run {run_id} --limit 2")
-    assert len(logs["data"]["events"]) == 2 and logs["data"]["next_cursor"]
+    logs = commands.events(f"logs --run {run_id} --limit 2")
+    assert sum(record["type"] == "event" for record in logs) > 2
+    assert logs[-1]["type"] == "end" and logs[-1]["data"]["resume_cursor"]
     export = commands.command(f"diagnostics export {run_id}")
     assert Path(export["data"]["path"]).is_file()
     assert commands.command("logs --since 2026-01-01")["status"] == "configuration"
@@ -107,6 +115,20 @@ def test_execution_exit_codes_distinguish_defer_failure_overlap_and_cancel(
     commands.runner.sites["facebook"].mode = "cancel"
     assert commands.command("run default --non-interactive")["status"] == "cancelled"
     assert commands.shell.command_status == 130
+
+
+def test_progress_display_failure_does_not_cancel_foreground_execution(
+    commands: CommandFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A broken renderer preserves recording and the single final stdout envelope."""
+
+    def failed(*args: object) -> None:
+        raise RuntimeError("synthetic display failure")
+
+    monkeypatch.setattr("audre.cli.event_output.EventOutput.scan", failed)
+    result = commands.command("run default --non-interactive")
+    assert result["status"] == "succeeded" and commands.shell.command_status == 0
+    assert "synthetic display failure" in capsys.readouterr().err
 
 
 def test_password_stdin_grants_revocation_deletion_and_history(commands: CommandFixture) -> None:

@@ -6,7 +6,8 @@ from pathlib import Path
 
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.domain.contracts import JsonObject
-from audre.domain.queries import DiagnosticQuery, EventPage, RecordPage, RecordQuery
+from audre.domain.queries import RecordPage, RecordQuery
+from audre.domain.event_queries import EventBatch, EventQuery, StatusQuery
 from audre.storage.queries import RecordQueries
 from audre.storage.schemas import SchemaQueries
 from audre.users.service import AuthorizationDenied, Principal, UserService
@@ -34,13 +35,15 @@ class AuthorizedObservation:
             request, allowed_entities=self._scope(principal, request.entities)
         )
 
-    def events(self, principal: Principal, request: DiagnosticQuery) -> EventPage:
+    def events(self, principal: Principal, request: EventQuery) -> EventBatch:
         """Exclude unscoped events and sanitize mixed-entity information."""
         return self.diagnostic_queries.events(
-            request, allowed_entities=self._scope(principal, request.entities)
+            request,
+            allowed_entities=self._scope(principal, request.entities),
+            principal=f"{principal.user_id}:{principal.credential_version}",
         )
 
-    def status(self, principal: Principal, request: DiagnosticQuery) -> list[JsonObject]:
+    def status(self, principal: Principal, request: StatusQuery) -> list[JsonObject]:
         """Count and summarize only the caller's permitted execution evidence."""
         return self.diagnostic_queries.status(
             request, allowed_entities=self._scope(principal, request.entities)

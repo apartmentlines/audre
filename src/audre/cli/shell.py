@@ -7,6 +7,7 @@ import getpass
 import json
 import logging
 import shlex
+import sys
 from pathlib import Path
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,6 +19,10 @@ from cmd2.exceptions import Cmd2ArgparseError
 from audre.browser.service import LoginService
 from audre.cli.options import CommandParser, CommonOptions, InvocationOptions
 from audre.cli.presentation import HumanOutput
+from audre.cli.event_output import EventOutput
+from audre.cli.log_arguments import LogArguments
+from audre.cli.repl_events import ReplLogController
+from audre.cli.run_events import RunEventView
 from audre.cli.parsers import (
     profile_parser,
     logs_parser,
@@ -32,10 +37,14 @@ from audre.config.paths import DirectoryOverrides, PathResolver, Setup
 from audre.config.runtime import RunOverrides
 from audre.diagnostics.redaction import LoggingSetup, SecretRedactor
 from audre.diagnostics.events import EventWriter
+from audre.diagnostics.context import EventContext
+from audre.diagnostics.logging import EventLogging
 from audre.diagnostics.service import DiagnosticService
+from audre.diagnostics.follow import EventFollower
+from audre.diagnostics.reader import EventReader
 from audre.domain.contracts import JsonObject, Outcome
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
-from audre.domain.queries import DiagnosticQuery
+from audre.domain.event_queries import StatusQuery
 from audre.plans.runner import RunService
 from audre.mcp.service import MCPService
 from audre.storage.database import Database
@@ -91,8 +100,31 @@ class AudreShell(Cmd):
         self.command_status = 0
         self.machine_output = self.defaults.machine
         self.redactor = SecretRedactor()
+        self.repl_active = False
+        self.log_controller = ReplLogController(self)
+        self.register_preloop_hook(self.enter_repl)
+        self.register_postloop_hook(self.leave_repl)
         self.exclude_from_history.append("users")
         LoggingSetup.configure(self.defaults.debug, self.redactor)
+
+    def enter_repl(self) -> None:
+        """Enable background views only while cmd2 owns its interactive prompt loop."""
+        self.repl_active = True
+
+    def leave_repl(self) -> None:
+        """Detach any viewer when EOF, exit or shutdown leaves the prompt loop."""
+        self.repl_active = False
+        self.log_controller.stop()
+
+    def interactive_log_view(self) -> bool:
+        """Exclude scripts, pipes and direct commands from background prompt rendering."""
+        return (
+            self.repl_active
+            and self.stdin.isatty()
+            and self.stdout.isatty()
+            and not self.in_script()
+            and not self.in_pyscript()
+        )
 
     def onecmd(self, statement: Statement | str, *, add_to_history: bool = True) -> bool:
         """Capture command outcomes, including parser errors, for direct callers."""
@@ -148,6 +180,7 @@ class AudreShell(Cmd):
 
     def do_exit(self, statement: Statement) -> bool:
         """Exit the AUDRE shell."""
+        self.log_controller.stop()
         return True
 
     @with_argparser(login_parser)
@@ -169,11 +202,13 @@ class AudreShell(Cmd):
                     "AUDRE will verify the saved session headlessly after it closes.",
                     apply_style=False,
                 )
-            outcome = LoginService(setup, EventWriter(database, self.redactor)).run(
-                args.profile,
-                args.site,
-                interactive=not options.non_interactive and self.stdin.isatty(),
-            )
+            writer = EventWriter(database, self.redactor, setup.settings.diagnostics.record_level)
+            with EventLogging.bind(writer.bind(EventContext(profile=args.profile, site=args.site))):
+                outcome = LoginService(setup, writer).run(
+                    args.profile,
+                    args.site,
+                    interactive=not options.non_interactive and self.stdin.isatty(),
+                )
         finally:
             database.close()
         self.command_status = 0 if outcome == Outcome.SUCCEEDED else 3
@@ -203,7 +238,9 @@ class AudreShell(Cmd):
         LoggingSetup.configure(options.debug, self.redactor)
         database = Database(setup.paths.database_url(setup.settings))
         try:
-            yield options, setup, credentials, EventWriter(database, self.redactor)
+            writer = EventWriter(database, self.redactor, setup.settings.diagnostics.record_level)
+            with EventLogging.bind(writer):
+                yield options, setup, credentials, writer
         finally:
             database.close()
 
@@ -234,12 +271,19 @@ class AudreShell(Cmd):
     def do_run(self, args: argparse.Namespace) -> None:
         """Execute a profile, publish complete plans and retain independent outcomes."""
         with self.configured(args) as (options, setup, credentials, writer):
-            result = RunService(setup, credentials, writer).run(
-                args.profile,
-                self.overrides(args),
-                interactive=not options.non_interactive and self.stdin.isatty(),
-                notify=lambda message: self.perror(message, apply_style=False),
-            )
+            with RunEventView(
+                EventReader(writer.database, setup.paths.state_dir),
+                sys.stderr,
+                self.redactor,
+                debug=options.debug,
+            ) as view:
+                result = RunService(setup, credentials, writer).run(
+                    args.profile,
+                    self.overrides(args),
+                    interactive=not options.non_interactive and self.stdin.isatty(),
+                    notify=view.report,
+                    on_started=view.started,
+                )
             outcome = result.run.outcome
             self.command_status = {
                 Outcome.SUCCEEDED: 0,
@@ -276,23 +320,20 @@ class AudreShell(Cmd):
             service.run()
 
     @staticmethod
-    def diagnostic_query(args: argparse.Namespace) -> DiagnosticQuery:
+    def status_query(args: argparse.Namespace) -> StatusQuery:
         """Validate timezone-aware filter boundaries without echoing rejected values."""
         try:
-            return DiagnosticQuery(
+            return StatusQuery(
                 run_id=args.run,
+                attempt_id=args.attempt,
                 entities=args.entity,
-                profile=args.profile,
-                plan=args.plan,
-                site=args.site,
-                severity=args.severity,
-                category=args.category,
-                outcome=args.outcome,
+                profiles=args.profile,
+                plans=args.plan,
+                sites=args.site,
+                outcomes=args.outcome,
                 since=args.since,
                 until=args.until,
                 page_size=args.limit,
-                after_event_id=getattr(args, "after_event", 0),
-                cursor=getattr(args, "cursor", None),
             )
         except ValidationError as exc:
             raise ConfigurationError(
@@ -302,7 +343,7 @@ class AudreShell(Cmd):
     @with_argparser(status_parser)
     def do_status(self, args: argparse.Namespace) -> None:
         """Show recent run/attempt outcomes after checking abandoned local ownership."""
-        request = self.diagnostic_query(args)
+        request = self.status_query(args)
         with self.configured(args) as (_, setup, _, writer):
             service = DiagnosticService(setup, writer)
             service.maintain()
@@ -310,12 +351,53 @@ class AudreShell(Cmd):
 
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:
-        """Read filtered structured events with stable pagination and warning/error categories."""
-        request = self.diagnostic_query(args)
+        """Read bounded history, follow commits, or manage the active REPL log view."""
+        options = InvocationOptions.from_namespace(args, self.defaults)
+        if args.action in {"stop", "refine"}:
+            self.control_logs(args, options)
+            return
+        request = LogArguments.query(args, options)
         with self.configured(args) as (_, setup, _, writer):
-            service = DiagnosticService(setup, writer)
-            service.maintain()
-            self.present("success", service.queries.events(request).model_dump(mode="json"))
+            if request.follow and not options.machine and self.interactive_log_view():
+                self.log_controller.replace(setup, self.redactor, request)
+                self.perror(
+                    "Following logs above the prompt. Use logs refine, logs stop, or another logs --follow to replace this view."
+                )
+                return
+            follower = EventFollower(
+                EventReader(writer.database, setup.paths.state_dir),
+                request,
+                reconcile=DiagnosticService(setup, writer).reconcile if request.follow else None,
+            )
+            output = EventOutput(
+                self.stdout,
+                sys.stderr,
+                machine=options.machine,
+                debug=request.severity == "debug",
+                redactor=self.redactor,
+            )
+            self.command_status = output.run(follower)
+
+    def control_logs(self, args: argparse.Namespace, options: InvocationOptions) -> None:
+        """Control only the current interactive viewer, never its observed run."""
+        if not self.interactive_log_view() or options.machine:
+            raise ConfigurationError(
+                "logs stop/refine requires the interactive human-readable REPL"
+            )
+        updates, clear = LogArguments.refinement(args)
+        if args.action == "stop":
+            if updates or clear:
+                raise ConfigurationError("logs stop does not accept selection filters")
+            cursor = self.log_controller.stop()
+            self.perror("Log view stopped." if cursor else "No active log view.")
+            if cursor:
+                self.perror(f"Resume: {cursor}")
+        else:
+            try:
+                self.log_controller.refine(updates, clear)
+            except ValidationError as exc:
+                raise ConfigurationError("Invalid log refinement filters") from exc
+            self.perror("Log filters updated; continuing after the last completed scan.")
 
     @with_argparser(export_parser)
     def do_diagnostics(self, args: argparse.Namespace) -> None:

@@ -18,9 +18,10 @@ from audre.diagnostics.artifacts import ArtifactStore
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.diagnostics.runtime import RuntimeMetadata
+from audre.diagnostics.stream import EventStream
 from audre.domain.contracts import Contract, JsonObject, Outcome
 from audre.domain.errors import AudreError, ConfigurationError
-from audre.domain.queries import DiagnosticQuery
+from audre.domain.event_queries import EventQuery, StatusQuery
 from audre.plans.recovery import CrashRecovery
 from audre.storage.locks import FileLease, Ownership, OwnershipUnavailable
 from audre.storage.tables import ArtifactRow, EventRow, RunRow
@@ -133,6 +134,10 @@ class DiagnosticService:
                 session.scalar(select(func.count()).select_from(EventRow).where(*event_filters))
                 or 0
             )
+            identifiers = session.scalars(
+                select(EventRow.id).where(*event_filters).order_by(EventRow.id)
+            )
+            EventStream.record_deletions(session, identifiers)
             session.execute(delete(EventRow).where(*event_filters))
             remaining_events = select(EventRow.run_id).where(EventRow.run_id.is_not(None))
             active_artifacts = select(ArtifactRow.run_id).where(
@@ -152,7 +157,7 @@ class DiagnosticService:
     def export(self, run_id: UUID) -> Path:
         """Create a private local ZIP with sanitized logs, metadata and supported evidence."""
         self.reconcile()
-        summaries = self.queries.status(DiagnosticQuery(run_id=run_id))
+        summaries = self.queries.status(StatusQuery(run_id=run_id))
         if not summaries:
             raise ConfigurationError("Run not found; its diagnostic history may have expired")
         self.artifacts.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -216,7 +221,7 @@ class DiagnosticService:
                 "database_backend": self.database.engine.dialect.name,
             },
         )
-        request = DiagnosticQuery(run_id=run_id, page_size=500)
+        request = EventQuery(run_id=run_id, page_size=500, severity="debug", tail="all")
         with bundle.open("events.jsonl", "w") as stream:
             while True:
                 page = self.queries.events(request)
@@ -228,7 +233,7 @@ class DiagnosticService:
                     )
                 if page.next_cursor is None:
                     break
-                request = request.model_copy(update={"cursor": page.next_cursor})
+                request = request.model_copy(update={"cursor": page.next_cursor, "tail": None})
         self.write_json(
             bundle, "evidence.json", {"artifacts": [item for item in self.evidence(bundle, run_id)]}
         )

@@ -267,7 +267,7 @@ def test_browser_timeout_relaunches_before_safe_replay_without_resetting_coverag
     assert site.calls == 2 and len(set(site.boundaries)) == len(set(site.budgets)) == 1
     assert site.windows[0] == site.windows[1]
     assert runner.count(PublicationRow) == 1 and runner.count(FeedTrackingRow) == 2
-    failure = next(event for event in runner.events() if event.operation == "collection_incomplete")
+    failure = next(event for event in runner.events() if event.operation == "collection.incomplete")
     assert failure.severity == "warning" and failure.category == "transient"
     assert (
         failure.details["pass"] == "comments"

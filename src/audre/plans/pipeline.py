@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from audre.diagnostics.logging import EventLogging
+
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from time import monotonic
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaError
 from pydantic import BaseModel, ValidationError
 
-from audre.domain.contracts import Event, JsonObject, Plan, StepDefinition
+from audre.domain.contracts import Event, JsonObject, Outcome, Plan, StepDefinition
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.models.service import ModelService
 from audre.plans.ai import AISettings
@@ -191,7 +194,7 @@ class Pipeline:
                         Event(
                             occurred_at=datetime.now(UTC),
                             severity="info",
-                            operation="step_skipped",
+                            operation="step.skipped",
                             message="Step condition did not match",
                         )
                     )
@@ -225,26 +228,66 @@ class Pipeline:
                 Event(
                     occurred_at=datetime.now(UTC),
                     severity="info",
-                    operation="step_started",
+                    operation="step.started",
                     message="Step iteration started",
                     details={"iteration": iteration},
                 )
             )
-            output = operation.execute(inputs, runtime)
-            if not isinstance(output, BaseModel):
-                raise AudreError("Step did not return a typed output")
+            started = monotonic()
             try:
-                validated = operation.output_type.model_validate(output.model_dump(by_alias=True))
-            except ValidationError as exc:
-                raise AudreError("Step output failed its declared contract") from exc
-            runtime.check()
+                with EventLogging.bind(runtime.diagnostics):
+                    output = operation.execute(inputs, runtime)
+                if not isinstance(output, BaseModel):
+                    raise AudreError("Step did not return a typed output")
+                try:
+                    validated = operation.output_type.model_validate(
+                        output.model_dump(by_alias=True)
+                    )
+                except ValidationError as exc:
+                    raise AudreError("Step output failed its declared contract") from exc
+                runtime.check()
+            except (Exception, KeyboardInterrupt) as exc:
+                category = (
+                    exc.category
+                    if isinstance(exc, AudreError)
+                    else (
+                        ErrorCategory.CANCELLATION
+                        if isinstance(exc, KeyboardInterrupt)
+                        else ErrorCategory.HARD
+                    )
+                )
+                runtime.diagnostics.emit(
+                    Event(
+                        occurred_at=datetime.now(UTC),
+                        severity=(
+                            "warning"
+                            if category == ErrorCategory.AUTHENTICATION
+                            else "info" if category == ErrorCategory.CANCELLATION else "error"
+                        ),
+                        operation="step.completed",
+                        message="Step iteration interrupted",
+                        category=category,
+                        outcome=(
+                            Outcome.CANCELLED
+                            if category == ErrorCategory.CANCELLATION
+                            else (
+                                Outcome.AWAITING_LOGIN
+                                if category == ErrorCategory.AUTHENTICATION
+                                else Outcome.FAILED
+                            )
+                        ),
+                        details={"iteration": iteration, "duration_seconds": monotonic() - started},
+                    )
+                )
+                raise
             runtime.diagnostics.emit(
                 Event(
                     occurred_at=datetime.now(UTC),
                     severity="info",
-                    operation="step_completed",
+                    operation="step.completed",
                     message="Step iteration completed",
-                    details={"iteration": iteration},
+                    outcome=Outcome.SUCCEEDED,
+                    details={"iteration": iteration, "duration_seconds": monotonic() - started},
                 )
             )
             previous = validated.model_dump(mode="json", by_alias=True)

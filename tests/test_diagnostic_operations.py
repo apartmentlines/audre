@@ -15,7 +15,7 @@ from sqlalchemy import select, func
 from audre.diagnostics.service import DiagnosticService
 from audre.domain.contracts import Event, Outcome
 from audre.domain.errors import AudreError
-from audre.domain.queries import DiagnosticQuery
+from audre.domain.event_queries import StatusQuery
 from audre.storage.locks import Ownership
 from audre.storage.tables import ArtifactRow, EventRow, PublicationRow, RecordRow, RunRow
 from test_runner import RunnerFixture
@@ -133,12 +133,12 @@ def test_retention_protects_live_runs_active_evidence_and_permanent_publications
         assert service.artifacts.reference(active.id).availability == "available"
         assert service.artifacts.reference(live_artifact.id).availability == "available"
         assert (
-            service.queries.status(DiagnosticQuery(run_id=live.id.value))[0]["outcome"]
+            service.queries.status(StatusQuery(run_id=live.id.value))[0]["outcome"]
             == Outcome.RUNNING
         )
     service.reconcile()
     assert (
-        service.queries.status(DiagnosticQuery(run_id=live.id.value))[0]["outcome"]
+        service.queries.status(StatusQuery(run_id=live.id.value))[0]["outcome"]
         == Outcome.INTERRUPTED
     )
     with fixture.database.read() as session:

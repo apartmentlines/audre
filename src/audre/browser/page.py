@@ -6,6 +6,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import math
 from time import monotonic
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import Error as BrowserError, Page, Response
@@ -15,6 +17,8 @@ from audre.browser.pacing import PacingPolicy
 from audre.browser.evidence import BrowserActionTrace
 from audre.browser.responses import ResponseBuffer
 from audre.browser.traffic import BrowserTraffic
+from audre.diagnostics.logging import EventLogging
+from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import AudreError, ErrorCategory, RateLimitInterrupted
 
 if TYPE_CHECKING:
@@ -102,7 +106,45 @@ class BrowserPage:
 
     def navigate(self, url: str) -> None:
         """Navigate with real readiness waits and an optional review pause."""
-        self.recover_read(lambda: self._navigate(url), label="navigate")
+        metadata: JsonObject = {"host": urlsplit(url).hostname}
+        site = self.traffic.circuit.site if self.traffic is not None else None
+        EventLogging.event(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="browser.navigation",
+                message="Browser navigation started",
+                site=site,
+                details=metadata | {"phase": "started"},
+            )
+        )
+        started = monotonic()
+        try:
+            self.recover_read(lambda: self._navigate(url), label="navigate")
+        except Exception:
+            EventLogging.event(
+                Event(
+                    occurred_at=datetime.now(UTC),
+                    severity="warning",
+                    operation="browser.navigation",
+                    message="Browser navigation interrupted",
+                    site=site,
+                    details=metadata
+                    | {"phase": "interrupted", "duration_seconds": monotonic() - started},
+                )
+            )
+            raise
+        EventLogging.event(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="browser.navigation",
+                message="Browser navigation completed",
+                site=site,
+                details=metadata
+                | {"phase": "completed", "duration_seconds": monotonic() - started},
+            )
+        )
 
     def _navigate(self, url: str) -> None:
         """Retry the same navigation without unwinding the collector's pending work."""

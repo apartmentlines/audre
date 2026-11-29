@@ -55,16 +55,6 @@ class HumanOutput:
             for run in runs:
                 yield f"{run['id']}  {run['profile']}: {run['outcome']}  ({run['warning_count']} warnings, {run['error_count']} errors)"
                 yield from cls.plans(run.get("attempts"))
-        elif "events" in data:
-            events = list(cls.objects(data["events"]))
-            if not events:
-                yield "No matching events."
-            for event in events:
-                yield f"{event['id']}  {event['occurred_at']}  {event['severity']}  {event['operation']}: {event['message']}"
-            if data.get("next_cursor"):
-                yield f"Next cursor: {data['next_cursor']}"
-            else:
-                yield f"Next polling event ID: {data.get('next_after_event_id', 0)}"
         elif "users" in data:
             users = list(cls.objects(data["users"]))
             if not users:

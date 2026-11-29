@@ -281,6 +281,8 @@ this mode through public ingress. Omitting `--no-auth` requires OAuth.
 audre status
 audre logs --severity warning
 audre logs --run <run-id>
+audre logs --run <run-id> --tail all --follow
+audre logs --run <run-id> --tail 0 --follow
 audre diagnostics export <run-id>
 ```
 
@@ -290,5 +292,9 @@ logs, and available evidence, with secrets excluded. It does not send the bundle
 to an AI service.
 
 Logs default to 30 days of retention and debugging artifacts to 7 days; both
-are configurable, and deletion can be disabled. MCP clients can monitor the
-same diagnostic information and handle notifications.
+are configurable, and deletion can be disabled. DEBUG recording is the default;
+`[diagnostics] record_level` controls storage while `--debug` controls display.
+Foreground runs show INFO progress on stderr. Interactive REPL follows print above
+the editable prompt; use `logs refine`, `logs stop`, or another follow to replace
+the view. MCP exposes bounded history and cursor catch-up, with no live streaming.
+See [diagnostics](docs/diagnostics.md) for filters, resume and NDJSON output.

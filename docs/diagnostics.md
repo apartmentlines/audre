@@ -20,12 +20,86 @@ generation. A run returns its ID and every plan's outcome/publication counts.
 apply only to that invocation. A lack of terminal access disables human prompts
 and interactive login recovery, even without `--non-interactive`.
 
-`status` and `logs` accept run, entity, profile, plan, site, severity, category,
-outcome and timezone-aware ISO timestamp filters. Repeat `--entity` to select
-several entities. Time windows include `--since` and exclude `--until`.
-`--limit` defaults to 50 and permits 1–500. For events, use the returned cursor
-with identical filters for the next snapshot page, or `--after-event` for later
-polling. Run IDs refer to profile invocations, not plan-attempt IDs.
+`logs` accepts run/attempt identity, entity, profile, plan, step, site, operation,
+severity, category, outcome and timezone-aware ISO timestamp filters. Repeat array
+filters for alternatives; different filters combine with AND. Severity is a minimum:
+`--severity info` includes warnings and errors; `warn` aliases `warning`. Operation
+matching is exact. Time windows include `--since` and exclude `--until`.
+
+`status` accepts run/attempt, entity/profile/plan/site/outcome and time filters.
+Its time bounds apply to run start, and outcomes select current execution state.
+Event-only filters belong to `logs`. Both commands accept `--limit` from 1–500
+(default 50). For status this limits run summaries; for logs it controls each
+read batch, and all selected pages are drained. Run IDs identify profile invocations.
+
+## History and live views
+
+```text
+audre run default --debug
+audre logs --run RUN_UUID --tail all --follow
+audre logs --run RUN_UUID --tail 0 --follow
+audre logs --since 2026-11-28T00:00:00Z --until 2026-11-29T00:00:00Z
+audre logs --run RUN_UUID --severity warning --resume CURSOR --follow
+```
+
+Foreground runs print their ID promptly and progress to stderr, then their final
+result to stdout. INFO is the default display; `--debug` adds detailed operations.
+Polished human output uses semantic colors and wrapped text, with plain output for
+redirected streams, `NO_COLOR` or unsupported terminals. Colors supplement labels.
+
+Without `--follow`, logs reads a fixed snapshot, defaulting to the latest 50 matches
+oldest first. `--tail N` narrows that selection; `--tail all` reads all retained
+matches; `--tail 0` starts at the current committed boundary. Supplying a time bound
+without tail selects all matching history. Follow subscribes before taking history,
+drains immediately, then blocks on local notifications without periodic database
+queries. A run-specific follower exits after draining terminal state, even if its
+terminal event was filtered out. Otherwise it continues until detached.
+
+Saved resume cursors start strictly after the last completed scan. Repeat the same
+filters; page size may change. `--cursor` continues a finite snapshot;
+`--after-event ID` is an exclusive trusted-local numeric start. Tail, cursor, resume
+and numeric starts are mutually exclusive; follow rejects until and snapshot cursor.
+Unknown local run IDs cannot be followed. A viewer never cancels the selected run.
+
+### Interactive REPL
+
+Human `logs --follow` in an interactive terminal runs above cmd2's stable editable
+prompt. It preserves partially typed commands and defers output during commands or
+exclusive questions. One bounded replaceable alert slot holds pending display;
+the remaining backlog stays in the database.
+
+```text
+audre> logs --run RUN_UUID --tail all --follow
+audre> logs refine --severity debug --site reddit
+audre> logs refine --clear-filter site
+audre> logs stop
+```
+
+Refine changes only explicit array filters/severity and continues after the last
+completed display/scan; it does not replay older history. Repeat `--clear-filter`
+to clear dimensions. Run/attempt identity and starting selection require a new
+follow command, which replaces the active viewer after validation. Rejected changes
+leave it running. Stop reports a resumable cursor. Prompt Ctrl+C keeps cmd2's editing
+behavior. Direct, scripted, non-TTY and JSON follows block; Ctrl+C detaches with 130.
+REPL exit closes the viewer. Foreground run Ctrl+C requests execution cancellation.
+
+### Recording and notification service
+
+`[diagnostics] record_level = "debug"` records DEBUG and higher by default. Lower
+it to `info`, `warning` or `error` to save less. This is independent of viewer filters;
+missing detail cannot be recovered later. Run/attempt state persists even when its
+event is suppressed. Recording and retention notices explain incomplete evidence.
+
+Live monitoring requires a local SQLite file on Unix. A lazily started local broker
+uses a mode-0600 Unix socket in a private per-user/database directory under the
+system temporary directory. Symlink/path aliases resolve to the same database
+identity. Subscribers have independent cursors; notifications contain no event
+payload. Durable pending transaction leases close the commit/crash notification
+window. Slow consumers cannot block producers or grow an event queue in memory.
+The broker exits when idle; readers reconnect within bounded deadlines and drain
+from their last scan. Unrecoverable errors report a resume cursor. Historical reads
+and MCP requests do not require the broker. See [event maintenance](events.md) for
+the required database-generation rotation after restoring a backup.
 
 Status maintenance checks local nonterminal runs under their exact profile lease.
 Live ownership is left untouched. Abandoned executions are reconciled against
@@ -71,7 +145,8 @@ events when a run starts. `runtime.json` describes the export environment; older
 run events retain the execution environment when still available. An active run
 can change after the exported snapshot.
 
-Age-based cleanup runs after collection and before local status/log reads.
+Age-based cleanup runs after collection and before local status reads. Historical
+log queries do not perform maintenance or require a publisher connection.
 `[diagnostics]` controls `event_retention_days` (30),
 `artifact_retention_days` (7), `delete_events` (true), and
 `delete_artifacts` (true) independently. Explicit export does not first delete
@@ -100,9 +175,21 @@ is used for these choices.
 
 ## Output and exit status
 
-`--json` returns one envelope with `schema_version`, `status`, and `data`.
+Most commands' `--json` returns one envelope with `schema_version`, `status`, and `data`.
 Help remains text. Diagnostics and user listings provide structured values;
 errors use a safe `data.message`. Exit codes distinguish:
+
+`run --json` preserves that single stdout envelope and sends progress to stderr.
+`logs --json` emits flushed NDJSON records, each with `schema_version: 1`, `type`
+and `data`. Types are `event`, `checkpoint` (resume cursor after each batch, including
+empty scans), `notice` (scoped evidence limitation), `error` (viewer failure), and
+`end` (reason and last resume cursor). Normal end reasons are `snapshot_complete`,
+`run_completed` or `detached`; errors use `viewer_error` or `transport_error`.
+Validation errors before streaming use the ordinary command error envelope.
+Human events go to stdout and notices/resume cursors to stderr; background REPL
+notices share the prompt-safe alert batch. Viewing a failed run successfully still
+returns 0. Broken pipes detach without cancelling collection; rendering failure
+does not unwind a foreground execution.
 
 | Code | Meaning |
 | --- | --- |

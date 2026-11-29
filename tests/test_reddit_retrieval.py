@@ -506,7 +506,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
                 staged = [
                     event.details["pass"]
                     for event in fixture.events
-                    if event.operation == "collection_pass_staged"
+                    if event.operation == "collection.pass.completed"
                 ]
                 assert staged == ["posts"]
             fixture.mode, fixture.comments_visits = "deleted", 0
@@ -524,7 +524,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
             assert records["t1_c"].source_parent_identity == records["t1_a"].source_identity
             assert (
                 sum(
-                    event.operation == "collection_individual_unavailable"
+                    event.operation == "collection.individual.unavailable"
                     for event in fixture.events
                 )
                 == 1
@@ -548,7 +548,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
             exclusions = [
                 event
                 for event in fixture.events
-                if event.operation == "collection_individual_unavailable"
+                if event.operation == "collection.individual.unavailable"
             ]
             assert len(exclusions) == 1
             assert exclusions[0].details["source_id"] == "t1_a"

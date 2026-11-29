@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.diagnostics.progress import CollectionProgress
+
 from datetime import UTC, datetime
 from copy import deepcopy
 import json
@@ -69,6 +71,7 @@ class RedditRetrieval:
         self.unavailable: dict[str, IndividualUnavailable] = {}
         self.comment_exclusions: dict[str, IndividualExclusion] = {}
         self.discussion_expansions = 0
+        self.progress = CollectionProgress(context.emit, self.scope)
         self.active_pass = "preflight"
         self.feed_batches = 0
 
@@ -76,11 +79,17 @@ class RedditRetrieval:
         """Honor cancellation, ownership and the same target budget at every work boundary."""
         self.context.check()
         self.deadline.check()
+        self.progress.observe(self.accumulator.progress_counts())
 
     def event(
         self, operation: str, message: str, details: JsonObject, *, warning: bool = False
     ) -> None:
         """Emit scoped source evidence without content, cookies or cursor tokens."""
+        if operation == "collection.pass.started":
+            self.progress.scope = self.scope
+            self.progress.start(str(details["pass"]))
+        elif operation == "collection.pass.completed":
+            self.progress.observe(self.accumulator.progress_counts(), final=True)
         self.context.emit(
             Event(
                 occurred_at=datetime.now(UTC),
@@ -103,11 +112,11 @@ class RedditRetrieval:
             "run_start": window.run_start.isoformat(),
             "initial_historical_limit": window.initial,
         }
-        self.event("collection_pass_started", "Required Reddit feed read started", details)
+        self.event("collection.pass.started", "Required Reddit feed read started", details)
         if window.coverage_gap is not None:
             start, end = window.coverage_gap
             self.event(
-                "collection_coverage_gap",
+                "collection.coverage.gap",
                 "Historical backstop excludes an unverified interval",
                 {"pass": name, "gap_start": start.isoformat(), "gap_end": end.isoformat()},
                 warning=True,
@@ -128,7 +137,7 @@ class RedditRetrieval:
         except IndividualUnavailable as exc:
             self.unavailable[post_id] = exc
             self.event(
-                "collection_individual_unavailable",
+                "collection.individual.unavailable",
                 "Source confirmed an unavailable discussion",
                 {
                     "source_id": post_id,
@@ -150,6 +159,7 @@ class RedditRetrieval:
         """Rebuild an interrupted thread without discarding completed discussions or feed cursors."""
 
         def read() -> tuple[RedditDiscussion, DiscussionResult]:
+            self.progress.traversal("discussion.expand")
             adapter = RedditDiscussion(self.browser, self.site, self.target, post_id, self.deadline)
             if seed is not None:
                 adapter.data = deepcopy(seed.data)
@@ -221,7 +231,7 @@ class RedditRetrieval:
         )
         self.comment_exclusions[identity] = proof
         self.event(
-            "collection_individual_unavailable",
+            "collection.individual.unavailable",
             "Source confirmed an unavailable comment",
             {
                 "source_id": identifier,
@@ -253,6 +263,7 @@ class RedditRetrieval:
         if not isinstance(distance, (int, float)) or isinstance(distance, bool):
             raise AudreError("Reddit feed scroll position is not recognized")
         reached_loader = distance <= 1600
+        self.progress.traversal("posts.scroll", {"reached_loader": reached_loader})
         feed.browser.scroll(min(1600, max(600, int(distance))))
         if reached_loader:
             identifiers = [post.id for post in previous.source.posts]
@@ -323,7 +334,7 @@ class RedditRetrieval:
             page = feed.posts()
         for post_id in sorted(pending_text):
             if not self.discussion(post_id):
-                self.accumulator.items.pop(("post", post_id), None)
+                self.accumulator.remove(("post", post_id))
                 traversal.observations.pop(post_id, None)
         return self.completion(traversal)
 
@@ -439,6 +450,7 @@ class RedditRetrieval:
                     "Reddit comments feed ended without a verified cutoff or true exhaustion"
                 )
             saved = feed.comments_url(page.next_urls[0])
+            self.progress.traversal("comments.next_page")
             page = feed.browser.recover_read(lambda: feed.open_comments(saved))
         return self.completion(traversal)
 
@@ -465,7 +477,7 @@ class RedditRetrieval:
             )
         completion = completion.model_copy(update={"observations": observations})
         self.event(
-            "collection_pass_staged",
+            "collection.pass.completed",
             "Required Reddit feed read staged for coupled publication",
             {
                 "pass": completion.pass_name,

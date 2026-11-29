@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -96,8 +97,8 @@ class TargetReadContext:
             self.emit(
                 Event(
                     occurred_at=datetime.now(UTC),
-                    severity="info",
-                    operation="collection_coverage_staged",
+                    severity="debug",
+                    operation="collection.coverage.staged",
                     message="Coupled source coverage awaits whole-plan publication",
                     site=scope.site,
                     entities=[scope.entity],
@@ -111,8 +112,8 @@ class TargetReadContext:
         self.emit(
             Event(
                 occurred_at=datetime.now(UTC),
-                severity="info",
-                operation="collection_target_staged",
+                severity="debug",
+                operation="collection.target.staged",
                 message="Both required passes completed; records remain temporary",
                 site=scope.site,
                 entities=[scope.entity],
@@ -157,7 +158,7 @@ class TargetReadContext:
                     else "info" if category == ErrorCategory.CANCELLATION else "error"
                 ),
                 category=category,
-                operation="collection_incomplete",
+                operation="collection.incomplete",
                 message="Required coupled source collection is incomplete",
                 site=scope.site,
                 entities=[scope.entity],
@@ -188,6 +189,7 @@ class SourceAccumulator:
         self.items: dict[tuple[str, str], SourceItem] = {}
         self.known: dict[tuple[str, str], CollectedRecord] = {}
         self.duplicates = 0
+        self.counts: Counter[str] = Counter()
 
     def add(self, items: Sequence[SourceItem]) -> None:
         """Retain explicit fields while rejecting conflicting source relationships."""
@@ -196,7 +198,25 @@ class SourceAccumulator:
             if previous is not None:
                 self.duplicates += 1
                 item = self.normalizer.merge(previous, item)
+                self.counts[previous.kind] -= 1
             self.items[item.key] = item
+            self.counts[item.kind] += 1
+
+    def progress_counts(self) -> JsonObject:
+        """Expose cumulative target counts without scanning or copying source payloads."""
+        return {
+            "records": len(self.items),
+            "posts": self.counts["post"],
+            "comments": self.counts["comment"],
+            "replies": self.counts["reply"],
+            "duplicates": self.duplicates,
+        }
+
+    def remove(self, key: tuple[str, str]) -> None:
+        """Exclude a source-confirmed unavailable item from both records and observed counts."""
+        item = self.items.pop(key, None)
+        if item is not None:
+            self.counts[item.kind] -= 1
 
     def identity(self, reference: SourceReference) -> str:
         """Resolve known source payloads or a depth-independent source reference."""

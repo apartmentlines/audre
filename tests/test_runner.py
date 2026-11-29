@@ -380,7 +380,7 @@ def test_safe_retry_discards_temporary_state_and_records_required_wait(
     assert site.calls == 2 and len(set(site.temporaries)) == 2
     assert len(set(site.boundaries)) == len(set(site.budgets)) == 1
     assert site.windows[0] == site.windows[1]
-    retry = next(event for event in runner.events() if event.operation == "attempt.retry")
+    retry = next(event for event in runner.events() if event.operation == "retry.scheduled")
     assert retry.retry_number == 1 and retry.next_retry_at is not None
     assert (retry.next_retry_at - retry.occurred_at).total_seconds() > 0
     assert runner.count(PublicationRow) == 2

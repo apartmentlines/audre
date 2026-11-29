@@ -6,7 +6,6 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
-import logging
 from urllib.parse import urlsplit
 
 from playwright.sync_api import (
@@ -20,7 +19,8 @@ from playwright.sync_api import (
 
 from audre.browser.rate_limits import RateLimitEvidence, SiteCooldown
 from audre.browser.responses import ResponseBuffer
-from audre.domain.contracts import JsonObject
+from audre.domain.contracts import Event, JsonObject
+from audre.diagnostics.logging import EventLogging
 from audre.domain.errors import AudreError, RateLimitInterrupted
 
 
@@ -57,18 +57,32 @@ class BrowserTraffic:
 
     def event(self, operation: str, details: JsonObject) -> None:
         """Report sanitized timing and counts without request URLs or response content."""
-        logging.getLogger(__name__).info("Site %s: %s %s", self.circuit.site, operation, details)
         if self.emit is not None:
             self.emit(operation, details)
+        else:
+            EventLogging.event(
+                Event(
+                    occurred_at=datetime.now(UTC),
+                    severity="warning" if operation == "rate_limit.wait" else "info",
+                    operation=operation,
+                    message=(
+                        "Site cooldown"
+                        if operation == "rate_limit.wait"
+                        else "Site traffic resumed"
+                    ),
+                    site=self.circuit.site,
+                    details=details,
+                )
+            )
 
     def acquire(self) -> None:
         """Honor durable site ownership and existing cooldown before launching a browser."""
         with self.pause():
             self.circuit.acquire()
             if self.circuit.state.blocked_until > self.circuit.clock():
-                self.event("rate_limit_wait", self.timing())
+                self.event("rate_limit.wait", self.timing())
                 self.circuit.wait()
-                self.event("rate_limit_resume", self.timing())
+                self.event("rate_limit.resume", self.timing())
 
     def timing(self) -> JsonObject:
         """Expose the next permitted attempt and escalation without sensitive source metadata."""
@@ -143,14 +157,21 @@ class BrowserTraffic:
         evidence = RateLimitEvidence.from_headers(
             self.circuit.site, response.status, response.headers, self.circuit.clock()
         )
-        logging.getLogger(__name__).debug(
-            "Site response site=%s host=%s status=%s type=%s rate=%s counts=%s",
-            self.circuit.site,
-            urlsplit(response.url).hostname,
-            response.status,
-            response.request.resource_type,
-            evidence.model_dump(exclude_none=True),
-            self.counts(),
+        EventLogging.event(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="browser.response",
+                message="Site response received",
+                site=self.circuit.site,
+                details={
+                    "host": urlsplit(response.url).hostname,
+                    "status": response.status,
+                    "resource_type": response.request.resource_type,
+                    "rate": evidence.model_dump(mode="json", exclude_none=True),
+                    "counts": self.counts(),
+                },
+            )
         )
         if response.status != 429 and not evidence.exhausted:
             return
@@ -174,7 +195,7 @@ class BrowserTraffic:
             self.enforce_routes()
         if first:
             self.event(
-                "rate_limit_wait", {**self.timing(), "evidence": evidence.model_dump(mode="json")}
+                "rate_limit.wait", {**self.timing(), "evidence": evidence.model_dump(mode="json")}
             )
 
     def check(self) -> None:
@@ -211,7 +232,7 @@ class BrowserTraffic:
         if self.context is not None:
             self.context.set_offline(False)
         self.event(
-            "rate_limit_resume",
+            "rate_limit.resume",
             {**self.timing(), "excluded_seconds": self.circuit.clock() - self.pause_started},
         )
 

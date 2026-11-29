@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import cast
 from urllib.parse import urlsplit
@@ -278,7 +277,6 @@ class PydanticProvider:
 
     def request(self, request: ModelRequest) -> ModelResult:
         """Synchronously execute one direct request and normalize all supported failures."""
-        logging.getLogger(__name__).debug(f"Executing one model request for provider {self.name}")
         if request.selection.provider != self.name or request.selection.model is None:
             return ModelResult(
                 kind="error",

@@ -12,7 +12,8 @@ from audre.config.paths import Setup
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError
-from audre.domain.queries import DiagnosticQuery, EventPage, RecordPage, RecordQuery
+from audre.domain.queries import RecordPage, RecordQuery
+from audre.domain.event_queries import EventBatch, EventQuery, StatusQuery
 from audre.storage.database import Database
 from audre.storage.queries import RecordQueries
 from audre.storage.schemas import SchemaQueries
@@ -60,14 +61,14 @@ class ObservationTools:
             return self.invoke(self.authorized.schemas, self.principal(), entities)
         return self.invoke(self.local_schemas.query, entities)
 
-    def events(self, query: DiagnosticQuery) -> EventPage:
-        """Read scoped diagnostic events with pagination and warning/error filters."""
+    def events(self, query: EventQuery) -> EventBatch:
+        """Read already-recorded events, never wait or subscribe. AND across filters, OR within arrays; severity is a minimum. Default latest 50, time bounds select all, tail=0 initializes a resume token. Follow next_cursor to drain a fixed snapshot, then use resume_cursor for later catch-up with identical filters. Page size is 1–500. Tail/cursor/resume are mutually exclusive. Metadata and opaque tokens are authorization-scoped."""
         if self.authorized is not None:
             return self.invoke(self.authorized.events, self.principal(), query)
         return self.invoke(self.local_diagnostics.events, query)
 
-    def status(self, query: DiagnosticQuery) -> list[JsonObject]:
-        """Read execution summaries without starting, cancelling, or retrying work."""
+    def status(self, query: StatusQuery) -> list[JsonObject]:
+        """Read current scoped run/attempt states without controlling work. Time bounds select run start, outcomes select current state, and page_size limits run summaries. Counts cover authorized retained evidence; notices explain omissions. Event-only filters belong to events. A partially authorized attempt has unknown outcome rather than exposing shared state."""
         if self.authorized is not None:
             return self.invoke(self.authorized.status, self.principal(), query)
         return self.invoke(self.local_diagnostics.status, query)

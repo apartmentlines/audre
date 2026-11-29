@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import socket
 import traceback
+from time import monotonic
 from contextlib import ExitStack, contextmanager
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +31,8 @@ from audre.config.loader import ConfigurationLoader
 from audre.config.paths import Setup
 from audre.config.runtime import RunOverrides
 from audre.diagnostics.events import AuditLifecycle, EventWriter
+from audre.diagnostics.context import EventContext
+from audre.diagnostics.logging import EventLogging
 from audre.diagnostics.browser import BrowserDiagnostics
 from audre.diagnostics.runtime import RuntimeMetadata
 from audre.domain.contracts import (
@@ -140,6 +143,7 @@ class RunService:
         interactive: bool = False,
         cancellation: Cancellation | None = None,
         notify: Callable[[str], None] | None = None,
+        on_started: Callable[[ProfileRun], None] | None = None,
     ) -> RunResult:
         """Decline profile overlap immediately and keep every plan's commit independent."""
         path = self.configuration.path("profiles", profile).resolve()
@@ -156,12 +160,15 @@ class RunService:
                 datetime.now(UTC),
             )
             control = RunControl(cancellation or Cancellation(), interactive, notify)
+            started = monotonic()
+            if on_started is not None:
+                on_started(run)
             metadata = RuntimeMetadata.snapshot(self.setup)
             metadata["profile"] = prepared.profile.model_dump(mode="json")
             self.writer.emit(
                 Event(
                     occurred_at=datetime.now(UTC),
-                    severity="info",
+                    severity="debug",
                     operation="run.configuration",
                     message="Execution versions and settings",
                     run_id=run.id,
@@ -181,7 +188,7 @@ class RunService:
                     run_id=run.id,
                     profile=profile,
                     outcome=run.outcome,
-                    details={"plans": len(results)},
+                    details={"plans": len(results), "duration_seconds": monotonic() - started},
                 )
             )
             return RunResult(run=run, attempts=results)
@@ -192,7 +199,16 @@ class RunService:
         """Create browser and ORM owners inside each worker; joins never transfer their handles."""
 
         def execute(plan: PreparedPlan) -> AttemptResult:
-            return AttemptExecutor(self, prepared, plan, run, control).run()
+            executor = AttemptExecutor(self, prepared, plan, run, control)
+            context = EventContext(
+                run_id=run.id,
+                attempt_id=executor.attempt.id,
+                profile=run.profile,
+                plan=plan.plan.name,
+                entities=tuple(plan.plan.entities),
+            )
+            with EventLogging.bind(self.writer.bind(context)):
+                return executor.run()
 
         if prepared.profile.execution_mode == "sequential":
             return [execute(plan) for plan in prepared.plans]
@@ -313,6 +329,27 @@ class AttemptExecutor:
                     message="Login required",
                 )
             self.validate_collection(collection)
+            self.service.writer.bind(
+                EventContext(
+                    run_id=self.profile_run.id,
+                    attempt_id=self.attempt.id,
+                    profile=self.profile_run.profile,
+                    plan=self.plan.name,
+                    entities=tuple(self.plan.entities),
+                )
+            ).emit(
+                Event(
+                    occurred_at=datetime.now(UTC),
+                    severity="debug",
+                    operation="publication.validation",
+                    message="Whole-plan collection and checkpoint evidence validated",
+                    details={
+                        "records": len(collection.records),
+                        "targets": len(collection.targets),
+                        "checkpoints": len(collection.collections),
+                    },
+                )
+            )
             publication = Publisher(self.service.database, self.service.identities).publish(
                 collection.records,
                 self.entities,
@@ -369,11 +406,11 @@ class AttemptExecutor:
 
         def emit(operation: str, details: JsonObject) -> None:
             self.transition(
-                Outcome.RETRYING if operation == "rate_limit_wait" else Outcome.RUNNING,
+                Outcome.RETRYING if operation == "rate_limit.wait" else Outcome.RUNNING,
                 operation,
                 (
                     "Site traffic paused for cooldown"
-                    if operation == "rate_limit_wait"
+                    if operation == "rate_limit.wait"
                     else "Resuming interrupted source read"
                 ),
                 category=ErrorCategory.RATE_LIMIT,
@@ -381,16 +418,10 @@ class AttemptExecutor:
                 details=details,
                 next_retry_at=(
                     datetime.fromisoformat(str(details["next_attempt_at"]))
-                    if operation == "rate_limit_wait"
+                    if operation == "rate_limit.wait"
                     else None
                 ),
             )
-            if self.control.notify is not None:
-                self.control.notify(
-                    f"{site}: cooling down until {details['next_attempt_at']}"
-                    if operation == "rate_limit_wait"
-                    else f"{site}: resuming interrupted read"
-                )
 
         hostname = urlsplit(self.service.sites.resolve(site).login_url).hostname
         if hostname is None:
@@ -419,10 +450,20 @@ class AttemptExecutor:
                     return None
             except (AudreError, BrowserTimeout) as exc:
                 error = self.normalize(exc)
+                EventLogging.event(
+                    Event(
+                        occurred_at=datetime.now(UTC),
+                        severity="debug",
+                        operation="retry.checked",
+                        message="Checking retry eligibility",
+                        category=error.category,
+                        details={"attempt_number": attempts, "waited_seconds": waited},
+                    )
+                )
                 delay = self.retry.delay(error, attempts, waited, self.prepared)
                 self.transition(
                     Outcome.RETRYING,
-                    "attempt.retry",
+                    "retry.scheduled",
                     str(error),
                     category=ErrorCategory.TRANSIENT,
                     retry_number=attempts,
@@ -481,7 +522,7 @@ class AttemptExecutor:
             ) from error
         self.transition(
             Outcome.AWAITING_LOGIN,
-            "authentication.required",
+            "login.required",
             str(error),
             category=ErrorCategory.AUTHENTICATION,
             site=error.site,
@@ -511,9 +552,7 @@ class AttemptExecutor:
         self.check()
         if outcome != Outcome.SUCCEEDED:
             return False
-        self.transition(
-            Outcome.RUNNING, "authentication.recovered", "Saved login verified", site=site.name
-        )
+        self.transition(Outcome.RUNNING, "login.recovered", "Saved login verified", site=site.name)
         if not self.retry.safe(self.prepared):
             raise AudreError("Login recovered but this plan contains operations unsafe to replay")
         if not self.profile.profile.headless:

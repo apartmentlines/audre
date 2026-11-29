@@ -123,6 +123,7 @@ def test_cooldown_settles_pending_document_before_reopening_traffic(
     response.url = "http://127.0.0.1/login"
     response.status, response.headers = 429, {}
     response.request.is_navigation_request.return_value = True
+    response.request.resource_type = "document"
     response.frame = page.main_frame
     response.frame.page = page
     committed = False
@@ -172,7 +173,7 @@ def test_empty_429_resumes_same_navigation_with_no_background_traffic(
 
     def observed(name: str, details: JsonObject) -> None:
         events.append((name, details))
-        if name == "rate_limit_wait":
+        if name == "rate_limit.wait":
             clock.now += 1
 
     circuit = SiteCooldown(
@@ -222,7 +223,7 @@ def test_empty_429_resumes_same_navigation_with_no_background_traffic(
                 assert traffic_server.paths.count("/quota") == 2
                 assert deadline.excluded == 43
                 assert circuit.state.level == 3
-    assert [name for name, _ in events] == ["rate_limit_wait", "rate_limit_resume"] * 3
+    assert [name for name, _ in events] == ["rate_limit.wait", "rate_limit.resume"] * 3
     assert circuit.lease.stream is None
 
 

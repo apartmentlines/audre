@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -11,6 +10,8 @@ from sqlalchemy.orm import Session
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import AttemptId, Event, Outcome, PlanAttempt, ProfileRun, RunId
 from audre.domain.errors import AudreError
+from audre.domain.severity import Severity, SeverityName
+from audre.diagnostics.context import BoundEvents, EventContext
 from audre.storage.catalog import EntityCatalog
 from audre.storage.database import Database
 from audre.storage.tables import (
@@ -26,30 +27,50 @@ from audre.storage.tables import (
 class EventWriter:
     """Redact all values before opening an independent audit transaction."""
 
-    def __init__(self, database: Database, redactor: SecretRedactor) -> None:
+    def __init__(
+        self, database: Database, redactor: SecretRedactor, record_level: SeverityName = "debug"
+    ) -> None:
         self.database = database
         self.redactor = redactor
+        self.record_level = Severity(record_level)
+        database.enable_event_notifications()
+
+    def bind(self, context: EventContext) -> BoundEvents:
+        """Create an immutable scoped emitter for a run or execution worker."""
+        return BoundEvents(self, context)
 
     def emit(self, event: Event) -> None:
         """Implement the diagnostic sink exposed to steps."""
         self.append(event)
 
-    def append(self, event: Event) -> int:
+    def append(self, event: Event) -> int | None:
         """Persist an event and its entity-specific details in a separate session."""
+        event = self.prepare(event)
+        if not self.record_level.includes(event.severity):
+            return None
         with self.database.transaction() as session:
             identifier = self.write(session, event)
-        logging.getLogger(__name__).debug(f"Persisted diagnostic event {identifier}")
         return identifier
 
-    def write(self, session: Session, event: Event) -> int:
-        """Write inside an audit-only transaction used for an atomic status transition."""
+    def prepare(self, event: Event) -> Event:
+        """Validate and redact content while retaining structural authorization identities."""
         values = event.model_dump(mode="json")
         for field in ("operation", "message", "details"):
             values[field] = self.redactor.data(values[field])
+        for field in ("profile", "plan", "step", "site"):
+            value = getattr(event, field)
+            if value is not None and self.redactor.text(value) != value:
+                values[field] = "redacted"
         values["entity_details"] = {
             entity: self.redactor.data(details) for entity, details in event.entity_details.items()
         }
-        clean = Event.model_validate(values)
+        return Event.model_validate(values)
+
+    def write(self, session: Session, event: Event) -> int | None:
+        """Write inside an audit-only transaction used for an atomic status transition."""
+        clean = self.prepare(event)
+        if not self.record_level.includes(clean.severity):
+            return None
         row = EventRow(
             occurred_at=clean.occurred_at,
             run_id=str(clean.run_id.value) if clean.run_id else None,
@@ -118,6 +139,7 @@ class AuditLifecycle:
                     owner_token=owner_token,
                     started_at=now,
                     outcome=run.outcome,
+                    record_level=self.writer.record_level.value,
                 )
             )
             session.flush()
@@ -131,6 +153,7 @@ class AuditLifecycle:
                     run_id=run.id,
                     profile=profile,
                     outcome=run.outcome,
+                    details={"record_level": self.writer.record_level.value},
                 ),
             )
         return run

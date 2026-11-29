@@ -9,6 +9,7 @@ from uuid import UUID
 from cmd2 import Choices
 
 from audre.cli.options import CommandParser, CommonOptions
+from audre.cli.log_arguments import LogArguments
 
 if TYPE_CHECKING:
     from audre.cli.shell import AudreShell
@@ -44,10 +45,13 @@ def profile_parser() -> CommandParser:
     return parser
 
 
-def diagnostic_parser(*, events: bool = True) -> CommandParser:
-    """Share stable status/event filters and bounded pagination."""
-    parser = CommandParser(description="Inspect local execution diagnostics")
+def status_parser() -> CommandParser:
+    """Describe current execution filters separately from event history selection."""
+    parser = CommandParser(
+        description="Inspect current execution state; time bounds apply to run start"
+    )
     parser.add_argument("--run", type=UUID, help="Profile run ID")
+    parser.add_argument("--attempt", type=UUID, help="Plan attempt ID")
     parser.add_argument(
         "--entity",
         action="append",
@@ -55,12 +59,9 @@ def diagnostic_parser(*, events: bool = True) -> CommandParser:
         choices_provider=entity_choices,
         help="Filter by entity; repeat for several",
     )
-    parser.add_argument("--profile", choices_provider=profile_choices)
-    parser.add_argument("--plan")
-    parser.add_argument("--site")
-    parser.add_argument("--severity", choices=("debug", "info", "warning", "error"))
-    parser.add_argument("--category")
-    parser.add_argument("--outcome")
+    parser.add_argument("--profile", action="append", default=[], choices_provider=profile_choices)
+    for name in ("plan", "site", "outcome"):
+        parser.add_argument(f"--{name}", action="append", default=[])
     parser.add_argument(
         "--since", type=datetime.fromisoformat, help="Inclusive ISO timestamp with timezone"
     )
@@ -70,21 +71,13 @@ def diagnostic_parser(*, events: bool = True) -> CommandParser:
     parser.add_argument(
         "--limit", type=int, default=50, help="Maximum page size (default: %(default)s)"
     )
-    if events:
-        parser.add_argument("--after-event", type=int, default=0, help="Read events after this ID")
-        parser.add_argument("--cursor", help="Continue an event page with identical filters")
     CommonOptions.add(parser)
     return parser
 
 
-def status_parser() -> CommandParser:
-    """Expose current-status filters without event-page controls."""
-    return diagnostic_parser(events=False)
-
-
 def logs_parser() -> CommandParser:
     """Build event inspection arguments through cmd2's zero-argument parser factory."""
-    return diagnostic_parser()
+    return LogArguments.parser(entity_provider=entity_choices, profile_provider=profile_choices)
 
 
 def export_parser() -> CommandParser:

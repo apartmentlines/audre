@@ -268,7 +268,7 @@ def test_conditions_bounded_loops_and_missing_skipped_outputs(tmp_path: Path) ->
     assert [
         event.details["iteration"]
         for event in fixture.events
-        if event.step == "count" and event.operation == "step_completed"
+        if event.step == "count" and event.operation == "step.completed"
     ] == [1, 2, 3]
     assert plan.steps[1].condition is not None
     plan.steps[1].condition.equals = 4

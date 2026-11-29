@@ -19,7 +19,8 @@ from audre.config.rate_limits import RateLimitOverride
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import Outcome
-from audre.domain.queries import DiagnosticQuery, RecordQuery
+from audre.domain.queries import RecordQuery
+from audre.domain.event_queries import EventQuery, StatusQuery
 from audre.mcp.observations import ObservationTools
 from audre.plans.runner import RunService
 from audre.sites.traversal import CollectionAttempt
@@ -140,14 +141,25 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         assert principal is not None
         monkeypatch.setattr(ObservationTools, "principal", staticmethod(lambda: principal))
         tools = ObservationTools(setup, database, no_auth=False)
-        events = tools.events(DiagnosticQuery(page_size=500))
-        cooldowns = [event for event in events.events if event["operation"] == "rate_limit_wait"]
+        events = tools.events(
+            EventQuery(
+                page_size=500,
+                tail="all",
+                severity="debug",
+                operations=[
+                    "rate_limit.wait",
+                    "collection.incomplete",
+                    "collection.coverage.staged",
+                ],
+            )
+        )
+        cooldowns = [event for event in events.events if event["operation"] == "rate_limit.wait"]
         assert len(cooldowns) == 2
         assert all(event["category"] == "rate_limit" for event in cooldowns)
         assert "facebook" not in events.model_dump_json()
         assert "Older comment" not in events.model_dump_json()
         failures = [
-            event for event in events.events if event["operation"] == "collection_incomplete"
+            event for event in events.events if event["operation"] == "collection.incomplete"
         ]
         assert len(failures) == 1
         details = failures[0]["details"]
@@ -157,14 +169,14 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
             and details["commit_outcome"] == "not_published"
         )
         staged = [
-            event for event in events.events if event["operation"] == "collection_coverage_staged"
+            event for event in events.events if event["operation"] == "collection.coverage.staged"
         ]
         assert len(staged) == 4
         for event in staged:
             details = event["details"]
             assert isinstance(details, dict) and details["commit_outcome"] == "staged"
             assert "previous_checkpoint" in details and "proposed_checkpoint" in details
-        summaries = tools.status(DiagnosticQuery())
+        summaries = tools.status(StatusQuery())
         assert len(summaries) == 3 and all(summary["attempt_count"] == 1 for summary in summaries)
         outcomes: set[str] = set()
         for summary in summaries:

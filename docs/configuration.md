@@ -164,7 +164,7 @@ Authentication interruptions remain warnings, with separate recovery events.
 Site selectors target the English interfaces. Live session evidence and remaining
 checkpoint requirements are in [checkpoint A](developer-checkpoint-a.md).
 
-Use `--json` for a single result envelope:
+Use `--json` for a single result envelope on commands other than `logs`:
 `{"schema_version": 1, "status": "success", "data": {...}}`.
 Initialization data reports resolved paths, created/preserved files, migration
 completion and remaining configuration steps. Command errors use a non-success
@@ -172,6 +172,15 @@ status and a safe `data.message`. Help is text. Exit codes are 0 for success/hel
 configuration/usage or unavailable interaction, 3 for login deferral/unverified
 login, 4 for unavailable ownership, and 130 for cancellation or declined deletion.
 Run results retain each plan attempt and publication summary.
+
+`logs --json` instead emits versioned NDJSON event/checkpoint/notice/end records,
+with stream-framed errors after output starts. `run --json` keeps progress on stderr
+and one final envelope on stdout. See [diagnostics](diagnostics.md).
+
+Set `[diagnostics] record_level = "debug"` (the default) to retain DEBUG and higher
+events. `info`, `warning`/`warn`, and `error` reduce stored detail. Viewer severity
+and `--debug` are independent display choices, never recording overrides. Run
+metadata retains the effective policy even if lifecycle events are suppressed.
 
 Starter plans use a three-day historical backstop, 24-hour timestamp overlap and
 a 3600-second per-target deadline. Facebook also selects 25 distinct discussions

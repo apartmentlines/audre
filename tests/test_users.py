@@ -14,7 +14,8 @@ from audre.diagnostics.events import AuditLifecycle, EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import AttemptId, CollectedRecord, Event, RunId
 from audre.domain.errors import ConfigurationError
-from audre.domain.queries import DiagnosticQuery, RecordQuery
+from audre.domain.queries import RecordQuery
+from audre.domain.event_queries import EventQuery, StatusQuery
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
 from audre.storage.tables import (
@@ -263,7 +264,7 @@ def test_deletion_preserves_data_audit_and_denies_old_subject(accounts: AccountF
     )
     accounts.service.delete("alice")
     with pytest.raises(AuthorizationDenied):
-        accounts.observation.events(accounts.alice, DiagnosticQuery())
+        accounts.observation.events(accounts.alice, EventQuery())
     replacement = accounts.service.add("alice", PASSWORD)
     assert replacement.id != accounts.alice.user_id
     with accounts.database.read() as session:
@@ -305,15 +306,15 @@ def test_remote_diagnostic_counts_derive_only_from_permitted_entities(
             entities=["reddit_subreddits"],
         )
     )
-    summary = accounts.observation.status(accounts.alice, DiagnosticQuery())[0]
+    summary = accounts.observation.status(accounts.alice, StatusQuery())[0]
     assert (
         summary["attempt_count"] == 1
         and summary["warning_count"] == 1
         and summary["error_count"] == 0
     )
-    events = accounts.observation.events(accounts.alice, DiagnosticQuery())
+    events = accounts.observation.events(accounts.alice, EventQuery())
     assert "hidden error" not in events.model_dump_json()
     assert all(event["entities"] for event in events.events)
     denied = Principal(user_id=uuid4(), credential_version=1)
     with pytest.raises(AuthorizationDenied):
-        accounts.observation.status(denied, DiagnosticQuery())
+        accounts.observation.status(denied, StatusQuery())

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import logging
+from datetime import UTC, datetime
 from collections.abc import Callable
 from random import Random
 from threading import Event
 from typing import Literal
 
 from audre.domain.errors import AudreError, ErrorCategory
+from audre.domain.contracts import Event as DiagnosticEvent
+from audre.diagnostics.logging import EventLogging
 
 
 class PacingPolicy:
@@ -27,7 +29,15 @@ class PacingPolicy:
         self.random = random_source or Random()
         self.waiter = waiter or self.cancellation.wait
         self.actions = 0
-        logging.getLogger(__name__).debug(f"Selected pacing mode: {mode}")
+        EventLogging.event(
+            DiagnosticEvent(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="browser.pacing",
+                message="Browser pacing configured",
+                details={"mode": mode},
+            )
+        )
 
     def check(self) -> None:
         """Interrupt work before touching the browser after cancellation."""
@@ -40,7 +50,15 @@ class PacingPolicy:
         if self.mode == "fast" and not required:
             return
         duration = self.random.uniform(lower, upper)
-        logging.getLogger(__name__).debug(f"Wait reason={reason} seconds={duration:.3f}")
+        EventLogging.event(
+            DiagnosticEvent(
+                occurred_at=datetime.now(UTC),
+                severity="debug",
+                operation="browser.wait",
+                message="Browser pacing wait",
+                details={"reason": reason, "delay_seconds": duration},
+            )
+        )
         if self.waiter(duration):
             raise AudreError("Browser wait cancelled", ErrorCategory.CANCELLATION)
         self.check()

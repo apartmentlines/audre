@@ -76,7 +76,7 @@ class AIImplementation:
             Event(
                 occurred_at=datetime.now(UTC),
                 severity="info",
-                operation="tool_completed",
+                operation="tool.completed",
                 message="Step tool completed",
                 details={"tool": call.name},
             )

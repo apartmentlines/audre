@@ -266,12 +266,19 @@ def test_default_login_command_native_handoff(
     try:
         with database.read() as session:
             events = list(session.scalars(select(EventRow).order_by(EventRow.id)))
-            assert [event.operation for event in events] == (
-                ["login_started", "authentication_recovered", "login_verified"]
+            assert [
+                event.operation for event in events if event.operation.startswith("login.")
+            ] == (
+                ["login.started", "login.recovered", "login.verified"]
                 if accepted
-                else ["login_started", "authentication_restart_unverified"]
+                else ["login.started", "login.unverified"]
             )
             assert events[-1].severity == ("info" if accepted else "warning")
+            assert all(event.profile == "default" and event.site == site.name for event in events)
+            assert any(
+                event.operation == "browser.pacing" and event.severity == "debug"
+                for event in events
+            )
     finally:
         database.close()
     if accepted:
@@ -329,7 +336,7 @@ def test_native_failure_releases_storage_and_never_verifies(
         with database.read() as session:
             assert [
                 event.operation for event in session.scalars(select(EventRow).order_by(EventRow.id))
-            ] == (["login_started", "login_cancelled"] if cancelled else ["login_started"])
+            ] == (["login.started", "login.cancelled"] if cancelled else ["login.started"])
     finally:
         database.close()
 

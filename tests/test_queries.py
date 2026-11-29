@@ -26,7 +26,8 @@ from audre.domain.contracts import (
     RunId,
 )
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
-from audre.domain.queries import DiagnosticQuery, RecordQuery
+from audre.domain.queries import RecordQuery
+from audre.domain.event_queries import EventQuery, StatusQuery
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
 from audre.storage.queries import RecordQueries
@@ -283,7 +284,7 @@ def test_diagnostic_paging_filters_and_retained_warnings(
         )
     )
     service = DiagnosticQueries(database, tmp_path)
-    request = DiagnosticQuery(run_id=run.id.value, page_size=1)
+    request = EventQuery(run_id=run.id.value, page_size=1)
     first = service.events(request)
     seen = [event["id"] for event in first.events]
     page = first
@@ -292,17 +293,17 @@ def test_diagnostic_paging_filters_and_retained_warnings(
         seen.extend(event["id"] for event in page.events)
     assert len(seen) == 4 and len(set(seen)) == 4
     warnings = service.events(
-        DiagnosticQuery(entities=["sample"], severity="warning", site="reddit", since=now)
+        EventQuery(entities=["sample"], severity="warning", sites=["reddit"], since=now)
     )
     assert len(warnings.events) == 1
-    summary = service.status(DiagnosticQuery(run_id=run.id.value))[0]
+    summary = service.status(StatusQuery(run_id=run.id.value))[0]
     assert summary["warning_count"] == 1 and summary["error_count"] == 0
-    assert service.status(DiagnosticQuery(run_id=run.id.value, outcome="awaiting_login")) == []
-    assert len(service.status(DiagnosticQuery(run_id=run.id.value, outcome="running"))) == 1
+    assert service.status(StatusQuery(run_id=run.id.value, outcomes=[Outcome.AWAITING_LOGIN])) == []
+    assert len(service.status(StatusQuery(run_id=run.id.value, outcomes=[Outcome.RUNNING]))) == 1
     store = ArtifactStore(tmp_path, database, DiagnosticsSettings(snapshots=True), SecretRedactor())
     evidence = store.write_text("snapshot", "sanitized content", now)
     writer.append(warning.model_copy(update={"artifacts": [evidence]}))
-    following = service.events(DiagnosticQuery(after_event_id=page.next_after_event_id))
+    following = service.events(EventQuery(run_id=run.id.value, resume=page.resume_cursor))
     assert following.events[0]["artifacts"] == [
         {"id": str(evidence.id), "kind": "snapshot", "availability": "available", "active": False}
     ]
@@ -324,9 +325,7 @@ def test_diagnostic_scope_precedes_mixed_details_and_counts(database: Database) 
             entity_details={"first": {"count": 1}, "second": {"private": "hidden"}},
         )
     )
-    result = DiagnosticQueries(database).events(
-        DiagnosticQuery(), allowed_entities=frozenset({"first"})
-    )
+    result = DiagnosticQueries(database).events(EventQuery(), allowed_entities=frozenset({"first"}))
     assert len(result.events) == 1
     assert result.events[0]["entities"] == ["first"]
     assert result.events[0]["entity_details"] == {"first": {"count": 1}}
@@ -334,11 +333,7 @@ def test_diagnostic_scope_precedes_mixed_details_and_counts(database: Database) 
         "hidden" not in result.model_dump_json()
         and "private second" not in result.model_dump_json()
     )
-    assert (
-        not DiagnosticQueries(database)
-        .events(DiagnosticQuery(), allowed_entities=frozenset())
-        .events
-    )
+    assert not DiagnosticQueries(database).events(EventQuery(), allowed_entities=frozenset()).events
 
 
 def test_read_session_is_a_real_sqlite_snapshot(database: Database) -> None:
@@ -359,14 +354,14 @@ def test_event_cursor_survives_retention_without_rewinding(database: Database) -
             )
         )
     service = DiagnosticQueries(database)
-    request = DiagnosticQuery(page_size=1)
+    request = EventQuery(page_size=1)
     first = service.events(request)
     with database.transaction() as session:
         session.execute(delete(EventRow))
     rest = service.events(request.model_copy(update={"cursor": first.next_cursor}))
-    assert rest.events == [] and rest.next_after_event_id == first.snapshot_event_id
+    assert rest.events == [] and rest.resume_cursor is not None
     writer.append(
         Event(occurred_at=datetime.now(UTC), severity="info", operation="new", message="later")
     )
-    following = service.events(DiagnosticQuery(after_event_id=rest.next_after_event_id))
+    following = service.events(EventQuery(resume=rest.resume_cursor))
     assert len(following.events) == 1

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
+from time import monotonic
 from threading import Event as Cancellation
 
 from pydantic import Field
@@ -12,11 +13,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audre.config.entities import IdentityResolver, PayloadValidator
+from audre.diagnostics.logging import EventLogging
 from audre.domain.contracts import (
     AttemptId,
     CollectedRecord,
     Contract,
     Entity,
+    Event,
     JsonObject,
     Name,
     RunId,
@@ -120,6 +123,14 @@ class Publisher:
             if key in seen:
                 raise AudreError("One attempt collected the same entity identity more than once")
             seen.add(key)
+        started = monotonic()
+        self.event(
+            context,
+            definitions,
+            "publication.started",
+            "Publishing validated whole-plan observations",
+            {"records": len(observed), "lock_timeout_seconds": lock_timeout},
+        )
         with self.ownership.publication(sorted(definitions), lock_timeout, cancellation):
             with self.database.transaction() as session:
                 self._check_cancelled(cancellation)
@@ -158,7 +169,45 @@ class Publisher:
                     session, completions, result.publication_id
                 )
                 self._check_cancelled(cancellation)
-            return result
+        self.event(
+            context,
+            definitions,
+            "publication.completed",
+            "Whole-plan publication committed",
+            {
+                "publication_id": result.publication_id,
+                "inserted": result.inserted,
+                "updated": result.updated,
+                "unchanged": result.unchanged,
+                "skipped": result.skipped,
+                "duration_seconds": monotonic() - started,
+            },
+        )
+        return result
+
+    @staticmethod
+    def event(
+        context: PublicationContext,
+        entities: Mapping[str, Entity],
+        operation: str,
+        message: str,
+        details: JsonObject,
+    ) -> None:
+        """Emit outside the publication transaction so diagnostics cannot nest a writer."""
+        EventLogging.event(
+            Event(
+                occurred_at=datetime.now(UTC),
+                severity="info",
+                operation=operation,
+                message=message,
+                run_id=context.run_id,
+                attempt_id=context.attempt_id,
+                profile=context.profile,
+                plan=context.plan,
+                entities=list(entities),
+                details=details,
+            )
+        )
 
     def _targets(
         self,

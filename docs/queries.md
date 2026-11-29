@@ -53,22 +53,30 @@ authorized matching records, excluding context. Limits default to 50 matches,
 can be raised within validated caps. Oversized complete context/payload responses
 fail explicitly; values and ancestor chains are never silently truncated.
 
-Migration 0002 adds observation metadata and change flags. Existing observations
-are backfilled from current records; older historical metadata cannot be
-reconstructed. There were no supported query cursors before this migration.
-New sweeps begin at the current publication boundary, and future observations
-retain exact membership metadata.
+`DiagnosticQueries.events(EventQuery(...))` delegates to the shared `EventReader`.
+It accepts run/attempt identity, arrays of entities/profiles/plans/steps/sites/
+operations/categories/outcomes, minimum severity and half-open time bounds.
+Different dimensions combine with AND, array alternatives with OR. DEBUG is stored
+by default, while queries default to INFO. Initial selection defaults to latest 50
+unless a time bound is supplied; explicit `tail="all"`, `tail=N` and `tail=0` select
+all retained matches, latest N, and a new-only starting boundary respectively.
 
-`DiagnosticQueries.events()` filters run, entities, profile, plan, site, exact
-severity/category/outcome and half-open time windows. Event IDs provide keyset
-pagination and `next_after_event_id` supports polling. Warning/recovery events
-are retained independently. Retention may leave gaps or shorten a pending page;
-the cursor does not rewind. Artifact references distinguish available, expired
-and unavailable managed files without exposing local paths.
+Each bounded `EventBatch` has `schema_version`, `events`, `next_cursor`,
+`resume_cursor` and scoped `notices`. Snapshot continuation fixes its committed
+horizon; after it drains, use resume with the same filters to capture a new horizon.
+Encrypted tokens bind generation, principal, permissions and normalized filters.
+Empty pages can advance position without revealing skipped global IDs. Retention
+may shorten pages; it never rewinds ordering. Gap notices conservatively describe
+the selected entity scope, since deleted event contents are unavailable. Artifact
+references report managed availability without filesystem paths.
 
 `DiagnosticQueries.status()` returns bounded recent run/attempt summaries,
-warning/error counts, retries and scheduled waits. Outcome filtering uses current
-attempt status rather than an old warning's outcome. Local reads can see unscoped
+warning/error counts, retries and scheduled waits using `StatusQuery`. Time bounds
+select run start; event-only filters are rejected. States remain available when
+events were not recorded. Counts cover retained authorized evidence, with notices
+for recording/retention limits. Partially authorized attempts have unknown current
+outcome and hidden shared plan details; a run's remote outcome is `scoped`.
+Outcome filtering uses current attempt status. Local reads can see unscoped
 events. Explicit entity-scoped reads exclude unscoped events, strip mixed-entity
 general details/artifacts, and return only permitted per-entity details and
 summaries. Account-to-scope resolution uses current user grants. The runner and

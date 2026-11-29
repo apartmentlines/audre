@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from time import monotonic
 from collections.abc import Callable
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
+from audre.diagnostics.context import BoundEvents, EventContext
+from audre.diagnostics.logging import EventLogging
 
 from audre.domain.contracts import (
     CollectedRecord,
     Contract,
+    Event,
     Name,
     Nonempty,
     Plan,
@@ -93,10 +98,25 @@ class CollectSiteStep:
             )
             observed = context.collection_attempt.collected(request.entity, self.site.name, target)
             if observed is None:
-                try:
-                    result = self.site.collect(
-                        target, context.entities[request.entity], settings, context
+                sink = BoundEvents(
+                    context.diagnostics,
+                    EventContext(site=self.site.name, entities=(request.entity,)),
+                )
+                started = monotonic()
+                sink.emit(
+                    Event(
+                        occurred_at=datetime.now(UTC),
+                        severity="info",
+                        operation="collection.target.started",
+                        message="Collection target started",
+                        details={"target": self.site.canonical_target(target)},
                     )
+                )
+                try:
+                    with EventLogging.bind(sink):
+                        result = self.site.collect(
+                            target, context.entities[request.entity], settings, context
+                        )
                 except AuthenticationRequired as exc:
                     raise AuthenticationRequired(str(exc), site=self.site.name) from exc
                 observed = TargetCollection.model_validate(result.model_dump())
@@ -113,6 +133,20 @@ class CollectSiteStep:
                         "Collection evidence exceeds its requested source scope"
                     )
                 context.collection_attempt.remember(observed)
+                sink.emit(
+                    Event(
+                        occurred_at=datetime.now(UTC),
+                        severity="info",
+                        operation="collection.target.completed",
+                        message="Collection target complete; observations await publication",
+                        details={
+                            "target": completion.scope.target,
+                            "records": len(observed.records),
+                            "duration_seconds": monotonic() - started,
+                            "commit_outcome": "staged",
+                        },
+                    )
+                )
             completion = observed.completion
             if completion.requested_target != target:
                 raise ConfigurationError(

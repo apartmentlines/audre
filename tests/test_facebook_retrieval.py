@@ -208,7 +208,7 @@ def test_facebook_coupled_collection_distinguishes_exhaustion_exclusions_and_lat
                 assert [
                     event.details["pass"]
                     for event in fixture.events
-                    if event.operation == "collection_pass_staged"
+                    if event.operation == "collection.pass.completed"
                 ] == ["posts"]
             fixture.reset("short")
             short = fixture.collector(browser).collect().completion.passes[1]

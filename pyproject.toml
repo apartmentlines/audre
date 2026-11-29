@@ -43,7 +43,7 @@ packages = ["src/audre"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
-  "browser: requires an installed Camoufox browser",
+  "browser: requires installed Camoufox and Playwright Chromium browsers",
   "live: requires explicitly authorized live services",
 ]
 

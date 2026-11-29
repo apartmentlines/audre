@@ -7,12 +7,20 @@ any successful observation. Profiles filter provenance; they never confer access
 `content_changed`. Time windows are UTC-aware and half-open: `since <= time < until`.
 Unknown source dates match an unbounded query but not a source-date comparison.
 
-`new_only` returns matching records. `new_in_context` adds every current ancestor
-to each root, including ancestors older than the filter window. Each response
+`new_only` returns matching records. `new_in_context` adds every accessible current
+ancestor to each root or explicitly unavailable boundary, including ancestors
+older than the filter window. Each response
 deduplicates IDs and marks `is_match`; context-only records do not advance the
 match cursor. Ancestors may repeat on subsequent pages. Presentation is parent
 first, with siblings sorted by known source time then record ID; unknown dates
 sort last. Match pagination itself uses immutable internal record IDs.
+
+Records expose `parent_status` (`root`, `resolved`, or `unavailable`) together
+with immediate-parent and root source identities. A confirmed unavailable parent
+has a reason and verification time; its null local parent ID does not make the
+child a root. Queries return verified stored ancestors without fabricating missing
+records. Entity authorization applies to every match, ancestor, count and schema;
+unavailable-parent metadata cannot reveal records in another entity.
 
 Pagination fixes a publication horizon on the first page. Observation metadata
 retains each record's source/publication/change timestamps at that horizon, so a

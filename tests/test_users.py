@@ -46,7 +46,7 @@ class AccountFixture:
         assert alice is not None and bob is not None
         self.alice, self.bob = alice, bob
 
-    def publish(self, entity_name: str) -> int:
+    def publish(self, entity_name: str, *, unavailable_parent: bool = False) -> int:
         """Publish a root and child using the complete generated entity contract."""
         entity = self.service.entities.load(entity_name)
         now = datetime.now(UTC)
@@ -56,7 +56,13 @@ class AccountFixture:
                 source_identity='["target","post","root"]',
                 target="target",
                 retrieved_at=now,
-                payload={"id": "root", "kind": "post", "content": f"{entity_name} root"},
+                schema_version=entity.schema_version,
+                payload={
+                    "id": "root",
+                    "node_type": "post",
+                    "kind": "post",
+                    "content": f"{entity_name} root",
+                },
             ),
             CollectedRecord(
                 entity=entity_name,
@@ -64,9 +70,25 @@ class AccountFixture:
                 source_parent_identity='["target","post","root"]',
                 target="target",
                 retrieved_at=now,
-                payload={"id": "child", "kind": "comment", "content": f"{entity_name} child"},
+                schema_version=entity.schema_version,
+                payload={
+                    "id": "child",
+                    "node_type": "comment",
+                    "kind": "comment",
+                    "content": f"{entity_name} child",
+                },
             ),
         ]
+        if unavailable_parent:
+            records[1] = records[1].model_copy(
+                update={
+                    "source_parent_identity": '["target","comment","missing"]',
+                    "source_root_identity": records[0].source_identity,
+                    "parent_unavailable_reason": "removed",
+                    "parent_verified_at": now,
+                    "payload": records[1].payload | {"kind": "reply"},
+                }
+            )
         result = Publisher(self.database).publish(
             records,
             {entity_name: entity},
@@ -149,6 +171,22 @@ def test_records_ancestors_counts_and_profile_do_not_confer_access(
     assert hidden.total_matches == 0 and hidden.records == [] and hidden.schemas == []
     with pytest.raises(AuthorizationDenied):
         accounts.observation.records(accounts.alice, RecordQuery(entities=["reddit_subreddits"]))
+
+
+def test_unavailable_ancestor_metadata_obeys_entity_authorization(accounts: AccountFixture) -> None:
+    """Root references, missing-parent evidence and counts remain private to the permitted entity."""
+    accounts.service.grant("alice", "reddit_subreddits")
+    accounts.service.grant("bob", "facebook_groups")
+    identifier = accounts.publish("reddit_subreddits", unavailable_parent=True)
+    request = RecordQuery(record_ids=[identifier], mode="new_in_context")
+    visible = accounts.observation.records(accounts.alice, request)
+    child = next(item.record for item in visible.records if item.is_match)
+    assert child.parent_id is None and child.parent_unavailable_reason == "removed"
+    assert child.source_parent_identity == '["target","comment","missing"]'
+    assert child.source_root_identity == '["target","post","root"]'
+    assert child.parent_verified_at is not None
+    hidden = accounts.observation.records(accounts.bob, request)
+    assert hidden.total_matches == 0 and hidden.records == [] and hidden.schemas == []
 
 
 def test_revocation_is_immediate_for_existing_principal(accounts: AccountFixture) -> None:

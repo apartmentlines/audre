@@ -4,21 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select, func
-
 from audre.config.entities import EntityLoader, IdentityResolver, PayloadValidator
 from audre.config.loader import ConfigurationLoader
 from audre.config.runtime import RunOverrides
-from audre.domain.contracts import Entity, Profile, TrackingWindow
+from audre.domain.contracts import Entity, Profile
+from audre.domain.retrieval import FeedTracking
 from audre.domain.errors import ConfigurationError
 from audre.domain.interfaces import Site
 from audre.domain.registry import Registry
 from audre.models.service import ModelService
 from audre.plans.pipeline import Pipeline, PreparedPlan
-from audre.plans.steps import CollectedRecords
+from audre.plans.steps import CollectedRecords, CollectSiteStep
+from audre.sites.collection import RecordNormalizer
 from audre.storage.database import Database
-from audre.storage.publication import Publisher
-from audre.storage.tables import EntitySchemaRow, RecordRow, TargetResolutionRow
+from audre.storage.tables import EntitySchemaRow
+from audre.storage.tracking import CollectionTracking
 
 
 @dataclass(frozen=True)
@@ -88,9 +88,31 @@ class Preflight:
                 raise ConfigurationError(
                     "A publishing plan must finish with the collected_records contract"
                 )
+            self.collection_entities(prepared, entities)
             plans.append(prepared)
         self.schemas(entities)
         return PreparedProfile(profile, tuple(plans), entities)
+
+    def collection_entities(self, prepared: PreparedPlan, entities: dict[str, Entity]) -> None:
+        """Validate source collection identity contracts before opening browser profiles."""
+        selected: set[str] = set()
+        for step in prepared.steps:
+            operation = step.registration.implementation
+            tools = [
+                self.pipeline.library.tools.resolve(name).implementation
+                for name in step.definition.tools
+            ]
+            if isinstance(operation, CollectSiteStep) or any(
+                isinstance(tool, CollectSiteStep) for tool in tools
+            ):
+                entity = step.definition.inputs.get("entity")
+                selected.update(
+                    [entity]
+                    if isinstance(entity, str) and entity in entities
+                    else prepared.plan.entities
+                )
+        for name in selected:
+            RecordNormalizer(entities[name], self.identities).validate_entity()
 
     def schemas(self, entities: dict[str, Entity]) -> None:
         """Compare published schema meanings in a short read without registering new versions."""
@@ -104,48 +126,13 @@ class Preflight:
 
 
 class TrackingReader:
-    """Copy finite post windows from committed data; never infer complete source coverage."""
+    """Copy verified per-feed coverage without keeping transactions open during browsing."""
 
-    def __init__(self, database: Database, sites: Registry[Site]) -> None:
+    def __init__(self, database: Database) -> None:
         self.database = database
-        self.sites = sites
 
-    def read(self, prepared: PreparedPlan) -> dict[tuple[str, str], TrackingWindow]:
+    def read(self, prepared: PreparedPlan) -> dict[tuple[str, str, str], dict[str, FeedTracking]]:
         """Close the snapshot before any navigation, model request or retry wait."""
-        windows: dict[tuple[str, str], TrackingWindow] = {}
-        plan = prepared.plan
-        with self.database.read() as session:
-            for entity in plan.entities:
-                for requested in plan.targets:
-                    alias = session.get(TargetResolutionRow, (entity, Publisher.digest(requested)))
-                    if alias is not None and alias.requested != requested:
-                        raise ConfigurationError("Target resolution digest collision")
-                    targets = {alias.resolved} if alias else self.candidates(requested, plan.sites)
-                    scope = (
-                        RecordRow.entity == entity,
-                        RecordRow.target.in_(targets),
-                        RecordRow.parent_id.is_(None),
-                    )
-                    newest = session.scalar(
-                        select(func.max(RecordRow.source_posted_at)).where(*scope)
-                    )
-                    urls = session.scalars(
-                        select(RecordRow.source_url)
-                        .where(*scope, RecordRow.source_url.is_not(None))
-                        .order_by(RecordRow.source_posted_at.desc(), RecordRow.id.desc())
-                        .limit(100)
-                    ).all()
-                    windows[(entity, requested)] = TrackingWindow(
-                        since=newest, revisit_urls=[url for url in urls if url]
-                    )
-        return windows
-
-    def candidates(self, requested: str, sites: list[str]) -> set[str]:
-        """Normalize target syntax through site-owned policies, preserving custom generic targets."""
-        targets = {requested}
-        for name in sites:
-            try:
-                targets.add(self.sites.resolve(name).canonical_target(requested))
-            except ConfigurationError:
-                continue
-        return targets
+        return CollectionTracking(self.database).snapshot(
+            prepared.plan.entities, prepared.plan.sites
+        )

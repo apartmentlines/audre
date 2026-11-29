@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import socket
 import traceback
-from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Event as Cancellation, Lock
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 from pydantic import Field, JsonValue
@@ -19,6 +21,8 @@ from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
 from audre.browser.service import LoginService
 from audre.browser.session import BrowserSession, BrowserWorker
+from audre.browser.rate_limits import SiteCooldown
+from audre.browser.traffic import BrowserTraffic
 from audre.config.credentials import Credentials, SITE_CREDENTIALS
 from audre.config.entities import EntityLoader, IdentityResolver
 from audre.config.loader import ConfigurationLoader
@@ -43,17 +47,20 @@ from audre.domain.errors import (
 )
 from audre.domain.interfaces import Site
 from audre.domain.registry import Registry
+from audre.domain.retrieval import FeedTracking
 from audre.models.service import ModelService
 from audre.plans.context import ExecutionContext
 from audre.plans.pipeline import Pipeline, PreparedPlan
 from audre.plans.preflight import Preflight, PreparedProfile, TrackingReader
 from audre.plans.recovery import CrashRecovery
 from audre.plans.retry import RetryPolicy
-from audre.plans.steps import CollectedRecords, StepLibrary
+from audre.plans.steps import CollectedRecords, CollectSiteStep, StepLibrary
 from audre.plans.temporary import TemporaryWorkspace
 from audre.sites.registry import Sites
 from audre.storage.locks import Ownership
 from audre.storage.publication import PublicationContext, PublicationResult, Publisher
+from audre.storage.history import CollectionHistory
+from audre.sites.traversal import CollectionAttempt
 
 
 class AttemptResult(Contract):
@@ -233,6 +240,8 @@ class AttemptExecutor:
         self.retry = RetryPolicy(service.setup.settings.execution, service.library)
         self.login = LoginAssistance()
         self.auth_recoveries = 0
+        self.collection_attempt = CollectionAttempt(self.attempt.started_at)
+        self.tracking: dict[tuple[str, str, str], dict[str, FeedTracking]] = {}
 
     def transition(
         self,
@@ -279,6 +288,7 @@ class AttemptExecutor:
         """Close temporary and browser resources before committing any complete result."""
         try:
             self.check()
+            self.tracking = TrackingReader(self.service.database).read(self.prepared)
             with self.service.worker_factory() as worker:
                 browsers = self.browsers(worker)
                 collection = self.execute(browsers)
@@ -308,6 +318,7 @@ class AttemptExecutor:
                 datetime.now(UTC),
                 cancellation=self.control.cancellation,
                 targets=collection.targets,
+                collections=collection.collections,
             )
         except (Exception, KeyboardInterrupt) as exc:
             return self.failed(exc)
@@ -330,7 +341,7 @@ class AttemptExecutor:
     def browsers(self, worker: BrowserWorker) -> dict[str, BrowserSession]:
         """Open each declared site on this worker with independent visibility and pacing."""
         browsers: dict[str, BrowserSession] = {}
-        for name in self.plan.sites:
+        for name in sorted(self.plan.sites):
             self.check()
             browser = worker.session(
                 LoginService.storage_directory(
@@ -340,8 +351,52 @@ class AttemptExecutor:
                 headless=self.profile.profile.headless,
                 settings=self.service.setup.settings.browser,
             )
+            browser.traffic = self.traffic(name)
             browsers[name] = browser.__enter__()
         return browsers
+
+    def traffic(self, site: str) -> BrowserTraffic:
+        """Bind persistent throttling to this attempt's trusted clocks and scoped audit."""
+
+        def emit(operation: str, details: JsonObject) -> None:
+            self.transition(
+                Outcome.RETRYING if operation == "rate_limit_wait" else Outcome.RUNNING,
+                operation,
+                (
+                    "Site traffic paused for cooldown"
+                    if operation == "rate_limit_wait"
+                    else "Resuming interrupted source read"
+                ),
+                category=ErrorCategory.RATE_LIMIT,
+                site=site,
+                details=details,
+                next_retry_at=(
+                    datetime.fromisoformat(str(details["next_attempt_at"]))
+                    if operation == "rate_limit_wait"
+                    else None
+                ),
+            )
+            if self.control.notify is not None:
+                self.control.notify(
+                    f"{site}: cooling down until {details['next_attempt_at']}"
+                    if operation == "rate_limit_wait"
+                    else f"{site}: resuming interrupted read"
+                )
+
+        hostname = urlsplit(self.service.sites.resolve(site).login_url).hostname
+        if hostname is None:
+            raise ConfigurationError("Site login URL has no hostname")
+        return BrowserTraffic(
+            SiteCooldown(
+                self.service.setup.paths.state_dir,
+                site,
+                self.service.setup.settings.rate_limits.for_site(site),
+                self.control.cancellation,
+            ),
+            hostname,
+            pause=lambda: self.collection_attempt.site_cooldown(site),
+            emit=emit,
+        )
 
     def execute(self, browsers: dict[str, BrowserSession]) -> CollectedRecords | None:
         """Replay safe reads with fresh intermediates; return None only for unresolved login."""
@@ -369,13 +424,17 @@ class AttemptExecutor:
                     self.check()
                 waited += delay
                 attempts += 1
+                if isinstance(exc, BrowserTimeout):
+                    for browser in browsers.values():
+                        self.check()
+                        browser.relaunch(headless=self.profile.profile.headless)
                 self.transition(
                     Outcome.RUNNING, "attempt.restarted", "Retrying safe plan from its beginning"
                 )
 
     def pipeline(self, browsers: dict[str, BrowserSession]) -> CollectedRecords:
-        """Snapshot committed windows and discard temporary outputs before returning values."""
-        tracking = TrackingReader(self.service.database, self.service.sites).read(self.prepared)
+        """Reuse fixed coverage windows and discard temporary outputs before returning values."""
+        self.collection_attempt.begin_replay()
         with TemporaryWorkspace(self.service.setup.paths.cache_dir) as temporary:
             context = ExecutionContext(
                 run_id=self.profile_run.id,
@@ -389,7 +448,9 @@ class AttemptExecutor:
                 cancellation=self.control.cancellation,
                 model_service=self.service.models,
                 diagnostics=self.service.writer,
-                tracking=tracking,
+                tracking=self.tracking,
+                history=CollectionHistory(self.service.database),
+                collection_attempt=self.collection_attempt,
                 configuration={
                     "execution": self.service.setup.settings.execution.model_dump(mode="json")
                 },
@@ -432,7 +493,11 @@ class AttemptExecutor:
                     f"{site.name}: login required. Complete private browser login if it opens, then close its window."
                 )
             outcome = self.login.ensure(
-                site, browsers[error.site], credentials, interactive=self.control.interactive
+                site,
+                browsers[error.site],
+                credentials,
+                interactive=self.control.interactive,
+                manual_handoff=self.login_handoff,
             )
         self.check()
         if outcome != Outcome.SUCCEEDED:
@@ -446,6 +511,14 @@ class AttemptExecutor:
             browsers[error.site].relaunch(headless=False)
         return True
 
+    @contextmanager
+    def login_handoff(self) -> Iterator[None]:
+        """Exclude only explicit manual assistance, not automatic login checks or retry waits."""
+        with ExitStack() as handoff:
+            for deadline in set(self.collection_attempt.deadlines.values()):
+                handoff.enter_context(deadline.interactive_login())
+            yield
+
     def validate_collection(self, collection: CollectedRecords) -> None:
         """Require target provenance and declared entities before entering publication ownership."""
         resolutions = {(target.entity, target.resolved) for target in collection.targets}
@@ -458,6 +531,70 @@ class AttemptExecutor:
                 and (record.entity, record.target) not in resolutions
             ):
                 raise ConfigurationError("Collected record exceeds declared plan scope")
+        self.validate_receipts(collection)
+        self.validate_required_targets()
+
+    def validate_receipts(self, collection: CollectedRecords) -> None:
+        """Compare final outputs to detached results retained by trusted collection operations."""
+        receipts = self.collection_attempt.receipts
+        evidence = {
+            (item.scope.entity, item.scope.site, item.scope.target): item
+            for item in collection.collections
+        }
+        if len(evidence) != len(collection.collections) or set(evidence) != set(receipts):
+            raise ConfigurationError(
+                "Final collection evidence does not match completed source reads"
+            )
+        for key, receipt in receipts.items():
+            if evidence[key] != receipt.completion:
+                raise ConfigurationError(
+                    "Final collection changed verified source completion evidence"
+                )
+            expected = {record.source_identity: record for record in receipt.records}
+            actual = {
+                record.source_identity: record
+                for record in collection.records
+                if (record.entity, record.target) == (key[0], key[2])
+            }
+            if actual != expected:
+                raise ConfigurationError(
+                    "Final collection omitted or changed completed source records"
+                )
+            completion = receipt.completion
+            if not any(
+                target.entity == key[0]
+                and target.requested == completion.requested_target
+                and target.resolved == key[2]
+                for target in collection.targets
+            ):
+                raise ConfigurationError("Completed source read lacks its target resolution")
+
+    def validate_required_targets(self) -> None:
+        """Require every configured source target even when a model omits a collection call."""
+        required_sites: set[str] = set()
+        for step in self.prepared.steps:
+            operation = step.registration.implementation
+            if isinstance(operation, CollectSiteStep):
+                required_sites.add(operation.site.name)
+            for name in step.definition.tools:
+                tool = self.service.library.tools.resolve(name).implementation
+                if isinstance(tool, CollectSiteStep):
+                    required_sites.add(tool.site.name)
+        for site_name in required_sites:
+            site = self.service.sites.resolve(site_name)
+            for requested in self.plan.targets:
+                try:
+                    site.canonical_target(requested)
+                except ConfigurationError:
+                    continue
+                if not any(
+                    item.completion.scope.site == site_name
+                    and item.completion.requested_target == requested
+                    for item in self.collection_attempt.receipts.values()
+                ):
+                    raise ConfigurationError(
+                        "Required collection target has no completed coupled source read"
+                    )
 
     def check(self) -> None:
         """Respect cancellation between owned resources and before publication."""

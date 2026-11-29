@@ -66,14 +66,22 @@ class ResponseBuffer:
         self._bodies.clear()
         self._size = 0
 
+    def reset(self) -> None:
+        """Discard an interrupted capture before a verified read is replayed."""
+        self.clear()
+        self._failure = None
+
     @staticmethod
     def http_failure(response: Response) -> AudreError | None:
         """Classify failed navigation and collection responses without exposing their URLs."""
         if response.status < 400:
             return None
-        transient = response.status == 429 or response.status >= 500
         return AudreError(
             f"Browser response failed with HTTP {response.status}",
-            ErrorCategory.TRANSIENT if transient else ErrorCategory.HARD,
+            (
+                ErrorCategory.RATE_LIMIT
+                if response.status == 429
+                else (ErrorCategory.TRANSIENT if response.status >= 500 else ErrorCategory.HARD)
+            ),
             RetryTiming.parse(response.headers.get("retry-after")),
         )

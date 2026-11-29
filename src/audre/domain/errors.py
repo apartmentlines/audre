@@ -14,6 +14,7 @@ class ErrorCategory(StrEnum):
     HARD = "hard_failure"
     AUTHENTICATION = "authentication_warning"
     CANCELLATION = "cancellation"
+    RATE_LIMIT = "rate_limit"
 
 
 class AudreError(Exception):
@@ -42,6 +43,13 @@ class ConfigurationError(AudreError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, ErrorCategory.CONFIGURATION)
+
+
+class RateLimitInterrupted(AudreError):
+    """Unwind an interrupted read to its browser-owned cooldown recovery boundary."""
+
+    def __init__(self) -> None:
+        super().__init__("Site traffic is paused for rate-limit recovery", ErrorCategory.RATE_LIMIT)
 
 
 class AuthenticationRequired(AudreError):

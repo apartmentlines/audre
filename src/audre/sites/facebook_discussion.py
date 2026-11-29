@@ -1,0 +1,179 @@
+"""Read Facebook discussions through verified All comments mode and bounded source capture."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+from datetime import UTC, datetime
+from typing import Self
+from urllib.parse import urlsplit
+
+from audre.domain.errors import AudreError, AuthenticationRequired
+from audre.domain.interfaces import CollectionBrowserOperations, ResponseMessages
+from audre.sites.collection import SourceItem
+from audre.sites.discussion import DiscussionControl, DiscussionSnapshot, IndividualUnavailable
+from audre.sites.discussion_dom import DiscussionDOM
+from audre.sites.facebook_data import FacebookData, FacebookTarget
+from audre.sites.facebook_page import FacebookPage
+from audre.sites.login import FormLoginSite
+from audre.sites.traversal import TargetDeadline
+
+
+class FacebookDiscussion:
+    """Capture source responses before navigation and keep all controls inside the active post."""
+
+    roots = """(() => {
+        const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+        const visibleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+        const dialogs = visibleDialogs.filter(e=>!visibleDialogs.some(other=>other!==e && e.contains(other)));
+        if (dialogs.length > 1) throw new Error('Ambiguous active discussion dialogs');
+        return dialogs.length ? dialogs : [...document.querySelectorAll('main,[role="main"]')];
+    })()"""
+    all_comments = (
+        '[role="button"]:visible:is(:text-is("All comments"),:has(:text-is("All comments")))'
+    )
+    sort_control = '[role="button"]:visible:is(:text-is("Most relevant"),:has(:text-is("Most relevant")),:text-is("Newest"),:has(:text-is("Newest")))'
+    active_dialog = '[role="dialog"]:visible:not(:has([role="dialog"]:visible))'
+
+    def __init__(
+        self,
+        browser: CollectionBrowserOperations,
+        site: FormLoginSite,
+        target: FacebookTarget,
+        post_id: str,
+        deadline: TargetDeadline,
+    ) -> None:
+        target.post_url(post_id)
+        self.browser = browser
+        self.site = site
+        self.target = target
+        self.post_id = post_id
+        self.deadline = deadline
+        self.data = FacebookData(target)
+        self.page = FacebookPage(browser, self.data)
+        self.dom = DiscussionDOM(browser, self.roots, deadline)
+        self.stack = ExitStack()
+        self.responses: ResponseMessages | None = None
+
+    def __enter__(self) -> Self:
+        """Observe only requests made by the normal browser interaction, before opening the post."""
+        self.responses = self.stack.enter_context(
+            self.browser.capture_responses("https://www.facebook.com/api/graphql/")
+        )
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Detach capture before the owning browser closes, including failed discussions."""
+        self.stack.close()
+        self.responses = None
+
+    def canonical_url(self, url: str) -> str:
+        """Reject other groups/posts and remove tracking parameters from discussion navigation."""
+        if self.target.post_id(url) != self.post_id:
+            raise AudreError("Facebook discussion link is outside its target post")
+        return self.target.post_url(self.post_id)
+
+    def scope(self) -> str:
+        """Select the single visible discussion dialog, otherwise the standalone main surface."""
+        count = self.browser.count(self.active_dialog)
+        if count > 1:
+            raise AudreError("Facebook active discussion dialog is ambiguous")
+        return self.active_dialog if count else ':is(main,[role="main"]):visible'
+
+    def empty(self) -> bool:
+        """Require both scoped zero-total metadata and an explicit visible empty discussion message."""
+        if self.data.comment_totals.get(self.post_id) != 0 or any(
+            item["post"] == self.post_id for item in self.data.comments.values()
+        ):
+            return False
+        return self.browser.visible(f'{self.scope()} :text-is("No comments yet")')
+
+    def ready(self) -> None:
+        """Distinguish explicit individual exclusion from login, scope or extraction failure."""
+        self.deadline.check()
+        location = urlsplit(self.browser.url)
+        if (
+            location.scheme == "https"
+            and location.netloc == "www.facebook.com"
+            and any(path in location.path for path in (*self.site.challenge_paths, "/login"))
+        ):
+            raise AuthenticationRequired("Facebook session requires login", site=self.site.name)
+        if self.target.post_id(self.browser.url) != self.post_id:
+            raise AudreError("Facebook discussion navigation left its target post")
+        self.site.require_authenticated(self.browser, timeout_ms=self.deadline.timeout_ms())
+        if self.browser.evaluate(FacebookPage.unavailable):
+            raise IndividualUnavailable(self.post_id, "unavailable")
+
+    def open(self, url: str) -> None:
+        """Select All comments explicitly and require its visible selected-mode marker."""
+        if self.responses is None:
+            raise AudreError("Facebook discussion requires active browser response capture")
+        self.deadline.check()
+        self.browser.navigate(self.canonical_url(url))
+        self.ready()
+        self.browser.wait_visible(
+            'main,[role="main"],[role="dialog"]', timeout_ms=self.deadline.timeout_ms()
+        )
+        self.page.seen.clear()
+        self.page.read(self.responses)
+        scope = self.scope()
+        selected = f"{scope} {self.all_comments}"
+        if self.empty():
+            return
+        if not self.browser.visible(selected):
+            sort = f"{scope} {self.sort_control}"
+            self.browser.wait_visible(sort, timeout_ms=self.deadline.timeout_ms())
+            if self.browser.count(sort) != 1:
+                raise AudreError("Facebook comment sort control is ambiguous")
+            self.browser.click(sort)
+            option = '[role="menuitem"]:visible:has(:text-is("All comments"))'
+            self.browser.wait_visible(option, timeout_ms=self.deadline.timeout_ms())
+            if self.browser.count(option) != 1:
+                raise AudreError("Facebook inclusive sort choice is ambiguous")
+            self.browser.click(option)
+        self.browser.wait_visible(selected, timeout_ms=self.deadline.timeout_ms())
+
+    def read(self) -> DiscussionSnapshot:
+        """Drain source responses after settled loading, then expose current scoped work."""
+        self.ready()
+        state = self.dom.read()
+        self.page.read(self.responses)
+        if self.post_id not in self.data.posts:
+            raise AudreError("Facebook discussion source post was not recognized")
+        links = self.browser.evaluate(
+            "() => ("
+            + self.roots
+            + ").flatMap(e=>[...e.querySelectorAll('a[href]')].map(a=>a.href))"
+        )
+        if not isinstance(links, list):
+            raise AudreError("Facebook discussion source links were not recognized")
+        for link in links:
+            if isinstance(link, str):
+                identifier = self.target.post_id(link)
+                if identifier is not None and identifier != self.post_id:
+                    raise AudreError("Facebook active surface contains another source discussion")
+        comments = {
+            key: item for key, item in self.data.comments.items() if item["post"] == self.post_id
+        }
+        return DiscussionSnapshot(
+            post_id=self.post_id,
+            inclusive=self.browser.visible(f"{self.scope()} {self.all_comments}") or self.empty(),
+            settled=not state.busy,
+            identities=[self.post_id, *(str(item["id"]) for item in comments.values())],
+            content_revisions=[
+                self.dom.fingerprint(self.data.posts[self.post_id]),
+                *(self.dom.fingerprint(item) for item in comments.values()),
+            ],
+            controls=state.controls,
+            continuations=state.continuations,
+        )
+
+    def expand(self, control: DiscussionControl) -> None:
+        """Use the fresh source-derived selector, preserving normal pacing and response capture."""
+        self.deadline.check()
+        self.browser.click(control.selector)
+
+    def items(self) -> list[SourceItem]:
+        """Require every observed comment's explicit context before completing the discussion."""
+        items = self.data.thread(self.post_id)
+        observed = datetime.now(UTC)
+        return [item.model_copy(update={"observed_at": observed}) for item in items]

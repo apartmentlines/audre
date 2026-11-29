@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
 from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError, ConfigurationError
-from audre.sites.reddit_collection import RedditCollectionSettings, RedditCollector
 from audre.sites.reddit_data import RedditData, RedditTarget
 
 
@@ -40,7 +39,7 @@ def comment(identifier: str, parent: str | None = None, depth: int = 0) -> JsonO
 
 
 def test_scoped_posts_nested_replies_and_missing_ancestors() -> None:
-    """Unordered nested comments preserve their parent chain; missing ancestors remain omitted."""
+    """Unordered nested comments preserve their parent chain; unexplained missing context fails."""
     data = RedditData(RedditTarget("https://www.reddit.com/r/FIXTURE/?utm_source=ignored"))
     source = post()
     outside = post("def") | {"subreddit": "r/Elsewhere", "url": "/r/Elsewhere/comments/def/"}
@@ -51,13 +50,11 @@ def test_scoped_posts_nested_replies_and_missing_ancestors() -> None:
                 comment("c", "t1_b", 2),
                 comment("b", "t1_a", 1),
                 comment("a"),
-                comment("orphan", None, 2),
-                comment("missing") | {"body": None},
             ],
             "continuations": [],
         }
     )
-    items, omitted = data.thread("t3_abc", 10)
+    items = data.thread("t3_abc")
     assert [item.id for item in items] == ["t3_abc", "t1_a", "t1_b", "t1_c"]
     assert [item.parent.id if item.parent else None for item in items] == [
         None,
@@ -69,9 +66,15 @@ def test_scoped_posts_nested_replies_and_missing_ancestors() -> None:
     assert items[0].posted_at is None
     assert items[1].posted_at == datetime(2026, 11, 27, 19, 20, 29, 853000, UTC)
     assert "author" not in items[1].payload
-    assert omitted == 2
-    assert len(data.thread("t3_abc", 1)[0]) == 2
-    assert len(data.thread("t3_abc", 0)[0]) == 1
+    data.consume(
+        {
+            "posts": [],
+            "comments": [comment("orphan", None, 2), comment("missing") | {"body": None}],
+            "continuations": [],
+        }
+    )
+    with pytest.raises(AudreError, match="unresolved ancestry"):
+        data.thread("t3_abc")
     assert data.target.url == "https://www.reddit.com/r/fixture/"
     assert data.target.post_id("https://evil.test/r/fixture/comments/abc/") is None
     assert data.target.post_id("https://u:p@www.reddit.com/r/fixture/comments/abc/") is None
@@ -84,7 +87,7 @@ def test_incremental_comment_changes_and_rejected_ambiguity() -> None:
     data = RedditData(RedditTarget("https://www.reddit.com/r/fixture/"))
     data.consume({"posts": [post()], "comments": [comment("a")], "continuations": []})
     data.consume({"posts": [], "comments": [comment("b", "t1_a", 1)], "continuations": []})
-    assert len(data.thread("t3_abc", 10)[0]) == 3
+    assert len(data.thread("t3_abc")) == 3
     with pytest.raises(AudreError, match="conflicting parent"):
         data.consume({"posts": [], "comments": [comment("b", None)], "continuations": []})
     with pytest.raises(AudreError, match="identity"):
@@ -93,8 +96,14 @@ def test_incremental_comment_changes_and_rejected_ambiguity() -> None:
         data.consume({"posts": [{"id": "x"}], "comments": [], "continuations": []})
     with pytest.raises(AudreError, match="thread source structure"):
         data.consume({"posts": [], "comments": [], "continuations": []}, expected_post="t3_abc")
-    with pytest.raises(AudreError, match="contradictory"):
-        data.consume({"posts": [], "comments": [comment("bad", "t1_a", 0)], "continuations": []})
+    data.consume({"posts": [], "comments": [comment("b", "t1_a", 0)], "continuations": []})
+    focused = {item.id: item for item in data.thread("t3_abc")}["t1_b"]
+    assert focused.kind == "reply" and focused.parent is not None
+    assert focused.parent.id == "t1_a"
+    data.consume({"posts": [], "comments": [comment("explicit", "t3_abc", 4)], "continuations": []})
+    explicit = {item.id: item for item in data.thread("t3_abc")}["t1_explicit"]
+    assert explicit.kind == "comment" and explicit.parent is not None
+    assert explicit.parent.id == "t3_abc"
     for timestamp in ("2026-01-01T01:00:00", "not-a-date"):
         with pytest.raises(AudreError, match="timestamp"):
             data.timestamp(timestamp)
@@ -107,32 +116,87 @@ def test_incremental_comment_changes_and_rejected_ambiguity() -> None:
             RedditTarget(url)
 
 
-def test_time_ties_unknown_dates_and_old_post_revisits() -> None:
-    """Reserve bounded older threads and include ties without claiming chronological coverage."""
+def test_published_reddit_urls_are_stable_across_source_views() -> None:
+    """Alternate title slugs and subreddit casing cannot create record updates."""
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    for slug in ("source_title", "comment"):
+        post_url = f"/r/Fixture/comments/abc/{slug}/"
+        assert target.record_url(post_url, "t3_abc") == target.url + "comments/abc/"
+        assert target.record_url(post_url + "def/?context=3", "t3_abc", "t1_def") == (
+            target.url + "comments/abc/comment/def/"
+        )
+    with pytest.raises(AudreError, match="comment URL contradicts"):
+        target.record_url("/r/fixture/comments/abc/title/other/", "t3_abc", "t1_def")
+
+
+def test_complete_reddit_thread_preserves_deep_ancestry() -> None:
+    """Deep explicit parent chains are all emitted, including a source-supplied root parent."""
     data = RedditData(RedditTarget("https://www.reddit.com/r/fixture/"))
-    now = datetime(2026, 11, 28, tzinfo=UTC)
-    cutoff = now - timedelta(days=2)
-    data.consume(
+    comments = [
+        comment(f"c{index}", f"t1_c{index - 1}" if index else "t3_abc", index)
+        for index in range(80)
+    ]
+    data.consume({"posts": [post()], "comments": list(reversed(comments)), "continuations": []})
+    items = data.thread("t3_abc")
+    assert len(items) == 81
+    assert items[-1].parent is not None and items[-1].parent.id == "t1_c78"
+    assert items[-1].root is not None and items[-1].root.id == "t3_abc"
+
+
+def test_deleted_parent_preserves_readable_reply_without_fabricated_record() -> None:
+    """A source-confirmed tombstone supplies identity and scope, never invented parent text."""
+    data = RedditData(RedditTarget("https://www.reddit.com/r/fixture/"))
+    deleted = comment("deleted") | {"url": None, "body": None, "unavailable": "deleted"}
+    source: JsonObject = {
+        "posts": [post()],
+        "comments": [deleted, comment("reply", "t1_deleted", 1), comment("nested", "t1_reply", 2)],
+        "continuations": [],
+    }
+    data.consume(source)
+    items = data.thread("t3_abc")
+    assert [item.id for item in items] == ["t3_abc", "t1_reply", "t1_nested"]
+    reply = items[1]
+    assert reply.parent is not None and reply.parent.id == "t1_deleted"
+    assert reply.root is not None and reply.root.id == "t3_abc"
+    assert reply.parent_unavailable_reason == "deleted" and reply.parent_verified_at is not None
+    assert items[2].parent_unavailable_reason is None
+    data.consume({"posts": [], "comments": [deleted | {"body": "[deleted]"}], "continuations": []})
+    restored = {item.id: item for item in data.thread("t3_abc")}
+    assert restored["t1_deleted"].payload["content"] == "[deleted]"
+    assert restored["t1_reply"].parent_unavailable_reason is None
+    cyclic = RedditData(data.target)
+    cyclic.consume(
         {
-            "posts": [
-                post("a", now.isoformat()),
-                post("b", cutoff.isoformat()),
-                post("c"),
-                post("d", (now - timedelta(days=30)).isoformat()),
+            "posts": [post()],
+            "comments": [
+                deleted | {"parent": "t1_reply", "depth": 2},
+                comment("reply", "t1_deleted", 1),
             ],
-            "comments": [],
             "continuations": [],
         }
     )
-    options = RedditCollectionSettings(
-        entity="reddit_subreddits",
-        max_posts_per_target=4,
-        revisit_older_posts=1,
-        revisit_urls=["/r/fixture/comments/d/", "/r/fixture/comments/d/"],
+    with pytest.raises(AudreError, match="cyclic source ancestry"):
+        cyclic.thread("t3_abc")
+    with pytest.raises(AudreError, match="source URL"):
+        data.consume(
+            {"posts": [], "comments": [comment("unknown") | {"url": None}], "continuations": []}
+        )
+
+
+def test_complete_reddit_thread_requires_context_and_can_refine_unknown_parent() -> None:
+    """Partial navigation may reveal a parent later, but cannot silently publish an orphan."""
+    data = RedditData(RedditTarget("https://www.reddit.com/r/fixture/"))
+    data.consume({"posts": [post()], "comments": [comment("reply", None, 2)], "continuations": []})
+    with pytest.raises(AudreError, match="unresolved ancestry"):
+        data.thread("t3_abc")
+    data.consume(
+        {
+            "posts": [],
+            "comments": [comment("parent"), comment("reply", "t1_parent", 1)],
+            "continuations": [],
+        }
     )
-    assert RedditCollector.select(data, options, cutoff) == ["t3_a", "t3_b", "t3_c", "t3_d"]
-    options.max_posts_per_target = 2
-    assert RedditCollector.select(data, options, cutoff) == ["t3_a", "t3_d"]
-    options.revisit_urls = ["/r/other/comments/d/"]
-    with pytest.raises(ConfigurationError, match="selected subreddit"):
-        RedditCollector.select(data, options, cutoff)
+    data.consume({"posts": [], "comments": [comment("reply", None, 1)], "continuations": []})
+    items = data.thread("t3_abc")
+    assert len(items) == 3
+    assert items[-1].parent is not None and items[-1].parent.id == "t1_parent"

@@ -7,7 +7,9 @@ browser objects are never worker-shared resources.
 
 The initial Alembic revision creates generic entity/schema snapshots, records,
 revisions, publication provenance, audit runs/attempts/events/artifacts, user
-grants and OAuth persistence. Initialization and upgrades call packaged migrations;
+grants and OAuth persistence. Feed tracking, explicit source-root/unavailable-parent
+metadata and starter source-node identities have their own packaged revisions.
+Initialization and upgrades call packaged migrations;
 `Base.metadata.create_all()` is not the initialization mechanism. The migration
 contains explicit historical definitions, not imports of mutable current models.
 
@@ -60,10 +62,15 @@ branches remain unverified until a production dialect is selected.
 
 `Publisher.publish()` waits for ownership before opening a transaction or merging
 any stored values. It commits the complete attempt's records, schema snapshots,
-identity indexes, observation provenance, target aliases and revisions together. Multi-entity
+identity indexes, observation provenance, target aliases, feed tracking and revisions together. Multi-entity
 failure/cancellation rolls back the entire publication; another attempt's earlier
 commit remains intact. Parents must be published or earlier in the same input
-sequence; cross-entity references, cycles and self-links fail. Duplicate identities
+sequence, unless an explicit source-confirmed unavailable ancestor has a dated
+reason and source reference. A null local parent therefore requires distinguishing
+a true root from a confirmed unavailable relationship. Root references remain
+separate from immediate parents. Later ancestor discovery resolves links under
+the same atomic ownership and revision rules. Cross-entity references, cycles
+and self-links fail. Duplicate identities
 within one attempt are rejected so site collectors must deduplicate repeated UI
 observations before publishing.
 
@@ -74,6 +81,20 @@ payload, parent, target, source metadata or schema version advance content-chang
 time; retrieval/provenance-only changes do not. Version policy snapshots the prior
 values once per actual change. Identity is checked against the merged payload and
 the entity rule before writes; digest collisions fail explicitly.
+
+Feed tracking is keyed by entity, site, canonical target digest and feed, with
+the full target retained for collision checks. Newest source time, last completed
+run boundary and publication ID are independent of record existence. Completion
+receipts are revalidated during publication; failure rolls back records, aliases
+and checkpoints together. Verified empty completion can advance provenance while
+retaining its source timestamp. Context observations cannot seed feed coverage.
+
+Starter discussion identities use target, `node_type` and source ID. Replies use
+the comment node namespace while retaining descriptive `kind`. The identity
+migration preserves record IDs, parent links, stored content and immutable
+historical schema/payload snapshots, rejecting collisions or incompatible
+customized layouts. Local backups and migrated data comparisons provide separate
+evidence from empty-database initialization tests.
 
 `TemporaryWorkspace` creates a fresh UUID directory for every attempt. A root
 guard coordinates creation/cleanup; each active workspace retains its own OS

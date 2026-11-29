@@ -4,14 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import select
-
-from audre.config.entities import PayloadValidator
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.domain.contracts import JsonObject
 from audre.domain.queries import DiagnosticQuery, EventPage, RecordPage, RecordQuery
 from audre.storage.queries import RecordQueries
-from audre.storage.tables import EntitySchemaRow
+from audre.storage.schemas import SchemaQueries
 from audre.users.service import AuthorizationDenied, Principal, UserService
 
 
@@ -22,6 +19,7 @@ class AuthorizedObservation:
         self.users = users
         self.record_queries = RecordQueries(users.database)
         self.diagnostic_queries = DiagnosticQueries(users.database, state_dir)
+        self.schema_queries = SchemaQueries(users.database, users.entities.configuration.config_dir)
 
     def _scope(self, principal: Principal, requested: list[str]) -> frozenset[str]:
         """Deny explicit unauthorized entity names before accessing schemas or records."""
@@ -51,18 +49,4 @@ class AuthorizedObservation:
     def schemas(self, principal: Principal, entities: list[str]) -> list[JsonObject]:
         """Read permitted stored definitions or configured metadata before first collection."""
         allowed = self._scope(principal, entities)
-        names = set(entities) if entities else set(allowed)
-        definitions: dict[tuple[str, str], JsonObject] = {}
-        with self.users.database.read() as session:
-            for row in session.scalars(
-                select(EntitySchemaRow).where(EntitySchemaRow.entity.in_(names))
-            ):
-                definitions[(row.entity, row.version)] = row.definition
-        for name in sorted(names):
-            path = self.users.entities.configuration.path("entities", name)
-            if path.is_file():
-                entity = self.users.entities.load(name)
-                definitions.setdefault(
-                    (name, entity.schema_version), PayloadValidator(entity).metadata()
-                )
-        return [definitions[key] for key in sorted(definitions)]
+        return self.schema_queries.query(entities, allowed=allowed)

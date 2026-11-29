@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import platform
 from collections.abc import Iterator, Mapping
@@ -12,14 +13,16 @@ from random import Random
 from threading import Event, Thread
 
 import pytest
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
 from audre.browser.session import BrowserSession, BrowserWorker
 from audre.domain.contracts import Outcome
-from audre.domain.errors import AudreError, ErrorCategory
+from audre.domain.errors import AudreError, AuthenticationRequired, ErrorCategory
 from audre.domain.interfaces import BrowserOperations
 from audre.storage.locks import FileLease, OwnershipUnavailable
+from audre.sites.reddit import Reddit
 
 
 class LoginPage(BaseHTTPRequestHandler):
@@ -27,6 +30,23 @@ class LoginPage(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         """Issue a persistent cookie only after the controlled login action."""
+        if self.path == "/empty-response":
+            self.close_connection = True
+            return
+        empty_errors = {
+            "/empty-rate-limit": (429, "7"),
+            "/empty-rate-limit-no-delay": (429, None),
+            "/empty-forbidden": (403, None),
+            "/empty-unavailable": (503, "9"),
+        }
+        if self.path in empty_errors:
+            status, delay = empty_errors[self.path]
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            if delay is not None:
+                self.send_header("Retry-After", delay)
+            self.end_headers()
+            return
         if self.path == "/retry":
             self.send_response(429)
             self.send_header("Retry-After", "7")
@@ -47,6 +67,8 @@ class LoginPage(BaseHTTPRequestHandler):
             authenticated = True
         self.end_headers()
         marker = '<div id="authenticated">Signed in</div>' if authenticated else ""
+        if self.path == "/embedded-errors":
+            marker += '<iframe src="/empty-rate-limit"></iframe>' '<img src="/empty-forbidden">'
         page = (
             '<html><body style="height:4000px">'
             f'{marker}<input id="username"><input id="password" type="password">'
@@ -174,6 +196,92 @@ def test_real_persistence_ownership_and_readiness(tmp_path: Path, local_page: st
 
 
 @pytest.mark.browser
+def test_owned_pages_share_authentication_and_preserve_independent_views(
+    tmp_path: Path, local_page: str
+) -> None:
+    """Secondary pages preserve feed state, capture only their responses, and cannot outlive ownership."""
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "pages", PacingPolicy("fast")) as browser:
+            browser.navigate(local_page + "/accept")
+            browser.fill("#username", "retained feed")
+            with browser.new_page() as discussion:
+                discussion.navigate(local_page)
+                assert discussion.visible("#authenticated")
+                discussion.fill("#username", "discussion")
+                browser.scroll(600)
+                browser.wait_until("scrollY > 0")
+                assert discussion.evaluate("scrollY") == 0
+                assert (
+                    browser.evaluate("document.querySelector('#username').value") == "retained feed"
+                )
+                with browser.capture_responses(local_page + "/data") as feed_responses:
+                    with discussion.capture_responses(local_page + "/data") as discussion_responses:
+                        discussion.click("#load")
+                        discussion.wait_until("document.body.dataset.loaded === '1'")
+                        assert len(discussion_responses.drain()) == 1
+                        assert feed_responses.drain() == []
+                        browser.click("#load")
+                        browser.wait_until("document.body.dataset.loaded === '1'")
+                        assert len(feed_responses.drain()) == 1
+                        assert discussion_responses.drain() == []
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    with pytest.raises(AudreError, match="worker thread"):
+                        executor.submit(discussion.evaluate, "1").result()
+            with pytest.raises(AudreError, match="closed"):
+                discussion.evaluate("1")
+            assert browser.visible("#authenticated")
+            assert browser.evaluate("document.querySelector('#username').value") == "retained feed"
+
+
+@pytest.mark.browser
+def test_bounded_extraction_and_positive_legacy_reddit_authentication(
+    tmp_path: Path, local_page: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Extraction timeouts return control, while legacy authentication requires both source markers."""
+    site = Reddit()
+    site.home_url = local_page
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "bounded", PacingPolicy("fast")) as browser:
+            browser.navigate(local_page)
+            assert browser.evaluate("() => false") is False
+            with pytest.raises(AudreError, match="Browser navigation transport failed") as failure:
+                browser.navigate(local_page.rstrip("/") + "/empty-response")
+            assert failure.value.category == ErrorCategory.TRANSIENT
+            assert local_page not in str(failure.value)
+            browser.navigate(local_page)
+            assert browser.evaluate("null") is None
+            assert browser.evaluate("async () => ({items: [1, 2]})") == {"items": [1, 2]}
+            with pytest.raises(BrowserTimeout):
+                browser.evaluate("() => new Promise(() => {})", timeout_ms=100)
+            assert browser.evaluate("() => 'responsive'") == "responsive"
+            browser._owned_page().set_content(
+                '<body class="loggedin"><main>Comment listing</main><form method="post" action="/logout" hidden></form></body>'
+            )
+            assert site.authenticated(browser)
+            browser._owned_page().set_content(
+                '<body><main>Comment listing</main><form method="post" action="/logout" hidden></form></body>'
+            )
+            assert not site.authenticated(browser)
+            with pytest.raises(BrowserTimeout):
+                site.require_authenticated(browser, timeout_ms=1000)
+
+            def unresponsive(expression: str, timeout_ms: float = 15_000) -> None:
+                raise BrowserTimeout("Controlled document readiness timeout")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(browser, "wait_visible", unresponsive)
+                with pytest.raises(BrowserTimeout):
+                    site.require_authenticated(browser, timeout_ms=1000)
+            browser._owned_page().set_content('<input name="password" type="password">')
+            with pytest.raises(AuthenticationRequired):
+                site.require_authenticated(browser, timeout_ms=1000)
+            browser._owned_page().set_content(
+                '<body><main>Source loading</main><script>setTimeout(()=>{document.body.classList.add("loggedin");document.body.insertAdjacentHTML("beforeend", \'<form action="/logout" method="post" hidden></form>\')},4000)</script></body>'
+            )
+            site.require_authenticated(browser, timeout_ms=5000)
+
+
+@pytest.mark.browser
 def test_real_human_input_and_headless_login_restart(tmp_path: Path, local_page: str) -> None:
     """Verify real paced inputs and saved authentication using headless contexts only."""
     site = LocalSite(local_page)
@@ -213,6 +321,54 @@ def test_real_human_input_and_headless_login_restart(tmp_path: Path, local_page:
 
 
 @pytest.mark.browser
+def test_empty_navigation_errors_preserve_http_status_and_retry_timing(
+    tmp_path: Path, local_page: str
+) -> None:
+    """Empty error pages retain server status and timing across failed and successful navigations."""
+    cases = (
+        ("empty-rate-limit", 429, ErrorCategory.RATE_LIMIT, 7),
+        ("empty-rate-limit-no-delay", 429, ErrorCategory.RATE_LIMIT, None),
+        ("empty-forbidden", 403, ErrorCategory.HARD, None),
+        ("empty-unavailable", 503, ErrorCategory.TRANSIENT, 9),
+    )
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "http-errors", PacingPolicy("fast")) as browser:
+            for path, status, category, delay in cases:
+                with pytest.raises(AudreError, match=f"HTTP {status}") as failure:
+                    browser.navigate(f"{local_page}/{path}")
+                assert failure.value.category == category
+                assert failure.value.retry_after == delay
+                browser.wait_until(
+                    "document.documentURI.startsWith('about:neterror') && "
+                    "new URL(document.documentURI).searchParams.get('u') === "
+                    f"{json.dumps(f'{local_page}/{path}')}"
+                )
+                browser._owned_page().wait_for_load_state("domcontentloaded")
+                browser.navigate(local_page)
+                assert browser.visible("#login")
+
+
+@pytest.mark.browser
+def test_child_http_failures_do_not_override_main_document_navigation(
+    tmp_path: Path, local_page: str
+) -> None:
+    """A readable main document remains usable when its iframe or image fails."""
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "embedded-http-errors", PacingPolicy("fast")) as browser:
+            page = browser._owned_page()
+            with (
+                page.expect_response(f"{local_page}/empty-rate-limit") as child,
+                page.expect_response(f"{local_page}/empty-forbidden") as image,
+            ):
+                browser.navigate(f"{local_page}/embedded-errors")
+            assert child.value.status == 429 and child.value.frame != page.main_frame
+            assert image.value.status == 403 and image.value.request.resource_type == "image"
+            assert browser.visible("#login")
+            browser.navigate(local_page)
+            assert browser.visible("#login")
+
+
+@pytest.mark.browser
 def test_bounded_response_reads_follow_browser_ownership(tmp_path: Path, local_page: str) -> None:
     """Read only the selected response endpoint and surface budget/ownership violations."""
     with BrowserWorker() as worker:
@@ -238,9 +394,9 @@ def test_bounded_response_reads_follow_browser_ownership(tmp_path: Path, local_p
             with browser.capture_responses(f"{local_page}/retry") as responses:
                 with pytest.raises(AudreError, match="HTTP 429") as navigation:
                     browser.navigate(f"{local_page}/retry")
-                assert navigation.value.category == ErrorCategory.TRANSIENT
+                assert navigation.value.category == ErrorCategory.RATE_LIMIT
                 assert navigation.value.retry_after == 7
                 with pytest.raises(AudreError, match="HTTP 429") as failure:
                     responses.drain()
-                assert failure.value.category == ErrorCategory.TRANSIENT
+                assert failure.value.category == ErrorCategory.RATE_LIMIT
                 assert failure.value.retry_after == 7

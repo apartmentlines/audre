@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import (
     JSON,
@@ -100,6 +101,26 @@ class TargetResolutionRow(Base):
     publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
 
 
+class FeedTrackingRow(Base):
+    """Atomically committed per-community feed coverage independent of source records."""
+
+    __tablename__ = "feed_tracking"
+    __table_args__ = (
+        CheckConstraint(
+            "newest_timestamp IS NULL OR newest_timestamp <= last_completed_run",
+            name="timestamp_within_run",
+        ),
+    )
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
+    site: Mapped[str] = mapped_column(String(100), primary_key=True)
+    target_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    feed: Mapped[str] = mapped_column(String(20), primary_key=True)
+    target: Mapped[str] = mapped_column(Text)
+    newest_timestamp: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    last_completed_run: Mapped[datetime] = mapped_column(UTCDateTime())
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+
+
 class RecordRow(Base):
     """One generic source item with entity-local identity and parent constraints."""
 
@@ -124,6 +145,11 @@ class RecordRow(Base):
     source_identity: Mapped[str] = mapped_column(Text)
     parent_id: Mapped[int | None] = mapped_column(Integer)
     source_parent_identity: Mapped[str | None] = mapped_column(Text)
+    source_root_identity: Mapped[str | None] = mapped_column(Text)
+    parent_unavailable_reason: Mapped[Literal["deleted", "removed", "unavailable"] | None] = (
+        mapped_column(String(24))
+    )
+    parent_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     target: Mapped[str] = mapped_column(Text)
     source_url: Mapped[str | None] = mapped_column(Text)
     source_posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

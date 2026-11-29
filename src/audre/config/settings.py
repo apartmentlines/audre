@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from audre.domain.contracts import Contract, ModelSelection
 from audre.domain.errors import ConfigurationError
+from audre.config.rate_limits import RateLimitSettings
 
 
 class SavedPaths(Contract):
@@ -112,3 +113,4 @@ class ApplicationSettings(Contract):
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+    rate_limits: RateLimitSettings = Field(default_factory=RateLimitSettings)

@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from collections.abc import Iterator
-from contextlib import contextmanager
 import subprocess
 from threading import get_ident
 from typing import Self
 
 from camoufox.sync_api import NewBrowser
 from camoufox.pkgman import launch_path
-from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
-from pydantic import JsonValue, TypeAdapter
+from playwright.sync_api import BrowserContext, Playwright, sync_playwright
 
 from audre.browser.pacing import PacingPolicy
-from audre.browser.responses import ResponseBuffer
+from audre.browser.page import BrowserPage
 from audre.config.settings import BrowserSettings
 from audre.domain.errors import AudreError
 from audre.storage.locks import FileLease, OwnershipUnavailable
@@ -91,7 +88,7 @@ class BrowserWorker:
             raise ExceptionGroup("Browser session cleanup failed", failures)
 
 
-class BrowserSession:
+class BrowserSession(BrowserPage):
     """Expose paced synchronous operations, never raw browser handles across workers."""
 
     def __init__(
@@ -103,14 +100,12 @@ class BrowserSession:
         headless: bool = True,
         settings: BrowserSettings | None = None,
     ) -> None:
-        self.worker = worker
+        super().__init__(worker, pacing)
         self.directory = directory.resolve()
-        self.pacing = pacing
         self.headless = headless
         self.settings = settings or BrowserSettings()
         self._lease = FileLease(self.directory / ".audre-owner.lock")
         self._context: BrowserContext | None = None
-        self._page: Page | None = None
 
     def __enter__(self) -> Self:
         """Acquire the actual profile/site storage before creating a persistent context."""
@@ -122,6 +117,8 @@ class BrowserSession:
         except OwnershipUnavailable as exc:
             raise OwnershipUnavailable("browser storage already owned") from exc
         try:
+            if self.traffic is not None:
+                self.traffic.acquire()
             self._launch()
         except BaseException:
             self.close()
@@ -186,113 +183,15 @@ class BrowserSession:
             headless=self.headless,
             humanize=self.pacing.mode == "human",
             os=identity_os,
+            service_workers="block",
+            offline=self.traffic is not None,
         )
         self._context.set_default_timeout(15_000)
         self._context.set_default_navigation_timeout(45_000)
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
-
-    def _owned_page(self) -> Page:
-        """Check thread ownership and cancellation before every browser operation."""
-        self.worker.check_owner()
-        self.pacing.check()
-        if self._page is None:
-            raise AudreError("Browser session is closed")
-        return self._page
-
-    @property
-    def url(self) -> str:
-        """Return the current page location without exposing a Playwright page."""
-        return self._owned_page().url
-
-    def navigate(self, url: str) -> None:
-        """Navigate with real readiness waits and an optional review pause."""
-        page = self._owned_page()
-        self.pacing.action("navigate")
-        response = page.goto(url, wait_until="domcontentloaded")
-        if response is not None and (failure := ResponseBuffer.http_failure(response)):
-            raise failure
-        self.pacing.review()
-
-    def click(self, selector: str) -> None:
-        """Use Camoufox cursor humanization and Playwright actionability waits."""
-        page = self._owned_page()
-        self.pacing.action("click")
-        page.locator(selector).click()
-
-    def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
-        """Enter text without logging values, including private login inputs."""
-        page = self._owned_page()
-        self.pacing.action("type")
-        locator = page.locator(selector)
-        if paced and self.pacing.mode == "human":
-            locator.fill("")
-            for character in value:
-                self.pacing.check()
-                locator.press_sequentially(character)
-                self.pacing.wait("typing interval", 0.04, 0.12)
-        else:
-            locator.fill(value)
-
-    def text(self, selector: str) -> str:
-        """Read a visible element after the library's necessary readiness wait."""
-        return self._owned_page().locator(selector).inner_text()
-
-    def visible(self, selector: str) -> bool:
-        """Check a site's authentication marker without transferring browser objects."""
-        return self._owned_page().locator(selector).first.is_visible()
-
-    def count(self, selector: str) -> int:
-        """Count currently loaded nodes for bounded site-specific traversal."""
-        return self._owned_page().locator(selector).count()
-
-    def attribute(self, selector: str, name: str) -> str | None:
-        """Read a source attribute through the owning worker."""
-        return self._owned_page().locator(selector).get_attribute(name)
-
-    def wait_visible(self, selector: str, timeout_ms: float = 15_000) -> None:
-        """Keep correctness waits active even in fast mode."""
-        self._owned_page().locator(selector).first.wait_for(state="visible", timeout=timeout_ms)
-
-    def scroll(self, distance: int) -> None:
-        """Use bounded variable wheel increments in human mode, one wheel input in fast mode."""
-        page = self._owned_page()
-        self.pacing.action("scroll")
-        remaining = abs(distance)
-        direction = 1 if distance >= 0 else -1
-        while remaining:
-            self.pacing.check()
-            amount = (
-                min(remaining, self.pacing.random.randint(160, 360))
-                if self.pacing.mode == "human"
-                else remaining
-            )
-            page.mouse.wheel(0, direction * amount)
-            remaining -= amount
-            if remaining:
-                self.pacing.wait("scroll interval", 0.15, 0.4)
-
-    def evaluate(self, expression: str) -> JsonValue:
-        """Evaluate internal site extraction code; this is not an unrestricted model tool."""
-        return TypeAdapter(JsonValue).validate_python(self._owned_page().evaluate(expression))
-
-    def wait_until(self, expression: str, timeout_ms: float = 15_000) -> None:
-        """Wait for a source readiness condition while dispatching browser response events."""
-        handle = self._owned_page().wait_for_function(expression, timeout=timeout_ms)
-        handle.dispose()
-
-    @contextmanager
-    def capture_responses(
-        self, endpoint: str, *, max_bytes: int = 16_777_216
-    ) -> Iterator[ResponseBuffer]:
-        """Observe one endpoint during owned browser actions; never issue independent requests."""
-        page = self._owned_page()
-        buffer = ResponseBuffer(endpoint, self.worker.check_owner, max_bytes=max_bytes)
-        page.on("response", buffer.receive)
-        try:
-            yield buffer
-        finally:
-            page.remove_listener("response", buffer.receive)
-            buffer.clear()
+        if self.traffic is not None:
+            self.traffic.attach(self._context)
+            self._context.set_offline(False)
 
     def relaunch(self, *, headless: bool) -> None:
         """Close/reopen the persistent context while retaining exclusive storage ownership."""
@@ -312,6 +211,8 @@ class BrowserSession:
         finally:
             self._context, self._page = None, None
             self._lease.release()
+            if self.traffic is not None:
+                self.traffic.close()
 
     def __exit__(self, *args: object) -> None:
         """Finish the site session without ending other contexts in this worker."""

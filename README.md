@@ -7,9 +7,8 @@ through local browsers and configurable Python/AI workflows. It stores structure
 results and exposes them, along with diagnostics, through an authenticated,
 observation-only MCP service.
 
-Collection and local administration commands are implemented. OAuth/MCP serving
-and the final ChatGPT integration checkpoint are still in progress; their setup
-is described below for the intended deployment. See the
+Collection, local administration, OAuth/MCP serving and the external ChatGPT
+integration checkpoint are implemented and verified. See the
 [implementation specification](implementation-spec.md) and
 [implementation checklist](implementation-checklist.md) for scope and verification.
 
@@ -118,6 +117,15 @@ to files in `plans/`. Selected collection plans must have nonempty target lists.
 Profiles keep separate browser sessions; collected records belong to entities and
 are shared across profiles.
 
+Starter collection settings use a three-day historical backstop, a 24-hour
+timestamp overlap and a one-hour active deadline per target. Reddit requires
+both New Posts and Recent Comments, including recent replies on old posts.
+Facebook requires New Posts plus the first 25 distinct Recent Activity
+discussions. Selected full discussions expand all accessible comments/replies.
+Both passes and every target must complete before the plan publishes records
+and feed checkpoints together. See [collection settings and coverage](docs/collection.md)
+for configuration, unavailable ancestors and source limitations.
+
 ### Credentials and models
 
 For optional automatic site login, copy `.env.example` to `.env` in the same
@@ -208,6 +216,13 @@ Plans publish results only on success. Failed or deferred attempts discard
 partial collection data; a later run starts fresh. Logs and browser sessions
 remain available.
 
+Rate limiting pauses the affected site's traffic and resumes the same attempt
+with completed work retained. The default cooldown is 15 minutes, escalating to
+30 and then 60 minutes, plus positive jitter; longer server timing is honored.
+Cooldown is shared across workers using the same state directory and excluded
+from active target deadlines. Configure global defaults and site overrides in
+`audre.toml`; see [rate-limit configuration](docs/configuration.md).
+
 ### Interactive shell
 
 ```sh
@@ -221,8 +236,8 @@ entities.
 
 ### Serve MCP and manage access
 
-MCP serving is pending implementation and integration verification. The `users`
-commands below already work locally.
+MCP serving supports OAuth and explicit local development access. See
+[MCP serving and authentication](docs/mcp.md) for protocol behavior and verification limits.
 
 ```sh
 audre mcp serve
@@ -244,6 +259,18 @@ they cannot launch jobs or change configuration.
 
 Password changes require fresh authentication. For automation, add or change
 passwords with `--password-stdin`; confirm deletion explicitly with `--yes`.
+
+For local development without accounts, grants, or a public HTTPS endpoint:
+
+```sh
+audre mcp serve --no-auth
+```
+
+This invocation exposes all local data and diagnostics through the read-only MCP
+tools. It requires a literal loopback listener IP, such as the default
+`127.0.0.1`, and prints the local URL, normally `http://127.0.0.1:8000/mcp`.
+Host and Origin checks restrict access to that local address. Do not forward
+this mode through public ingress. Omitting `--no-auth` requires OAuth.
 
 ### Inspect and export diagnostics
 

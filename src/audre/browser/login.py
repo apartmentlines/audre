@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from typing import Protocol
 
 from audre.browser.session import BrowserSession
 from audre.domain.contracts import Outcome
 from audre.domain.interfaces import BrowserOperations
+from audre.domain.errors import RateLimitInterrupted
 
 
 class LoginSite(Protocol):
@@ -39,27 +41,54 @@ class LoginAssistance:
         *,
         interactive: bool,
         notify: Callable[[str], None] | None = None,
+        manual_handoff: Callable[[], AbstractContextManager[object]] | None = None,
     ) -> Outcome:
         """Return verified success or login deferral, retaining the original warning.
 
         :param notify: Receives stable warning/recovery labels for independent audit events.
         """
-        if site.authenticated(browser):
+        if self.verified(site, browser):
             return Outcome.SUCCEEDED
         if notify:
             notify("authentication_required")
         key = (id(browser), site.name)
         if credentials and key not in self._attempted:
             self._attempted.add(key)
-            if site.login(browser, credentials) and site.authenticated(browser):
+            if self.credentials_once(site, browser, credentials):
                 if notify:
                     notify("authentication_recovered")
                 return Outcome.SUCCEEDED
         if not interactive:
             return Outcome.DEFERRED
-        browser.manual_login(site.login_url)
-        if not site.authenticated(browser):
+        with manual_handoff() if manual_handoff is not None else nullcontext():
+            browser.manual_login(site.login_url)
+        if not self.verified(site, browser):
             return Outcome.AWAITING_LOGIN
         if notify:
             notify("authentication_recovered")
         return Outcome.SUCCEEDED
+
+    @staticmethod
+    def verified(site: LoginSite, browser: BrowserSession, *, reload: bool = False) -> bool:
+        """Resume only the read-only session check after trusted throttling evidence."""
+        revisit = reload
+
+        def read() -> bool:
+            nonlocal revisit
+            navigate, revisit = revisit, True
+            if navigate:
+                browser.navigate(site.login_url)
+            return site.authenticated(browser)
+
+        return browser.recover_read(read)
+
+    def credentials_once(
+        self, site: LoginSite, browser: BrowserSession, credentials: Mapping[str, str]
+    ) -> bool:
+        """After an interrupted submission, cool down and verify without submitting again."""
+        try:
+            if not site.login(browser, credentials):
+                return False
+        except RateLimitInterrupted:
+            return self.verified(site, browser, reload=True)
+        return self.verified(site, browser)

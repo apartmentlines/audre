@@ -24,6 +24,7 @@ from audre.cli.parsers import (
     status_parser,
     export_parser,
     users_parser,
+    mcp_parser,
 )
 from audre.config.credentials import CredentialResolver, Credentials
 from audre.config.initialize import Initializer
@@ -36,6 +37,7 @@ from audre.domain.contracts import JsonObject, Outcome
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.domain.queries import DiagnosticQuery
 from audre.plans.runner import RunService
+from audre.mcp.service import MCPService
 from audre.storage.database import Database
 from audre.storage.locks import OwnershipUnavailable
 from audre.users.service import UserService
@@ -253,6 +255,25 @@ class AudreShell(Cmd):
                 logging.getLogger(__name__).warning(
                     "Diagnostic maintenance did not complete; run outcome is unchanged"
                 )
+
+    @with_argparser(mcp_parser)
+    def do_mcp(self, args: argparse.Namespace) -> None:
+        """Serve read-only MCP in the foreground without selecting or running any profile."""
+        with self.configured(args) as (_, setup, _, writer):
+            service = MCPService(setup, writer.database, no_auth=args.no_auth)
+            mode = (
+                "LOCAL DEVELOPMENT — authentication disabled" if args.no_auth else "OAuth required"
+            )
+            self.present(
+                "starting",
+                {
+                    "message": f"MCP: {service.address.resource} ({mode})",
+                    "connection_url": service.address.resource,
+                    "authentication": "none" if args.no_auth else "oauth",
+                },
+            )
+            self.stdout.flush()
+            service.run()
 
     @staticmethod
     def diagnostic_query(args: argparse.Namespace) -> DiagnosticQuery:

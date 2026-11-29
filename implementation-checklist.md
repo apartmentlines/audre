@@ -482,91 +482,173 @@ behavior before presenting it through a public authenticated service.
   Prepared: existing default profile, one post and at most ten comments/replies
   per site, two expansions, zero feed scrolls; migrated and validated. Exact
   commands and the private review helper are in docs/developer-checkpoint-b.md.
-- [ ] **21.2** Ask the developer to confirm or exercise one small run per site and
+- [x] **21.2** Ask the developer to confirm or exercise one small run per site and
   compare a few returned posts/comments/replies to the source. Request specific
   feedback on content, timestamps, parents, and missing or duplicated items.
+  Developer confirmed the review for run `fd5dbbdb-2c8f-4d30-b110-26dac8519d67`:
+  Facebook inserted 10 records; Reddit inserted 11. Reddit's ten-comment budget
+  selected ten top-level comments before considering nested replies, leaving
+  50 observed comments unselected with zero expansions. This sample does not
+  provide developer verification of Reddit nested-reply relationships.
 - [x] **21.3** If these steps need AI, have the developer configure a chosen model
   and credentials privately, then verify a real model call through the plan/library.
   Do not add the deferred model CLI. Contract tests still cover all four providers;
   record separately which providers were live-tested and which lacked credentials.
   Not required for these generated Python plans: they make no model calls. All
   four adapters have controlled contract coverage; no provider is claimed live-tested.
-- [ ] **21.4** Rerun the small plans to verify saved login, deduplication/update
+- [x] **21.4** Rerun the small plans to verify saved login, deduplication/update
   behavior, and appropriate incremental collection. Check stored output through
   the query service without requiring a new public data-query CLI.
+  Verified run `112625b7-73dd-43bd-999a-e8ed42a3e018` through `RecordQueries`
+  and stored diagnostics: both plans succeeded without authentication recovery.
+  Facebook reused all ten record IDs unchanged. Reddit selected a different
+  thread (`t3_1xrigpd` versus `t3_1y0uk3h`) and inserted eleven distinct records.
+  Stored totals are ten Facebook and 22 Reddit records, with no duplicate source
+  identities. Live content updates and Reddit recollection deduplication were
+  not exercised by these samples; controlled tests cover those paths.
 - [x] **21.5** Demonstrate unattended deferral and interactive recovery through
   controlled expired-session tests without altering the developer's main session.
   Passed: real headless runner test defers an expired local session without
   publication, recovers through native login plus verification, then reuses the
   saved cookie unattended with one unchanged record and retained warnings.
-- [ ] **21.6** Fix any incorrect mappings, hierarchy, timestamps, or recovery
+- [x] **21.6** Fix any incorrect mappings, hierarchy, timestamps, or recovery
   behavior found here; keep changes generic and add regression coverage.
-- [ ] **21.G** Gate: the developer has confirmed representative real outputs and
+  No incorrect mappings or recovery behavior identified. The Reddit nested-reply
+  sampling limitation is explained in docs/developer-checkpoint-b.md.
+- [x] **21.G** Gate: the developer has confirmed representative real outputs and
   reusable sessions. Required AI paths have live evidence when used; missing
   provider credentials are explicit coverage limits, never reported as successful
   live tests. No confirmation or needed result means the checkpoint stays open.
+  Passed with developer content confirmation and the repeated-run evidence above.
+  No AI paths were required; nested Reddit replies remain outside this developer
+  sample's verification coverage.
 
 ## 22. Implement OAuth and observation-only MCP
 
 **Depends on:** 06, 10–11, 20–21. **Spec:** 9.
 
-- [ ] **22.1** Integrate the selected HTTP/MCP framework and Authlib with the user
+- [x] **22.1** Integrate the selected HTTP/MCP framework and Authlib with the user
   store; implement login/consent and supported discovery/registration flows.
-- [ ] **22.2** Implement authorization code/PKCE, resource/audience binding,
+- [x] **22.2** Implement authorization code/PKCE, resource/audience binding,
   expiry/refresh, and persistent authentication material through established APIs.
   Generate required service-owned secrets automatically and retain them securely.
-- [ ] **22.3** Validate current user status and entity grants on protected requests,
+- [x] **22.3** Validate current user status and entity grants on protected requests,
   including after password changes, user deletion, and permission revocation.
-- [ ] **22.4** Expose authorized record/context/schema queries and operational
+- [x] **22.4** Expose authorized record/context/schema queries and operational
   diagnostics through MCP. Apply authorization before counts and ancestor expansion.
-- [ ] **22.5** Enforce observation-only application capabilities. No plan control,
+- [x] **22.5** Enforce observation-only application capabilities. No plan control,
   configuration edits, user administration, browser login, or model-execution tool
   may be exposed; OAuth's own state changes are separate protocol operations.
-- [ ] **22.6** Implement listen address, port, public HTTPS origin, `/mcp`, and
+- [x] **22.6** Implement listen address, port, public HTTPS origin, `/mcp`, and
   external URL construction. Service startup must not execute a profile.
-- [ ] **22.7** Test two users, mixed-entity events, unauthorized ancestors/counts,
+  Support explicit loopback-only no-auth development serving with trusted local
+  reads, no OAuth endpoints or public-origin requirement, and Host/Origin checks.
+- [x] **22.7** Test two users, mixed-entity events, unauthorized ancestors/counts,
   unscoped diagnostics, wrong audience, expired tokens, refresh, and restart.
-- [ ] **22.G** Gate: real HTTP integration tests exercise authenticated reads and
+- [x] **22.G** Gate: real HTTP integration tests exercise authenticated reads and
   denied mutations/access; service state persists across restart without a manual
   OAuth database setup procedure. Actual ChatGPT verification follows in 24.
+  Passed: ten real HTTP/configuration tests cover both modes, S256/CSRF/redirect
+  rejection, expiry, issuer/resource binding, two-user scope, counts/ancestors,
+  mixed diagnostics/status, account/grant changes, refresh rotation/replay, and
+  restart with persisted clients/codes/tokens/signing state. A separate CLI process
+  serves no-auth reads. Broader non-browser suite: 187 passed; basedpyright,
+  flake8, black, and diff checks passed. Exact discovery issuer matching was
+  subsequently fixed and all ten HTTP/configuration tests re-passed. OAuth
+  fixtures simulate HTTPS ingress over local HTTP; real ingress and ChatGPT
+  remain checkpoint 24. See docs/mcp.md for supported registration and lifetimes.
 
 ## 23. Complete the CLI and rehearse the full quick start
 
 **Depends on:** 08, 13, 20, 22. **Spec:** 4, 9.1, 13–14; README.
 
-- [ ] **23.1** Wire `audre mcp serve` and shell `mcp serve` to the real service.
+- [x] **23.1** Wire `audre mcp serve` and shell `mcp serve` to the real service.
   Print the connection URL and honor common config/env/debug flags.
-- [ ] **23.2** Confirm all documented commands share library behavior and agreed
+  Include invocation-only `--no-auth`, a clear local-development notice, and
+  loopback validation; OAuth remains the default.
+- [x] **23.2** Confirm all documented commands share library behavior and agreed
   spellings. Complete help, dynamic completion, noninteractive handling, and
   machine-readable output without adding unsupported commands.
-- [ ] **23.3** Rehearse installation/init/configuration/validation/login/run/user
+- [x] **23.3** Rehearse installation/init/configuration/validation/login/run/user
   grants/service startup in a clean isolated setup. Include custom paths and an
   alternate env file; prove that a grant works before the first collection.
-- [ ] **23.4** Verify package data, migrations, entry points, optional provider
+- [x] **23.4** Verify package data, migrations, entry points, optional provider
   behavior, and the full generated examples in an installed package.
-- [ ] **23.G** Gate: the entire README path is executable in controlled integration
+- [x] **23.G** Gate: the entire README path is executable in controlled integration
   tests; the real external ChatGPT endpoint is the only remaining service checkpoint.
+  Passed: built a wheel and installed it to an isolated directory while retaining
+  the active Python environment for dependencies. Verified imports and the console
+  entry point use that artifact. Thirty-six packaged initialization, CLI, native
+  headless login/recovery, starter-plan browser collection, and MCP tests passed.
+  Rebuilt after origin canonicalization and expected-tool-error handling; eighteen
+  packaged initialization/MCP tests passed against the updated artifact. Both
+  serving modes ran as separate CLI processes with custom directories and an
+  alternate env file. OAuth enrollment/grants and schema reads worked before
+  first collection. Confidential Basic/form clients also passed real HTTP checks.
+  Live website semantics remain the separate completed checkpoints 14/21; no
+  fixture is claimed as real ChatGPT evidence.
 
 ## 24. Developer checkpoint C: verify the real ChatGPT connection
 
 **STOP point. Depends on:** 23. **Why now:** protocol tests alone cannot prove
 the intended external client successfully connects and enforces permissions.
 
-- [ ] **24.1** Give the developer the working service command and exact local
+- [x] **24.1** Give the developer the working service command and exact local
   listener/public URL requirements. Ask them to supply or confirm their HTTPS
   ingress and configure `public_base_url`; do not provision hosting without authority.
-- [ ] **24.2** Prepare an AUDRE test user with explicit entity grants and the actual
+  Verified 2026-11-28: developer configured HTTPS ingress; public authorization
+  discovery returned 200 with the configured issuer and registration endpoint.
+- [x] **24.2** Prepare an AUDRE test user with explicit entity grants and the actual
   MCP URL. Ask the developer to connect ChatGPT and complete login/consent.
-- [ ] **24.3** Verify an authorized data query, new-only/context responses, schema
+  Verified `mcp-review` exists with only the `reddit_subreddits` grant. The first
+  connection supplied that username as an OAuth client ID; no OAuth clients had
+  been registered. Clarified dynamic registration setup and requested a retry
+  with optional client credentials empty. Added a safe `invalid_client` response
+  and warning log; all 13 MCP tests passed. Developer subsequently confirmed
+  successful consent and the connected ChatGPT account on 2026-11-28, with
+  token exchange and MCP requests returning 200. The developer's exported chat
+  subsequently demonstrated ordinary-language protected queries.
+- [x] **24.3** Verify an authorized data query, new-only/context responses, schema
   metadata, and warning/error/status visibility. Confirm a second ungranted entity
   is inaccessible, including through counts, ancestors, and diagnostic summaries.
-- [ ] **24.4** Verify revocation/password-change behavior and service restart with
+  Reviewed the developer's 2026-11-28 chat export against local authorized reads:
+  22 Reddit records (2 posts, 20 comments), record 14's context (11 as ancestor),
+  two successful Reddit attempts, and two coverage warnings matched. No Facebook
+  content was disclosed. ChatGPT inferred an extra parent relationship and the
+  developer corrected it; stored relationships were correct. Raw tool arguments
+  are absent from the export. The developer subsequently supplied ChatGPT's
+  targeted query of known Facebook IDs 1 and 2 in new_in_context mode: zero
+  matches, zero context records, and no disclosed existence or parent relationship.
+  Together with the ordinary queries, this confirms real-client scoped access.
+- [x] **24.4** Verify revocation/password-change behavior and service restart with
   test accounts, avoiding disruption of the developer's ordinary account.
-- [ ] **24.5** Record sanitized integration evidence and any client constraints;
+  Developer confirmed revoke/grant/password-change behavior on 2026-11-28.
+  Supplied logs show a records-tool entity denial, subsequent queries, credential
+  rejection (401), then fresh authorization (302), token exchange (200), and
+  successful MCP requests. Developer confirmed retained-login reads after the
+  2026-11-28 09:20:43 server restart; the new process logged MCP POST 200 without
+  a fresh authorization/token exchange.
+- [x] **24.5** Record sanitized integration evidence and any client constraints;
   fix actual discovery, registration, redirect, or token issues and retest.
-- [ ] **24.G** Gate: the real ChatGPT OAuth/MCP flow works and the developer confirms
+  Developer reached consent after DCR. Form submission exposed `no-referrer`
+  producing a null Origin, rejected at the boundary. Changed to `strict-origin`
+  and verified headless browser consent/callback/code exchange with simulated
+  HTTPS ingress. Added safe HTTP status and boundary-rejection logs, including
+  CLI `--debug` coverage. Thirteen HTTP/config tests and the browser test passed;
+  ordinary-language query evidence is recorded under 24.3.
+  A subsequent Vivaldi submission issued 302 but its callback was blocked by
+  `form-action 'self'`. Reproduced in Chromium and permitted the validated
+  registered callback origin in the consent policy. All 15 MCP tests passed,
+  including real headless Chromium and Camoufox consent/code-exchange checks;
+  developer subsequently confirmed the ChatGPT connection, token exchange, and
+  successful MCP HTTP responses. One unidentified unmatched GET returned 404;
+  the supplied log does not reveal its path. No blocking client issue remains.
+- [x] **24.G** Gate: the real ChatGPT OAuth/MCP flow works and the developer confirms
   the intended access. An unavailable client, endpoint, or required human action
   leaves this gate pending; a mock client cannot satisfy it.
+  Passed 2026-11-28: developer-confirmed ChatGPT/Vivaldi OAuth, ordinary-language
+  queries, scoped diagnostics, Facebook entity/ID isolation, revoke/regrant,
+  password invalidation and reauthentication, and retained login after restart.
 
 ## 25. Complete documentation, quality checks, and acceptance reconciliation
 

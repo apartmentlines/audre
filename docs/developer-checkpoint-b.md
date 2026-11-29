@@ -1,18 +1,23 @@
 # Developer checkpoint B: small collection and source comparison
 
-Steps 15–20 are implemented and verified through controlled fixtures. Checkpoint
-21 remains open until the developer confirms representative real collected
-content and the repeated live run has been checked. The checklist requires this
-confirmation before OAuth/MCP implementation proceeds.
+Checkpoint 21 is complete: the developer confirmed representative real collected
+content, and the repeated live run was checked through the query service and
+stored diagnostics. The evidence and coverage limits are recorded below.
 
-The development setup uses the existing `default` profile and its saved Facebook
+This page records the completed checkpoint 21 sample. Current collection settings,
+full-run acceptance and developer reviews are in
+[Discussion collection](collection.md) and the
+[retrieval enhancement checklist](../data-retrieval-implementation-checklist.md).
+The commands below describe that checkpoint, not a request for another live run.
+
+The checkpoint used the existing `default` profile and its saved Facebook
 and Reddit sessions from checkpoint A. Its schema is migrated and the selected
 configuration passes `audre validate`. The approved targets are:
 
 - https://www.facebook.com/groups/9111508275567242/
 - https://www.reddit.com/r/PropertyManagement/
 
-Each plan is limited to one post, ten comments/replies combined, zero feed
+Each checkpoint plan was limited to one post, ten comments/replies combined, zero feed
 scrolls and at most two expansion actions. A single older-thread revisit is
 allowed within the same post budget. Initial lookback is seven days with a
 24-hour timestamp overlap. The run stays sequential, human-paced and headless.
@@ -24,8 +29,8 @@ thread coverage.
 From the repository root, run:
 
 ```text
-.venv/bin/audre run default --config-dir .audre-dev/config --non-interactive
-.venv/bin/python .audre-dev/review_collection.py
+audre run default --config-dir .audre-dev/config --non-interactive
+python .audre-dev/review_collection.py
 ```
 
 The first command runs both small plans using the saved sessions and reports the
@@ -72,5 +77,28 @@ unattended run reuses the saved cookie and leaves the record unchanged. Warnings
 remain in audit history. The developer's browser data is not used by these tests.
 
 The review helper was tested against controlled committed records, checked for
-private permissions, and rendered in headless Camoufox. Live semantic comparison
-and live repeated-run evidence remain pending.
+private permissions, and rendered in headless Camoufox.
+
+The developer completed run `fd5dbbdb-2c8f-4d30-b110-26dac8519d67` and confirmed
+the review looked correct: Facebook inserted 10 records and Reddit inserted 11.
+The Reddit sample contains one post and ten top-level comments. Its diagnostics
+report 50 observed comments unselected and zero expansions. The selector emits
+top-level comments before their replies, so the ten-comment cap can exclude all
+nested replies even when they are loaded. This sample does not establish live
+developer verification of Reddit nested-reply relationships.
+
+The developer repeated the small profile in run
+`112625b7-73dd-43bd-999a-e8ed42a3e018`. Both plans succeeded without an
+authentication-recovery event. `RecordQueries` confirms Facebook retained the
+same ten record IDs (one post, six comments, three replies), all unchanged.
+Reddit selected thread `t3_1xrigpd`, distinct from the first run's `t3_1y0uk3h`,
+and inserted one post and ten comments with no shared record IDs. The selected
+post is older, consistent with the configured older-thread allowance; inserted
+means new to this database, not necessarily newly posted on the website.
+The database then contained ten Facebook records and 22 Reddit records, with no
+duplicate source identities.
+
+These runs verify Facebook recollection deduplication, distinct Reddit inserts,
+and reusable authenticated access. They did not exercise live content edits or
+Reddit recollection deduplication; those paths retain controlled test coverage.
+No incorrect mappings or recovery behavior were identified in this checkpoint.

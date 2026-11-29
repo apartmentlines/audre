@@ -14,10 +14,6 @@ output_schema = "collected_records"
 inputs = { targets = "$plan.targets", entity = "reddit_subreddits" }
 
 [steps.settings]
-initial_lookback_days = 7
+historical_backstop_days = 3
 timestamp_overlap_hours = 24
-max_posts_per_target = 20
-max_comments_per_post = 50
-max_scrolls_per_target = 5
-max_expansions_per_post = 20
-revisit_older_posts = 5
+collection_timeout_seconds = 3600

@@ -1,0 +1,155 @@
+:root {
+  color-scheme: light dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #192c28;
+  background: #f2f5f2;
+  --surface: #ffffff;
+  --text: #192c28;
+  --muted: #5d6d67;
+  --border: #d6e0da;
+  --accent: #22634e;
+  --accent-hover: #184d3c;
+  --tint: #f0f6f2;
+  --input: #ffffff;
+  --error-bg: #fff0ed;
+  --error-text: #9b3022;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+  background: radial-gradient(ellipse at 50% 0%, #deebe2 0%, transparent 65%);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.authorization { width: 100%; max-width: 480px; }
+.brand {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 26px;
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: 0.18em;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #22634e;
+  color: #fff;
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.06em;
+  padding-bottom: 5px;
+}
+.card {
+  padding: 36px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: 0 20px 60px -30px #16372c35, 0 2px 8px #16372c06;
+}
+.eyebrow {
+  margin: 0 0 10px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+h1 { margin: 0; font-size: 29px; line-height: 1.2; letter-spacing: -0.035em; }
+.intro { margin: 12px 0 24px; color: var(--muted); overflow-wrap: anywhere; }
+.intro strong { color: var(--text); font-weight: 650; }
+.permissions {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--tint);
+}
+.permission-icon { color: var(--accent); font-size: 18px; font-weight: 700; }
+.permissions h2 { margin: 0 0 4px; font-size: 14px; font-weight: 700; }
+.permissions p { margin: 0; color: var(--muted); font-size: 13px; }
+.permissions .permission-detail { margin-top: 8px; font-size: 12px; }
+.form-intro { margin: 26px 0 20px; color: var(--muted); font-size: 13px; }
+.field { margin-bottom: 18px; }
+label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 650; }
+input {
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+input:hover { border-color: var(--muted); }
+input:focus-visible, button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+button {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 11px 14px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.primary { margin-top: 24px; background: var(--accent); color: var(--surface); }
+.primary:hover { background: var(--accent-hover); }
+.primary span { margin-left: 8px; }
+.secondary { margin-top: 8px; background: transparent; color: var(--muted); }
+.secondary:hover { background: var(--tint); color: var(--text); }
+.error {
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 13px;
+}
+.footer { margin: 20px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+
+@media (max-width: 420px) {
+  body { padding: 24px 16px; }
+  .card { padding: 26px 22px; border-radius: 18px; }
+  h1 { font-size: 27px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    background: #101b18;
+    color: #e9f1ec;
+    --surface: #182620;
+    --text: #e9f1ec;
+    --muted: #acbdb3;
+    --border: #35493e;
+    --accent: #a1d8b9;
+    --accent-hover: #bce8cf;
+    --tint: #1f3128;
+    --input: #132019;
+    --error-bg: #3b231f;
+    --error-text: #ffb6a8;
+  }
+  body { background: radial-gradient(ellipse at 50% 0%, #263d30 0%, transparent 65%); }
+}

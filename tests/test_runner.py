@@ -22,7 +22,18 @@ from audre.config.paths import PathResolver
 from audre.config.settings import BrowserSettings
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
-from audre.domain.contracts import CollectedRecord, JsonObject, Outcome, Profile, TrackingWindow
+from audre.domain.contracts import CollectedRecord, Entity, JsonObject, Outcome, Profile
+from audre.domain.retrieval import (
+    ActivityCompletion,
+    CollectionCompletion,
+    CollectionScope,
+    FacebookRetrievalSettings,
+    FeedCompletion,
+    FeedObservation,
+    FeedTracking,
+    RedditRetrievalSettings,
+    TargetCollection,
+)
 from audre.domain.errors import (
     AudreError,
     AuthenticationRequired,
@@ -33,13 +44,15 @@ from audre.domain.interfaces import BrowserOperations, Site, StepContext
 from audre.domain.registry import Registry
 from audre.plans.runner import RunService
 from audre.plans.steps import CollectSiteStep, RegisteredStep, StepLibrary
-from audre.sites.collection import CollectionBounds
+from audre.sites.facebook_data import FacebookTarget
+from audre.sites.reddit_data import RedditTarget
 from audre.storage.database import Database
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.publication import PublicationContext, Publisher
 from audre.storage.tables import (
     AttemptRow,
     EventRow,
+    FeedTrackingRow,
     PublicationRow,
     RecordRow,
     RunRow,
@@ -90,12 +103,17 @@ class ControlledSite:
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self.collection_settings = (
+            FacebookRetrievalSettings if name == "facebook" else RedditRetrievalSettings
+        )
         self.login_url = f"https://{name}.example/login"
         self.mode = "success"
         self.calls = 0
         self.credentials_attempted = 0
         self.threads: list[int] = []
-        self.windows: list[TrackingWindow] = []
+        self.windows: list[FeedTracking] = []
+        self.boundaries: list[datetime] = []
+        self.budgets: list[int] = []
         self.temporaries: list[Path] = []
         self.records: list[CollectedRecord] = []
         self.barrier: Barrier | None = None
@@ -103,7 +121,7 @@ class ControlledSite:
         self.posted = datetime.now(UTC) - timedelta(days=1)
 
     def canonical_target(self, target: str) -> str:
-        return target.lower().rstrip("/")
+        return FacebookTarget(target).url if self.name == "facebook" else RedditTarget(target).url
 
     def open_login(self, browser: BrowserOperations) -> None:
         browser.navigate(self.login_url)
@@ -116,15 +134,28 @@ class ControlledSite:
         return False
 
     def collect(
-        self, target: str, settings: JsonObject, context: StepContext
-    ) -> list[CollectedRecord]:
+        self, target: str, entity: Entity, settings: JsonObject, context: StepContext
+    ) -> TargetCollection:
         context.check()
         self.calls += 1
         self.threads.append(get_ident())
         self.temporaries.append(context.temporary_directory)
         assert context.temporary_directory.is_dir()
+        resolved = self.canonical_target(target)
+        scope = CollectionScope(
+            entity=entity.name,
+            site="facebook" if self.name == "facebook" else "reddit",
+            target=resolved,
+        )
+        options = self.collection_settings.model_validate(settings)
         self.windows.append(
-            context.tracking.get((str(settings["entity"]), target), TrackingWindow())
+            context.tracking.get((entity.name, self.name, resolved), {}).get(
+                "posts", FeedTracking()
+            )
+        )
+        self.boundaries.append(context.collection_attempt.run_start)
+        self.budgets.append(
+            id(context.collection_attempt.target(scope, options.collection_timeout_seconds))
         )
         if self.barrier:
             self.barrier.wait(timeout=10)
@@ -137,9 +168,12 @@ class ControlledSite:
             context.check()
         if self.mode == "auth" and not self.authenticated(context.browsers[self.name]):
             raise AuthenticationRequired("Controlled login required")
-        entity = context.entities[str(settings["entity"])]
-        resolved = self.canonical_target(target)
-        payload: JsonObject = {"id": "one", "kind": "post", "content": "Controlled post"}
+        payload: JsonObject = {
+            "id": "one",
+            "node_type": "post",
+            "kind": "post",
+            "content": "Controlled post",
+        }
         record = CollectedRecord(
             entity=entity.name,
             source_identity=context.identities.resolve(entity, payload, resolved),
@@ -147,6 +181,7 @@ class ControlledSite:
             source_url=f"{resolved}/post/one",
             source_posted_at=self.posted,
             retrieved_at=datetime.now(UTC),
+            schema_version=entity.schema_version,
             payload=payload,
         )
         self.records = [record]
@@ -156,7 +191,40 @@ class ControlledSite:
                     update={"source_identity": '["bad"]', "source_parent_identity": "missing"}
                 )
             )
-        return self.records
+        cutoff = context.collection_attempt.run_start - timedelta(
+            days=options.historical_backstop_days
+        )
+        second = (
+            ActivityCompletion(
+                requested_posts=options.recent_activity_posts,
+                reason="feed_exhausted",
+                source_identities=[record.source_identity],
+            )
+            if isinstance(options, FacebookRetrievalSettings)
+            else FeedCompletion(pass_name="comments", cutoff=cutoff, reason="feed_exhausted")
+        )
+        return TargetCollection(
+            records=self.records,
+            completion=CollectionCompletion(
+                scope=scope,
+                requested_target=target,
+                source_target_id=resolved.rstrip("/").rsplit("/", 1)[-1],
+                run_start=context.collection_attempt.run_start,
+                passes=[
+                    FeedCompletion(
+                        pass_name="posts",
+                        cutoff=cutoff,
+                        reason="feed_exhausted",
+                        observations=[
+                            FeedObservation(
+                                source_identity=record.source_identity, created_at=self.posted
+                            )
+                        ],
+                    ),
+                    second,
+                ],
+            ),
+        )
 
 
 class RunnerFixture:
@@ -176,7 +244,12 @@ class RunnerFixture:
             path = self.setup.paths.config_dir / "plans" / f"collect_{name}.toml"
             path.write_text(
                 path.read_text().replace(
-                    "targets = []", f'targets = ["https://{name}.example/GROUP/"]'
+                    "targets = []",
+                    (
+                        'targets = ["https://www.facebook.com/groups/123/"]'
+                        if name == "facebook"
+                        else 'targets = ["https://www.reddit.com/r/GROUP/"]'
+                    ),
                 )
             )
         self.library = StepLibrary.builtins(self.registry)
@@ -202,7 +275,13 @@ class RunnerFixture:
         )
 
     def count(
-        self, table: type[RecordRow] | type[PublicationRow] | type[TargetResolutionRow]
+        self,
+        table: (
+            type[RecordRow]
+            | type[PublicationRow]
+            | type[TargetResolutionRow]
+            | type[FeedTrackingRow]
+        ),
     ) -> int:
         with self.database.read() as session:
             return session.scalar(select(func.count()).select_from(table)) or 0
@@ -229,8 +308,11 @@ def test_sequential_publication_tracking_aliases_and_fresh_replays(runner: Runne
     assert [item.publication.unchanged for item in second.attempts if item.publication] == [1, 1]
     assert runner.count(RecordRow) == 2 and runner.count(TargetResolutionRow) == 2
     for site in runner.sites.values():
-        assert site.windows[0].since is None and site.windows[1].since == site.posted
-        assert site.windows[1].revisit_urls == [site.records[0].source_url]
+        assert (
+            site.windows[0].newest_timestamp is None
+            and site.windows[1].newest_timestamp == site.posted
+        )
+        assert site.windows[1].last_completed_run == site.boundaries[0]
         assert len(set(site.temporaries)) == 2 and all(
             not path.exists() for path in site.temporaries
         )
@@ -291,6 +373,8 @@ def test_safe_retry_discards_temporary_state_and_records_required_wait(
     assert result.run.outcome == Outcome.SUCCEEDED
     site = runner.sites["facebook"]
     assert site.calls == 2 and len(set(site.temporaries)) == 2
+    assert len(set(site.boundaries)) == len(set(site.budgets)) == 1
+    assert site.windows[0] == site.windows[1]
     retry = next(event for event in runner.events() if event.operation == "attempt.retry")
     assert retry.retry_number == 1 and retry.next_retry_at is not None
     assert (retry.next_retry_at - retry.occurred_at).total_seconds() > 0
@@ -300,7 +384,7 @@ def test_safe_retry_discards_temporary_state_and_records_required_wait(
 def test_unsafe_operations_are_not_replayed(runner: RunnerFixture) -> None:
     operation = CollectSiteStep(runner.sites["facebook"])
     runner.library.steps.register(
-        "unsafe", RegisteredStep(operation, settings_type=CollectionBounds)
+        "unsafe", RegisteredStep(operation, settings_type=FacebookRetrievalSettings)
     )
     path = runner.setup.paths.config_dir / "plans" / "collect_facebook.toml"
     path.write_text(
@@ -344,7 +428,7 @@ def test_cancellation_discards_results_and_stops_pending_plans(runner: RunnerFix
 def test_selected_validation_and_profile_ownership_precede_all_work(runner: RunnerFixture) -> None:
     path = runner.setup.paths.config_dir / "plans" / "collect_reddit.toml"
     path.write_text(
-        path.read_text().replace('targets = ["https://reddit.example/GROUP/"]', "targets = []")
+        path.read_text().replace('targets = ["https://www.reddit.com/r/GROUP/"]', "targets = []")
     )
     with pytest.raises(ConfigurationError, match="target"):
         runner.service.run("default")
@@ -448,11 +532,15 @@ def test_no_tracking_transaction_survives_into_collection(
     original = ControlledSite.collect
 
     def checked(
-        site: ControlledSite, target: str, settings: JsonObject, context: StepContext
-    ) -> list[CollectedRecord]:
+        site: ControlledSite,
+        target: str,
+        entity: Entity,
+        settings: JsonObject,
+        context: StepContext,
+    ) -> TargetCollection:
         pool = runner.database.engine.pool
         assert isinstance(pool, QueuePool) and pool.checkedout() == 0
-        return original(site, target, settings, context)
+        return original(site, target, entity, settings, context)
 
     monkeypatch.setattr(ControlledSite, "collect", checked)
     assert runner.service.run("default").run.outcome == Outcome.SUCCEEDED

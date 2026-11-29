@@ -1,0 +1,242 @@
+"""Provide paced page operations within one worker-owned authenticated browser context."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+import math
+from typing import TYPE_CHECKING
+
+from playwright.sync_api import Error as BrowserError, Page, Response
+from pydantic import JsonValue, TypeAdapter
+
+from audre.browser.pacing import PacingPolicy
+from audre.browser.responses import ResponseBuffer
+from audre.browser.traffic import BrowserTraffic
+from audre.domain.errors import AudreError, ErrorCategory, RateLimitInterrupted
+
+if TYPE_CHECKING:
+    from audre.browser.session import BrowserWorker
+
+
+class BrowserPage:
+    """Retain one page without granting independent profile or browser ownership."""
+
+    def __init__(
+        self, worker: BrowserWorker, pacing: PacingPolicy, page: Page | None = None
+    ) -> None:
+        self.worker = worker
+        self.pacing = pacing
+        self._page = page
+        self.traffic: BrowserTraffic | None = None
+
+    def recover_read[T](self, operation: Callable[[], T]) -> T:
+        """Replay only a caller-defined read unit after trusted browser rate-limit evidence."""
+        while True:
+            try:
+                return self._call(operation)
+            except RateLimitInterrupted:
+                if self.traffic is None:
+                    raise
+                self.traffic.recover()
+
+    def _call[T](self, operation: Callable[[], T]) -> T:
+        """Prefer observed throttling over secondary browser errors caused by quiescence."""
+        if self.traffic is not None:
+            self.traffic.check()
+        try:
+            result = operation()
+        except Exception:
+            if self.traffic is not None:
+                self.traffic.check()
+            raise
+        if self.traffic is not None:
+            self.traffic.check()
+        return result
+
+    @contextmanager
+    def new_page(self) -> Iterator[BrowserPage]:
+        """Keep a secondary page under the same session, pacing and worker lifetime.
+
+        :return: A page facade sharing authenticated context and cancellation.
+        :raises AudreError: If the worker or containing browser is unavailable.
+        """
+        context = self._owned_page().context
+        self.pacing.action("new page")
+        page = context.new_page()
+        child = BrowserPage(self.worker, self.pacing, page)
+        child.traffic = self.traffic
+        try:
+            yield child
+        finally:
+            self.worker.check_owner()
+            try:
+                if not page.is_closed():
+                    page.close()
+            finally:
+                child._page = None
+
+    def _owned_page(self) -> Page:
+        """Check thread ownership and cancellation before every browser operation."""
+        self.worker.check_owner()
+        self.pacing.check()
+        if self._page is None:
+            raise AudreError("Browser session is closed")
+        if self.traffic is not None:
+            self.traffic.active_page = self._page
+        return self._page
+
+    @property
+    def url(self) -> str:
+        """Return the current page location without exposing a Playwright page."""
+        return self._owned_page().url
+
+    def navigate(self, url: str) -> None:
+        """Navigate with real readiness waits and an optional review pause."""
+        self.recover_read(lambda: self._navigate(url))
+
+    def _navigate(self, url: str) -> None:
+        """Retry the same navigation without unwinding the collector's pending work."""
+        page = self._owned_page()
+        self.pacing.action("navigate")
+        navigation_failure: AudreError | None = None
+
+        def observe(response: Response) -> None:
+            """Retain main-frame HTTP failure evidence even if navigation throws."""
+            nonlocal navigation_failure
+            if response.request.is_navigation_request() and response.frame == page.main_frame:
+                navigation_failure = ResponseBuffer.http_failure(response)
+
+        page.on("response", observe)
+        try:
+            response = page.goto(url, wait_until="domcontentloaded")
+        except BrowserError as exc:
+            if navigation_failure is not None:
+                raise navigation_failure from exc
+            code = str(exc).partition("\n")[0].removeprefix("Page.goto: ").partition(" ")[0]
+            if code in {
+                "NS_ERROR_NET_EMPTY_RESPONSE",
+                "NS_ERROR_NET_RESET",
+                "NS_ERROR_NET_TIMEOUT",
+            }:
+                raise AudreError(
+                    f"Browser navigation transport failed: {code}", ErrorCategory.TRANSIENT
+                ) from exc
+            raise
+        finally:
+            page.remove_listener("response", observe)
+        if response is not None and (failure := ResponseBuffer.http_failure(response)):
+            raise failure
+        if self.traffic is not None:
+            self.traffic.check()
+            self.traffic.succeeded()
+        self.pacing.review()
+
+    def click(self, selector: str) -> None:
+        """Use Camoufox cursor humanization and Playwright actionability waits."""
+        page = self._owned_page()
+        self.pacing.action("click")
+        self._call(lambda: page.locator(selector).click())
+
+    def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
+        """Enter text without logging values, including private login inputs."""
+        page = self._owned_page()
+        self.pacing.action("type")
+        locator = page.locator(selector)
+        if paced and self.pacing.mode == "human":
+            self._call(lambda: locator.fill(""))
+            for character in value:
+                self.pacing.check()
+                self._call(lambda: locator.press_sequentially(character))
+                self.pacing.wait("typing interval", 0.04, 0.12)
+        else:
+            self._call(lambda: locator.fill(value))
+
+    def text(self, selector: str) -> str:
+        """Read a visible element after the library's necessary readiness wait."""
+        return self._call(lambda: self._owned_page().locator(selector).inner_text())
+
+    def visible(self, selector: str) -> bool:
+        """Check a site's authentication marker without transferring browser objects."""
+        return self._call(lambda: self._owned_page().locator(selector).first.is_visible())
+
+    def count(self, selector: str) -> int:
+        """Count currently loaded nodes for bounded site-specific traversal."""
+        return self._call(lambda: self._owned_page().locator(selector).count())
+
+    def attribute(self, selector: str, name: str) -> str | None:
+        """Read a source attribute through the owning worker."""
+        return self._call(lambda: self._owned_page().locator(selector).get_attribute(name))
+
+    def wait_visible(self, selector: str, timeout_ms: float = 15_000) -> None:
+        """Keep correctness waits active even in fast mode."""
+        self._call(
+            lambda: self._owned_page()
+            .locator(selector)
+            .first.wait_for(state="visible", timeout=timeout_ms)
+        )
+
+    def scroll(self, distance: int) -> None:
+        """Use bounded variable wheel increments in human mode, one wheel input in fast mode."""
+        page = self._owned_page()
+        self.pacing.action("scroll")
+        remaining = abs(distance)
+        direction = 1 if distance >= 0 else -1
+        while remaining:
+            self.pacing.check()
+            amount = (
+                min(remaining, self.pacing.random.randint(160, 360))
+                if self.pacing.mode == "human"
+                else remaining
+            )
+            self._call(lambda: page.mouse.wheel(0, direction * amount))
+            remaining -= amount
+            if remaining:
+                self.pacing.wait("scroll interval", 0.15, 0.4)
+
+    def evaluate(self, expression: str, *, timeout_ms: float = 15_000) -> JsonValue:
+        """Read through the rate-limit guard without replaying arbitrary JavaScript."""
+        return self._call(lambda: self._evaluate(expression, timeout_ms=timeout_ms))
+
+    def _evaluate(self, expression: str, *, timeout_ms: float) -> JsonValue:
+        """Evaluate internal extraction code under a finite browser-side operation timeout."""
+        if not math.isfinite(timeout_ms) or timeout_ms <= 0:
+            raise ValueError("Browser extraction timeout must be positive and finite")
+        handle = self._owned_page().wait_for_function(
+            "async () => { const expression = (" + expression + "); "
+            "const value = await (typeof expression === 'function' ? expression() : expression); "
+            "return {value}; }",
+            timeout=timeout_ms,
+        )
+        try:
+            result = handle.json_value()
+            if not isinstance(result, dict):
+                raise AudreError("Browser extraction returned an invalid result")
+            return TypeAdapter(JsonValue).validate_python(result.get("value"))
+        finally:
+            handle.dispose()
+
+    def wait_until(self, expression: str, timeout_ms: float = 15_000) -> None:
+        """Wait for a source readiness condition while dispatching browser response events."""
+        handle = self._call(
+            lambda: self._owned_page().wait_for_function(expression, timeout=timeout_ms)
+        )
+        handle.dispose()
+
+    @contextmanager
+    def capture_responses(
+        self, endpoint: str, *, max_bytes: int = 16_777_216
+    ) -> Iterator[ResponseBuffer]:
+        """Observe one endpoint during owned browser actions; never issue independent requests."""
+        page = self._owned_page()
+        buffer = ResponseBuffer(endpoint, self.worker.check_owner, max_bytes=max_bytes)
+        if self.traffic is not None:
+            self.traffic.buffers.append(buffer)
+        page.on("response", buffer.receive)
+        try:
+            yield buffer
+        finally:
+            page.remove_listener("response", buffer.receive)
+            buffer.clear()
+            if self.traffic is not None:
+                self.traffic.buffers.remove(buffer)

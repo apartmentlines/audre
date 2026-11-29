@@ -23,9 +23,11 @@ from audre.domain.contracts import (
     TargetResolution,
 )
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
+from audre.domain.retrieval import CollectionCompletion, TargetCollection
 from audre.storage.catalog import EntityCatalog
 from audre.storage.database import Database
 from audre.storage.locks import Ownership
+from audre.storage.tracking import CollectionTracking
 from audre.storage.tables import (
     PublicationRow,
     RecordObservationRow,
@@ -63,6 +65,9 @@ class Publisher:
         "source_posted_at",
         "source_modified_at",
         "source_parent_identity",
+        "source_root_identity",
+        "parent_unavailable_reason",
+        "parent_verified_at",
     )
 
     def __init__(self, database: Database, identities: IdentityResolver | None = None) -> None:
@@ -80,6 +85,7 @@ class Publisher:
         cancellation: Cancellation | None = None,
         lock_timeout: float = 30,
         targets: Sequence[TargetResolution] = (),
+        collections: Sequence[CollectionCompletion] = (),
     ) -> PublicationResult:
         """Atomically publish records, versions, identities and observation provenance.
 
@@ -88,10 +94,26 @@ class Publisher:
         """
         observed = [record.model_copy(deep=True) for record in records]
         definitions = {name: entity.model_copy(deep=True) for name, entity in entities.items()}
+        completions = [
+            CollectionCompletion.model_validate(item.model_dump()) for item in collections
+        ]
         if any(name != entity.name for name, entity in definitions.items()):
             raise ConfigurationError("Entity mapping keys must match their declared names")
         if any(record.entity not in definitions for record in observed):
             raise ConfigurationError("Collected record refers to an undeclared entity")
+        collection_scopes: set[tuple[str, str]] = set()
+        for completion in completions:
+            scope = completion.scope
+            key = scope.entity, scope.target
+            if scope.entity not in definitions:
+                raise ConfigurationError("Collection completion refers to an undeclared entity")
+            if key in collection_scopes:
+                raise ConfigurationError("Duplicate target completion in one publication")
+            collection_scopes.add(key)
+            TargetCollection(
+                records=[record for record in observed if (record.entity, record.target) == key],
+                completion=completion,
+            )
         seen: set[tuple[str, str]] = set()
         for record in observed:
             key = (record.entity, record.source_identity)
@@ -116,7 +138,25 @@ class Publisher:
                 for record in observed:
                     self._check_cancelled(cancellation)
                     self._reconcile(session, record, definitions[record.entity], result, now)
-                self._targets(session, targets, observed, result.publication_id)
+                self._resolve_available_parents(session, definitions, result, now)
+                resolutions = [
+                    TargetResolution(
+                        entity=item.scope.entity,
+                        requested=item.requested_target,
+                        resolved=item.scope.target,
+                    )
+                    for item in completions
+                ]
+                self._targets(
+                    session,
+                    [*targets, *resolutions],
+                    observed,
+                    result.publication_id,
+                    collection_scopes,
+                )
+                CollectionTracking(self.database).reconcile(
+                    session, completions, result.publication_id
+                )
                 self._check_cancelled(cancellation)
             return result
 
@@ -126,9 +166,10 @@ class Publisher:
         targets: Sequence[TargetResolution],
         records: Sequence[CollectedRecord],
         publication_id: int,
+        verified_targets: set[tuple[str, str]],
     ) -> None:
         """Publish only aliases supported by this batch, atomically with their records."""
-        observed = {(record.entity, record.target) for record in records}
+        observed = {(record.entity, record.target) for record in records} | verified_targets
         seen: dict[tuple[str, str], str] = {}
         for target in targets:
             if (target.entity, target.resolved) not in observed:
@@ -202,7 +243,36 @@ class Publisher:
                 if existing is None or "source_parent_identity" in record.model_fields_set
                 else existing.source_parent_identity
             )
-            parent = self._parent(session, entity.name, parent_identity, existing)
+            relationship = {
+                field: (
+                    getattr(record, field)
+                    if existing is None or field in record.model_fields_set
+                    else getattr(existing, field)
+                )
+                for field in (
+                    "source_root_identity",
+                    "parent_unavailable_reason",
+                    "parent_verified_at",
+                )
+            }
+            record = CollectedRecord.model_validate(
+                record.model_dump(exclude_unset=True)
+                | relationship
+                | {"source_parent_identity": parent_identity}
+            )
+            parent = self._parent(
+                session,
+                entity.name,
+                parent_identity,
+                existing,
+                target=record.target,
+                allow_unavailable=record.parent_unavailable_reason is not None,
+                root_identity=record.source_root_identity,
+            )
+            if parent is not None:
+                record = record.model_copy(
+                    update={"parent_unavailable_reason": None, "parent_verified_at": None}
+                )
             if existing is None:
                 stored = self._insert(session, record, payload, parent, result.publication_id, now)
                 result.inserted += 1
@@ -225,26 +295,115 @@ class Publisher:
         result.record_ids.append(stored.id)
 
     def _parent(
-        self, session: Session, entity: str, identity: str | None, existing: RecordRow | None
+        self,
+        session: Session,
+        entity: str,
+        identity: str | None,
+        existing: RecordRow | None,
+        *,
+        target: str,
+        allow_unavailable: bool = False,
+        root_identity: str | None = None,
     ) -> RecordRow | None:
         """Require a published or earlier-in-attempt parent and reject ancestor cycles."""
         if identity is None:
             return None
         parent = self._find(session, entity, identity)
         if parent is None:
+            if allow_unavailable:
+                return None
             raise AudreError("Parent must be in this entity and published or collected earlier")
+        if parent.target != target:
+            raise AudreError("Record parent belongs to a different target")
         visited = {existing.id} if existing is not None else set()
         current: RecordRow | None = parent
         while current is not None:
             if current.id in visited:
                 raise AudreError("Record parent cycle or self-link")
             visited.add(current.id)
+            if root_identity is not None:
+                if (
+                    current.source_parent_identity is None
+                    and current.source_identity != root_identity
+                ):
+                    raise AudreError("Record root contradicts its ancestor chain")
+                if (
+                    current.source_root_identity is not None
+                    and current.source_root_identity != root_identity
+                ):
+                    raise AudreError("Record root contradicts its parent root")
             current = (
                 session.get(RecordRow, current.parent_id) if current.parent_id is not None else None
             )
             if current is not None and current.entity != entity:
                 raise AudreError("Cross-entity record parent")
         return parent
+
+    def _resolve_available_parents(
+        self,
+        session: Session,
+        entities: Mapping[str, Entity],
+        result: PublicationResult,
+        now: datetime,
+    ) -> None:
+        """Link confirmed unavailable ancestors when they arrive, within this publication."""
+        pending = list(
+            session.scalars(
+                select(RecordRow).where(
+                    RecordRow.entity.in_(entities),
+                    RecordRow.parent_id.is_(None),
+                    RecordRow.source_parent_identity.is_not(None),
+                    RecordRow.parent_unavailable_reason.is_not(None),
+                )
+            )
+        )
+        for row in pending:
+            parent = self._parent(
+                session,
+                row.entity,
+                row.source_parent_identity,
+                row,
+                target=row.target,
+                allow_unavailable=True,
+                root_identity=row.source_root_identity,
+            )
+            if parent is None:
+                continue
+            observed = CollectedRecord(
+                entity=row.entity,
+                source_identity=row.source_identity,
+                source_parent_identity=row.source_parent_identity,
+                source_root_identity=row.source_root_identity,
+                parent_unavailable_reason=None,
+                parent_verified_at=None,
+                target=row.target,
+                retrieved_at=row.retrieved_at,
+                schema_version=row.schema_version,
+                payload=row.payload,
+            )
+            self._update(
+                session, row, observed, row.payload, parent, entities[row.entity], result, now
+            )
+            if row.first_publication_id == result.publication_id:
+                result.updated -= 1
+            observation = session.get(RecordObservationRow, (row.id, result.publication_id))
+            if observation is None:
+                session.add(
+                    RecordObservationRow(
+                        record_id=row.id,
+                        publication_id=result.publication_id,
+                        source_posted_at=row.source_posted_at,
+                        first_published_at=row.first_published_at,
+                        content_changed_at=row.content_changed_at,
+                        first_seen=False,
+                        content_changed=True,
+                    )
+                )
+                result.record_ids.append(row.id)
+            else:
+                observation.content_changed = True
+                observation.content_changed_at = row.content_changed_at
+            session.flush()
 
     def _insert(
         self,
@@ -262,6 +421,9 @@ class Publisher:
             identity_digest=self.digest(record.source_identity),
             parent_id=parent.id if parent else None,
             source_parent_identity=record.source_parent_identity,
+            source_root_identity=record.source_root_identity,
+            parent_unavailable_reason=record.parent_unavailable_reason,
+            parent_verified_at=record.parent_verified_at,
             target=record.target,
             source_url=record.source_url,
             source_posted_at=record.source_posted_at,
@@ -334,6 +496,11 @@ class Publisher:
             "payload": row.payload,
             "parent_id": row.parent_id,
             "source_parent_identity": row.source_parent_identity,
+            "source_root_identity": row.source_root_identity,
+            "parent_unavailable_reason": row.parent_unavailable_reason,
+            "parent_verified_at": (
+                row.parent_verified_at.isoformat() if row.parent_verified_at else None
+            ),
             "target": row.target,
             "source_url": row.source_url,
             "source_posted_at": row.source_posted_at.isoformat() if row.source_posted_at else None,

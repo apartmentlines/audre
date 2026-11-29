@@ -18,7 +18,6 @@ from audre.domain.contracts import (
     Plan,
     RunId,
     StepDefinition,
-    TrackingWindow,
 )
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.domain.interfaces import (
@@ -26,9 +25,12 @@ from audre.domain.interfaces import (
     EventSink,
     ModelExecutor,
     IdentityResolution,
+    CommittedHistory,
 )
 from audre.domain.models import ModelRequest, ModelResult
 from audre.models.service import ModelService
+from audre.domain.retrieval import FeedTracking
+from audre.sites.traversal import CollectionAttempt
 
 
 class ScopedEvents:
@@ -113,7 +115,13 @@ class ExecutionContext:
     diagnostics: EventSink
     identities: IdentityResolution = field(default_factory=IdentityResolver)
     configuration: Mapping[str, JsonObject] = field(default_factory=dict)
-    tracking: Mapping[tuple[str, str], TrackingWindow] = field(default_factory=dict)
+    tracking: Mapping[tuple[str, str, str], Mapping[str, FeedTracking]] = field(
+        default_factory=dict
+    )
+    history: CommittedHistory | None = None
+    collection_attempt: CollectionAttempt = field(
+        default_factory=lambda: CollectionAttempt(datetime.now(UTC))
+    )
     owner: int = field(default_factory=get_ident)
 
     def step(
@@ -137,6 +145,8 @@ class ExecutionContext:
             cancellation=self.cancellation,
             configuration=self.configuration,
             tracking=self.tracking,
+            history=self.history,
+            collection_attempt=self.collection_attempt,
             owner=self.owner,
             definition=definition,
             settings=settings,
@@ -167,7 +177,9 @@ class StepRuntime:
     temporary_directory: Path
     cancellation: Cancellation
     configuration: Mapping[str, JsonObject]
-    tracking: Mapping[tuple[str, str], TrackingWindow]
+    tracking: Mapping[tuple[str, str, str], Mapping[str, FeedTracking]]
+    history: CommittedHistory | None
+    collection_attempt: CollectionAttempt
     model_selection: ModelSelection
     models: ModelExecutor
     diagnostics: EventSink

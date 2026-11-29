@@ -692,6 +692,7 @@ may repeat browsing and paid model calls; it cannot undo external effects.
 | Outcome | Behavior |
 | --- | --- |
 | Transient failure | Retry safe work with exponential backoff and finite limits; honor server retry timing. Log attempts and next retry time. |
+| Browser HTTP 429 | Pause affected site traffic with durable, configurable global/per-site cooldown; resume verified read units without consuming ordinary retries or publishing partial work. Continue until recovery or cancellation. |
 | Retry exhaustion | Fail that plan, discard partial results, retain diagnostics, and continue other plans. |
 | Hard failure | Stop that plan; retain the error/traceback and discard partial results. Do not run dependent steps with invalid/missing outputs. Continue other plans. |
 | Authentication required | Log a warning, attempt available credentials, then use interactive assistance or unattended deferral as specified in section 6. |
@@ -833,8 +834,10 @@ tables remain implementation details.
 | Record ID | AUDRE's internal primary key |
 | Entity ID | Required data owner/namespace and filter; never substituted with an inherited parent entity |
 | Source identity | Source ID or composite identity defined by the entity; unique within that entity, independent of profile |
-| Parent record ID | Nullable reference to the immediate parent in the same entity; SQL NULL for a true root |
+| Parent record ID | Nullable reference to the immediate parent in the same entity; SQL NULL for a true root or an explicitly confirmed unavailable parent |
 | Source parent identity | Source reference used to resolve the internal parent |
+| Source root identity | Separate reference to the discussion root for a child record |
+| Parent availability | Root/resolved/unavailable status, with reason and verification time for confirmed unavailable ancestry |
 | Source-posted time | When the source says the individual item was posted; unknown stays unknown |
 | Source-modified time | Source change time, when available |
 | Retrieved time | When AUDRE observed the content |
@@ -873,14 +876,19 @@ inside entity-specific JSON is not an initial requirement.
 
 ### 7.4 Parent relationships
 
-Collect parents before children. A child's parent must already be published or
-have been collected earlier in the same attempt. Insert parents before children
-within atomic publication and enforce valid references.
+Collect accessible parents before children. A child's parent must already be
+published or have been collected earlier in the same attempt, unless explicit
+source evidence establishes the unavailable relationship described below. Insert
+parents before children within atomic publication and enforce valid references.
 
 A reply points to the item it directly answers, not automatically to the root
 post. Source references establish hierarchy; timestamps establish chronology.
-Reject cross-entity links, cycles, and self-parenting. There is no unresolved
-parent state or deferred parent-resolution workflow.
+Reject cross-entity links, cycles, and self-parenting. If an ancestor is explicitly
+confirmed unavailable, retain its source parent/root identity, reason and dated
+evidence without inventing a record. The child may have a null local parent link;
+query metadata must distinguish it from a true root. Later collection resolves
+that link atomically under publication ownership, preserving revision and
+observation provenance. Unexplained missing parents remain failures.
 
 Later runs may add children to existing parents, regardless of which profile
 collected those parents. Order siblings by source-posted time with a stable
@@ -1011,6 +1019,16 @@ forwards requests to the listener. Audrey does not provision or manage that
 ingress. MCP and OAuth share the configured public base URL; the initial
 deployment contract uses a dedicated origin without a URL path prefix.
 
+For local development, `audre mcp serve --no-auth` (or shell `mcp serve --no-auth`)
+explicitly disables authentication. This mode requires a loopback listener IP,
+rejects non-loopback listeners and non-loopback HTTP Host/Origin headers, and
+does not require `public_base_url`, users, grants, or OAuth setup. It exposes
+the same observation-only tools with trusted local access to all entities and
+local diagnostics, including unscoped events. Do not advertise OAuth endpoints
+in this mode. Print a clear local-development/no-auth startup notice and the
+local MCP URL. The flag applies only to this invocation; authenticated OAuth
+serving remains the default. Do not expose this mode through public ingress.
+
 MCP permits reading published content, record context, diagnostics, and execution
 status. It must not start/cancel/retry plans, control login, edit configuration,
 manage users, toggle modules, or execute model calls. Reads never trigger
@@ -1041,12 +1059,16 @@ Offer two modes:
 | Mode | Response |
 | --- | --- |
 | New records only | Records matching the requested entity/time filters |
-| New records in context | The same matches plus every ancestor up to each root, even if the ancestors predate the cutoff |
+| New records in context | The same matches plus every accessible stored ancestor up to the root or an explicitly unavailable boundary, even if the ancestors predate the cutoff |
 
 Context is the upward parent chain, not all siblings/descendants or historical
 content revisions. All ancestors belong to the same entity as the match.
 Preserve IDs/parent links, label matches separately from context-only records,
 and deduplicate shared ancestors within a response.
+
+Expose confirmed unavailable-parent source references and dated evidence without
+inventing an ancestor body or treating the child as a root. Apply entity
+authorization to these relationships and all returned context/schema metadata.
 
 Paginate matching records with their full context. Older ancestors do not
 advance the new-record cursor or become new matches. Ancestors may repeat
@@ -1072,6 +1094,9 @@ Authentication does not grant all entities automatically. Data queries, schema
 metadata, ancestor expansion, diagnostics, and counts must respect entity
 permissions. Profile names may be diagnostic filters but are not access-control
 boundaries.
+
+These user/grant checks apply to authenticated serving. The explicit loopback-only
+development mode in section 9.1 uses trusted local observation access instead.
 
 For diagnostics involving multiple entities, filter/redact unauthorized detail.
 Derive remote run summaries and counts from the caller's permitted data; a
@@ -1205,14 +1230,17 @@ Example plans:
 Illustrative workflow for either plan:
   Load entity metadata, target configuration, and saved browser session.
   For each target:
-    Read the latest source timestamp from successfully stored target records.
-    Collect new posts, comments, and replies relative to that timestamp.
+    Snapshot independently committed source-feed checkpoints.
+    Calculate inclusive feed windows from overlap and the historical backstop.
+    Complete both mandatory source passes with validated coverage evidence.
+    Collect new posts, comments, replies and required older ancestor context.
     Preserve identity, source dates, and parent-before-child relationships.
     Accumulate temporary results.
   Validate collected values and hierarchy.
   Acquire entity publication ownership.
   Reconcile with current stored records under the entity's tracking policy.
-  On whole-plan success: publish atomically and release ownership.
+  On whole-plan success: publish records and feed checkpoints atomically.
+  Release publication ownership.
   On failure or unattended login deferral: discard partial results.
 
 Plan-design details:

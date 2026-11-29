@@ -97,6 +97,20 @@ def export_parser() -> CommandParser:
     return parser
 
 
+def mcp_parser() -> CommandParser:
+    """Serve observation tools with OAuth or explicit loopback-only development access."""
+    parser = CommandParser(description="Serve read-only MCP independently of collection")
+    subcommands = parser.add_subparsers(dest="operation", required=True)
+    serve = subcommands.add_parser("serve", help="Run the MCP listener in the foreground")
+    serve.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Local development only: require a loopback IP and allow all local read access",
+    )
+    CommonOptions.add(serve)
+    return parser
+
+
 def users_parser() -> CommandParser:
     """Keep passwords off the argument grammar and require explicit automated confirmation."""
     parser = CommandParser(description="Administer local users and entity grants")

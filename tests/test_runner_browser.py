@@ -3,26 +3,31 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from threading import get_ident
 from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import Route
 from sqlalchemy import select
+from mcp.server.mcpserver.exceptions import ToolError
 
 from audre.browser.session import BrowserSession
 from audre.config.credentials import Credentials
 from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
+from audre.config.rate_limits import RateLimitOverride
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import Outcome
+from audre.domain.queries import DiagnosticQuery, RecordQuery
+from audre.mcp.observations import ObservationTools
 from audre.plans.runner import RunService
+from audre.sites.traversal import CollectionAttempt
 from audre.storage.database import Database
-from audre.storage.tables import RecordRow
-from test_facebook_data import story
-from test_reddit_collection import RedditFixture
+from audre.storage.tables import FeedTrackingRow, PublicationRow, RecordRow, TargetResolutionRow
+from audre.users.service import UserService
+from test_facebook_retrieval import FacebookRetrievalFixture
+from test_reddit_retrieval import RedditRetrievalFixture
 
 
 @pytest.mark.browser
@@ -32,24 +37,37 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
     """Preserve source hierarchy and stable identity through full sequential and parallel runs."""
     Initializer().initialize()
     setup = PathResolver().resolve()
-    reddit = RedditFixture()
-    facebook = story()
-    facebook["creation_time"] = int(datetime.now(UTC).timestamp())
+    setup.settings.execution.max_attempts = 1
+    setup.settings.rate_limits.sites["reddit"] = RateLimitOverride(
+        initial_cooldown_seconds=0.1,
+        max_cooldown_seconds=0.2,
+        jitter_fraction=0,
+        server_margin_seconds=0,
+    )
+    reddit = RedditRetrievalFixture()
+    facebook = FacebookRetrievalFixture()
+    monkeypatch.setattr(
+        "audre.plans.runner.CollectionAttempt", lambda instant: CollectionAttempt(reddit.now)
+    )
     owners: dict[str, set[int]] = {}
+    throttle = False
+    throttled = 0
 
     def route_source(route: Route) -> None:
+        nonlocal throttled
         host = urlsplit(route.request.url).hostname
         if host == "www.reddit.com":
+            if (
+                throttle
+                and "/comments/other/" in urlsplit(route.request.url).path
+                and throttled < 2
+            ):
+                throttled += 1
+                route.fulfill(status=429, body="")
+                return
             reddit.route(route)
         elif host == "www.facebook.com":
-            route.fulfill(
-                content_type="text/html",
-                body=(
-                    '<button aria-label="Account">Account</button><main>'
-                    '<div role="feed"><div role="article">Fixture post</div></div>'
-                    f'<script type="application/json">{json.dumps({"data": {"node": facebook}})}</script></main>'
-                ),
-            )
+            facebook.route(route)
         else:
             route.abort()
 
@@ -59,7 +77,7 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         assert browser.headless
         launch(browser)
         owners.setdefault(browser.directory.name, set()).add(get_ident())
-        browser._owned_page().route("**/*", route_source)
+        browser._owned_page().context.route("**/*", route_source)
 
     monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
     targets = {
@@ -71,17 +89,27 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         path.write_text(
             path.read_text()
             .replace("targets = []", f"targets = {json.dumps([target])}")
-            .replace("max_posts_per_target = 20", "max_posts_per_target = 1")
-            .replace("max_scrolls_per_target = 5", "max_scrolls_per_target = 0")
-            .replace("max_expansions_per_post = 20", "max_expansions_per_post = 0")
+            .replace("recent_activity_posts = 25", "recent_activity_posts = 3")
         )
     profile = setup.paths.config_dir / "profiles" / "default.toml"
     profile.write_text(profile.read_text().replace('pacing = "human"', 'pacing = "fast"'))
     database = Database(setup.paths.database_url(setup.settings))
     try:
         service = RunService(setup, Credentials({}), EventWriter(database, SecretRedactor()))
+        reddit.mode = "disappeared"
+        facebook.mode = "mode-loss"
+        failed = service.run("default")
+        assert failed.run.outcome == Outcome.FAILED
+        assert all(item.attempt.outcome == Outcome.FAILED for item in failed.attempts)
+        with database.read() as session:
+            for table in (RecordRow, PublicationRow, FeedTrackingRow, TargetResolutionRow):
+                assert session.scalar(select(table)) is None
+        reddit.mode, reddit.comments_visits = "success", 0
+        facebook.reset("normal")
+        throttle = True
         first = service.run("default")
         assert first.run.outcome == Outcome.SUCCEEDED, first
+        assert throttled == 2
         profile.write_text(
             profile.read_text().replace(
                 'execution_mode = "sequential"', 'execution_mode = "parallel"'
@@ -95,12 +123,62 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         assert all(len(threads) == 2 for threads in owners.values())
         with database.read() as session:
             records = list(session.scalars(select(RecordRow)))
-            assert len(records) >= 8
+            assert len(records) == 17
+            tracking = list(session.scalars(select(FeedTrackingRow)))
+            assert len(tracking) == 3
+            assert {row.feed for row in tracking} == {"posts", "comments"}
             by_id = {record.id: record for record in records}
             assert {record.entity for record in records} == {"facebook_groups", "reddit_subreddits"}
             for record in records:
                 if record.parent_id is not None:
                     assert by_id[record.parent_id].source_identity == record.source_parent_identity
                     assert by_id[record.parent_id].entity == record.entity
+        users = UserService(database, setup.paths.config_dir)
+        users.add("reviewer", "fixture-reviewer-password")
+        users.grant("reviewer", "reddit_subreddits")
+        principal = users.authenticate("reviewer", "fixture-reviewer-password")
+        assert principal is not None
+        monkeypatch.setattr(ObservationTools, "principal", staticmethod(lambda: principal))
+        tools = ObservationTools(setup, database, no_auth=False)
+        events = tools.events(DiagnosticQuery(page_size=500))
+        cooldowns = [event for event in events.events if event["operation"] == "rate_limit_wait"]
+        assert len(cooldowns) == 2
+        assert all(event["category"] == "rate_limit" for event in cooldowns)
+        assert "facebook" not in events.model_dump_json()
+        assert "Older comment" not in events.model_dump_json()
+        failures = [
+            event for event in events.events if event["operation"] == "collection_incomplete"
+        ]
+        assert len(failures) == 1
+        details = failures[0]["details"]
+        assert (
+            isinstance(details, dict)
+            and details["pass"] == "comments"
+            and details["commit_outcome"] == "not_published"
+        )
+        staged = [
+            event for event in events.events if event["operation"] == "collection_coverage_staged"
+        ]
+        assert len(staged) == 4
+        for event in staged:
+            details = event["details"]
+            assert isinstance(details, dict) and details["commit_outcome"] == "staged"
+            assert "previous_checkpoint" in details and "proposed_checkpoint" in details
+        summaries = tools.status(DiagnosticQuery())
+        assert len(summaries) == 3 and all(summary["attempt_count"] == 1 for summary in summaries)
+        outcomes: set[str] = set()
+        for summary in summaries:
+            attempts = summary["attempts"]
+            assert isinstance(attempts, list)
+            for attempt in attempts:
+                assert isinstance(attempt, dict)
+                outcomes.add(str(attempt["outcome"]))
+        assert outcomes == {"failed", "succeeded"}
+        permitted = tools.records(RecordQuery(mode="new_in_context"))
+        assert permitted.total_matches == 8 and all(
+            item.record.entity == "reddit_subreddits" for item in permitted.records
+        )
+        with pytest.raises(ToolError, match="Entity access denied"):
+            tools.records(RecordQuery(entities=["facebook_groups"]))
     finally:
         database.close()

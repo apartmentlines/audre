@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from audre.sites.login import FormLoginSite
-from audre.domain.contracts import CollectedRecord, JsonObject
+from audre.domain.contracts import Entity, JsonObject
 from audre.domain.interfaces import StepContext
-from audre.sites.facebook_collection import FacebookCollector
+from audre.domain.retrieval import FacebookRetrievalSettings, TargetCollection
+from audre.sites.facebook_retrieval import FacebookRetrieval
+from audre.sites.retrieval import TargetReadContext
 from audre.sites.facebook_data import FacebookTarget
 
 
@@ -13,6 +15,7 @@ class Facebook(FormLoginSite):
     """Keep Facebook form/account checks independent of configured group targets."""
 
     name = "facebook"
+    collection_settings = FacebookRetrievalSettings
     home_url = "https://www.facebook.com/"
     login_url = "https://www.facebook.com/login/"
     authenticated_selector = (
@@ -20,6 +23,7 @@ class Facebook(FormLoginSite):
         '[role="button"][aria-label="Account"]:visible, '
         'button[aria-label="Your profile"]:visible, '
         'button[aria-label="Account"]:visible, '
+        ':is(button, [role="button"])[aria-label="Account, your profile"]:visible, '
         ':is(button, [role="button"]):has([aria-label="Your profile"]:visible):visible'
     )
     username_selector = 'input[name="email"]:visible'
@@ -37,7 +41,12 @@ class Facebook(FormLoginSite):
             raise ConfigurationError("Facebook target must be an HTTPS group URL") from exc
 
     def collect(
-        self, target: str, settings: JsonObject, context: StepContext
-    ) -> list[CollectedRecord]:
-        """Read bounded group threads through the current worker without publishing them."""
-        return FacebookCollector(self).collect(target, settings, context)
+        self, target: str, entity: Entity, settings: JsonObject, context: StepContext
+    ) -> TargetCollection:
+        """Complete both required group passes through the current owned browser."""
+        return FacebookRetrieval(
+            self,
+            target,
+            FacebookRetrievalSettings.model_validate(settings),
+            TargetReadContext.for_step(entity, self.name, context),
+        ).collect()

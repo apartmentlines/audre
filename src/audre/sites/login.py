@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
 
-from audre.domain.contracts import CollectedRecord, JsonObject
-from audre.domain.interfaces import BrowserOperations, StepContext
+from audre.domain.contracts import Entity, JsonObject
+from audre.domain.interfaces import BrowserOperations, CollectionBrowserOperations, StepContext
+from audre.domain.errors import AuthenticationRequired
+from audre.domain.retrieval import TargetCollection
+from pydantic import BaseModel
 
 
 class FormLoginSite(ABC):
@@ -24,6 +27,7 @@ class FormLoginSite(ABC):
     password_selector: str
     submit_selector: str
     challenge_paths: tuple[str, ...] = ()
+    collection_settings: type[BaseModel]
 
     @abstractmethod
     def canonical_target(self, target: str) -> str:
@@ -55,6 +59,42 @@ class FormLoginSite(ABC):
         """Open the official login flow without needing collection targets."""
         browser.navigate(self.login_url)
 
+    def require_authenticated(
+        self, browser: CollectionBrowserOperations, *, timeout_ms: float
+    ) -> None:
+        """Require positive session evidence or an explicit source request for authentication."""
+        if self.authenticated(browser):
+            return
+        if not self.login_requested(browser):
+            try:
+                browser.wait_visible(
+                    f"{self.authenticated_selector}, {self.password_selector}",
+                    timeout_ms=timeout_ms,
+                )
+            except BrowserTimeout:
+                if not self.login_requested(browser):
+                    raise
+            if self.authenticated(browser):
+                return
+            if not self.login_requested(browser):
+                raise BrowserTimeout("Source authentication readiness remains unverified")
+        raise AuthenticationRequired(
+            f"{self.name.capitalize()} session requires login", site=self.name
+        )
+
+    def login_requested(self, browser: BrowserOperations) -> bool:
+        """Distinguish a visible credential form or challenge from an incomplete source rendering."""
+        location = urlsplit(browser.url)
+        expected = urlsplit(self.home_url)
+        if (location.scheme, location.netloc) != (expected.scheme, expected.netloc):
+            return False
+        login_path = urlsplit(self.login_url).path.rstrip("/")
+        return (
+            any(path in location.path for path in self.challenge_paths)
+            or location.path.rstrip("/") == login_path
+            or browser.visible(self.password_selector)
+        )
+
     def login(self, browser: BrowserOperations, credentials: Mapping[str, str]) -> bool:
         """Submit supported credentials once; challenges/rejections require a person."""
         if not credentials.get("username") or not credentials.get("password"):
@@ -74,6 +114,6 @@ class FormLoginSite(ABC):
 
     @abstractmethod
     def collect(
-        self, target: str, settings: JsonObject, context: StepContext
-    ) -> Sequence[CollectedRecord]:
+        self, target: str, entity: Entity, settings: JsonObject, context: StepContext
+    ) -> TargetCollection:
         """Collect temporary records using the concrete site's navigation and source mapping."""

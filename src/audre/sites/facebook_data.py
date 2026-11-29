@@ -46,7 +46,17 @@ class FacebookTarget:
             rf"/groups/{re.escape(self.identifier)}/(?:posts|permalink)/([A-Za-z0-9_-]+)/?",
             location.path,
         )
-        if location.scheme == "https" and location.hostname in self.hosts and match:
+        try:
+            valid_origin = (
+                location.scheme == "https"
+                and location.hostname in self.hosts
+                and location.username is None
+                and location.password is None
+                and location.port in {None, 443}
+            )
+        except ValueError:
+            return None
+        if valid_origin and match:
             return match.group(1)
         return None
 
@@ -65,6 +75,7 @@ class FacebookData:
         self.posts: dict[str, JsonObject] = {}
         self.comments: dict[str, JsonObject] = {}
         self.feedback_posts: dict[str, str] = {}
+        self.comment_totals: dict[str, int] = {}
 
     @staticmethod
     def objects(value: JsonValue) -> Iterator[JsonObject]:
@@ -144,6 +155,11 @@ class FacebookData:
         post = self.posts[identifier]
         if "message" in node:
             self._content(post, node["message"])
+        self._attachments(post, node)
+        shared = self.object(node.get("attached_story"))
+        if shared:
+            post["shared_post"] = True
+            self._attachments(post, shared)
         if "creation_time" in node:
             post["posted_at"] = node["creation_time"]
         actors = node.get("actors")
@@ -155,6 +171,39 @@ class FacebookData:
         feedback_id = self.identifier(feedback.get("id"))
         if feedback_id:
             self.feedback_posts[feedback_id] = identifier
+
+    @classmethod
+    def _attachments(cls, destination: JsonObject, story: JsonObject) -> None:
+        """Identify explicit story media without reading images, captions or unrelated thumbnails."""
+        attachments = story.get("attachments")
+        if not isinstance(attachments, list) or not attachments:
+            return
+        destination["has_attachment"] = True
+        observed = destination.get("attachment_types", [])
+        types = (
+            {value for value in observed if isinstance(value, str)}
+            if isinstance(observed, list)
+            else set()
+        )
+        for attachment in attachments:
+            source = cls.object(attachment)
+            styled = cls.object(cls.object(source.get("styles")).get("attachment"))
+            for media in (cls.object(source.get("media")), cls.object(styled.get("media"))):
+                if isinstance(kind := media.get("__typename"), str):
+                    types.add(kind)
+        destination["attachment_types"] = [kind for kind in sorted(types)]
+
+    @staticmethod
+    def _post_placeholder(values: JsonObject) -> str | None:
+        """Label verified non-text content explicitly as an AUDRE description, never extracted text."""
+        image = values.get("attachment_types") == ["Photo"]
+        if values.get("shared_post") is True:
+            kind = "shared post with image" if image else "shared post"
+        elif values.get("has_attachment") is True:
+            kind = "image post" if image else "attachment-only post"
+        else:
+            return None
+        return f"[AUDRE: {kind}; no accompanying text]"
 
     @staticmethod
     def _content(destination: JsonObject, message: JsonValue) -> None:
@@ -205,6 +254,8 @@ class FacebookData:
             opaque = self.identifier(value.get("id"))
             if opaque in self.feedback_posts:
                 current = self.feedback_posts[opaque]
+            if current is not None:
+                self._comment_total(value, current)
             if opaque in self.comments:
                 known_post = str(self.comments[opaque]["post"])
                 if current is not None and current != known_post:
@@ -229,22 +280,40 @@ class FacebookData:
                 and isinstance(child, (dict, list))
             )
 
+    def _comment_total(self, value: JsonObject, post_id: str) -> None:
+        """Retain scoped total-count evidence conservatively across source fragments."""
+        for key in ("comment_rendering_instance", "comment_rendering_instance_for_feed_location"):
+            comments = self.object(self.object(value.get(key)).get("comments"))
+            total = comments.get("total_count")
+            if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
+                self.comment_totals[post_id] = max(self.comment_totals.get(post_id, 0), total)
+
     def _merge_comment(
         self, value: JsonObject, opaque: str, legacy: str, current: str, parent_opaque: str | None
     ) -> None:
         """Merge explicitly observed comment fields after establishing source scope."""
         comment = self.comments.setdefault(opaque, {"id": legacy, "post": current})
+        if comment["id"] != legacy:
+            raise AudreError("Facebook comment has conflicting source identifiers")
         if comment["post"] != current:
             raise AudreError("Facebook comment has conflicting source-post relationships")
+        parent_known = "comment_direct_parent" in value and (
+            parent_opaque is not None
+            or (value["comment_direct_parent"] is None and value.get("depth") in {None, 0})
+        )
+        if (
+            parent_known
+            and comment.get("parent_known") is True
+            and comment.get("parent") != parent_opaque
+        ):
+            raise AudreError("Facebook comment has conflicting parent relationships")
         if "body" in value:
             self._content(comment, value["body"])
         if "created_time" in value:
             comment["posted_at"] = value["created_time"]
-        if "comment_direct_parent" in value:
+        if parent_known:
             comment["parent"] = parent_opaque
-            comment["parent_known"] = parent_opaque is not None or (
-                value["comment_direct_parent"] is None and value.get("depth") in {None, 0}
-            )
+            comment["parent_known"] = True
         if value.get("depth") == 0:
             if parent_opaque is not None:
                 raise AudreError("Facebook comment has contradictory parent information")
@@ -266,15 +335,15 @@ class FacebookData:
         except (ValueError, OverflowError, OSError) as exc:
             raise AudreError("Facebook returned an invalid source timestamp") from exc
 
-    def thread(self, post_id: str, max_comments: int) -> tuple[list[SourceItem], int]:
-        """Return a parent-complete bounded thread and count unavailable/unselected comments."""
+    def thread(self, post_id: str) -> list[SourceItem]:
+        """Return all observed ancestry or fail explicitly when source context is incomplete."""
         post = self.posts[post_id]
         if "content" not in post:
             raise AudreError("Facebook post text structure was not recognized")
         items = [self._item(post, "post", None, self.target.post_url(post_id))]
         emitted: dict[str, SourceReference] = {}
         pending = {key: value for key, value in self.comments.items() if value["post"] == post_id}
-        while pending and len(items) <= max_comments:
+        while pending:
             ready = [
                 (key, value)
                 for key, value in pending.items()
@@ -285,8 +354,6 @@ class FacebookData:
             if not ready:
                 break
             for key, value in ready:
-                if len(items) > max_comments:
-                    break
                 parent_id = value.get("parent")
                 parent = (
                     emitted[str(parent_id)]
@@ -300,7 +367,11 @@ class FacebookData:
                 items.append(item)
                 emitted[key] = SourceReference(kind=kind, id=item.id)
                 del pending[key]
-        return items, len(pending)
+        if pending:
+            raise AudreError(
+                "Facebook discussion has unresolved ancestry or unreadable comment content"
+            )
+        return items
 
     def _item(
         self, values: JsonObject, kind: str, parent: SourceReference | None, url: str
@@ -310,11 +381,18 @@ class FacebookData:
             key: value for key, value in values.items() if key in {"id", "content", "author"}
         }
         payload["kind"] = kind
+        if kind == "post" and payload.get("content") is None:
+            payload["content"] = self._post_placeholder(values)
         return SourceItem.model_validate(
             {
                 "kind": kind,
                 "id": values["id"],
                 "parent": parent,
+                "root": (
+                    SourceReference(kind="post", id=str(values["post"]))
+                    if parent is not None
+                    else None
+                ),
                 "payload": payload,
                 "url": url,
                 "posted_at": self.timestamp(values.get("posted_at")),

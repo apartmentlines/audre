@@ -227,6 +227,9 @@ class CollectedRecord(Contract):
     entity: Name
     source_identity: Nonempty
     source_parent_identity: Nonempty | None = None
+    source_root_identity: Nonempty | None = None
+    parent_unavailable_reason: Literal["deleted", "removed", "unavailable"] | None = None
+    parent_verified_at: AwareDatetime | None = None
     target: Nonempty
     source_url: str | None = None
     source_posted_at: AwareDatetime | None = None
@@ -240,6 +243,14 @@ class CollectedRecord(Contract):
         """Reject direct self-links before publication."""
         if self.source_identity == self.source_parent_identity:
             raise ValueError("a record cannot be its own parent")
+        if self.source_parent_identity is None and self.source_root_identity is not None:
+            raise ValueError("a root record cannot name an ancestor root")
+        if (self.parent_unavailable_reason is None) != (self.parent_verified_at is None):
+            raise ValueError("unavailable parent evidence requires both a reason and timestamp")
+        if self.parent_unavailable_reason is not None and (
+            self.source_parent_identity is None or self.source_root_identity is None
+        ):
+            raise ValueError("unavailable parents require known parent and root source identities")
         return self
 
 
@@ -248,12 +259,28 @@ class StoredRecord(CollectedRecord):
 
     id: int = Field(gt=0)
     parent_id: int | None = Field(default=None, gt=0)
+    parent_status: Literal["root", "resolved", "unavailable"] = "root"
     first_published_at: AwareDatetime
     content_changed_at: AwareDatetime
     run_id: RunId
     attempt_id: AttemptId
     profile: Name
     plan: Name
+
+    @model_validator(mode="after")
+    def consistent_parent_status(self) -> Self:
+        """Expose an unavailable ancestor distinctly from a true discussion root."""
+        status = (
+            "root"
+            if self.source_parent_identity is None
+            else "resolved" if self.parent_id is not None else "unavailable"
+        )
+        if "parent_status" in self.model_fields_set and self.parent_status != status:
+            raise ValueError("parent status contradicts the stored source relationship")
+        if status == "unavailable" and self.parent_unavailable_reason is None:
+            raise ValueError("unresolved stored parent requires source availability evidence")
+        object.__setattr__(self, "parent_status", status)
+        return self
 
 
 class ArtifactReference(Contract):
@@ -262,13 +289,6 @@ class ArtifactReference(Contract):
     id: UUID
     kind: Literal["screenshot", "snapshot", "trace", "export"]
     availability: Literal["available", "expired", "unavailable"]
-
-
-class TrackingWindow(Contract):
-    """Committed collection inputs copied before browsing, never advanced by a step."""
-
-    since: AwareDatetime | None = None
-    revisit_urls: list[str] = Field(default_factory=list)
 
 
 class Event(Contract):

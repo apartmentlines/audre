@@ -97,6 +97,11 @@ site as `<site>_collect`, using `collection_request` and `collected_records`.
 They are available as Python steps and read-only collection tools. Their inputs
 contain `entity` and `targets`; traversal bounds come from trusted settings.
 They receive copied committed tracking windows and cannot advance them.
+Their output includes coupled target-completion evidence as well as records.
+The attempt privately retains the actual browser-read receipts; final output
+must match those receipts. Model-produced success claims, omitted targets, altered
+source records or fabricated checkpoint evidence cannot establish completion.
+The runner rechecks this evidence before whole-plan publication.
 Entity normalization uses the invocation's identity resolver, including explicitly
 registered identity rules, so collection and later publication share the same policy.
 `ai_collect` exposes the same contracts with AI control; its objective and chosen

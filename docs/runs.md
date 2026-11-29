@@ -21,7 +21,8 @@ entities must finish with that contract. Steps have no publisher capability.
 
 Browser and temporary-resource cleanup must succeed before publication. The
 publisher locks all declared entities, reconciles against current committed data,
-and commits records, identity observations, revisions and target aliases in one
+and commits records, identity observations, revisions, target aliases and feed
+checkpoints in one
 transaction. Failure, cancellation or login deferral discards the plan's results;
 other plans retain their successful commits. SQLite write transactions acquire
 the write reservation at entry so parallel short audit writes cannot deadlock
@@ -30,17 +31,26 @@ while upgrading read snapshots. Read transactions remain separate snapshots.
 ## Tracking and target resolution
 
 `CollectedRecords.targets` records each requested target's observed canonical
-identity. Only aliases supported by collected records are published. This lets
+identity. Aliases require supporting records or validated empty-target completion
+evidence. This lets
 named Facebook groups retain incremental tracking after resolving to numeric
 URLs. Aliases share the collection's transaction and publication provenance;
 they never record traversal position or incomplete results.
 
-A new invocation copies the newest committed root-post timestamp and up to 100
-recent root-post URLs per entity/target. Source collectors apply their configured
-overlap and older-thread revisit limits. A recent comment cannot advance the
-root-post window. Empty or failed collections do not advance a source watermark.
-These are bounded UI observations, not proof of complete source coverage; see
-[collection.md](collection.md).
+A new invocation snapshots independently committed feed tracking by entity, site,
+canonical target and feed. Reddit has post and comment checkpoints; Facebook has
+a post checkpoint. The fixed UTC run boundary and configured overlap/backstop
+define each feed's source interval. History records can supply ancestors but
+cannot establish successful feed coverage or seed a checkpoint.
+
+Both mandatory passes produce validated completion receipts. The publisher checks
+their scope, boundaries and supporting staged records before atomically committing
+all target proposals. Context-only records never advance a feed timestamp. A
+verified empty completion retains the newest timestamp while advancing completion
+provenance; a failed plan advances neither. Reconciliation never moves tracking
+backward or lets a stale attempt replace newer completion provenance. These are
+source-coverage checkpoints, not resumable execution positions. See
+[collection.md](collection.md) for source-specific limits.
 
 ## Retry, login and cancellation
 
@@ -63,12 +73,24 @@ The `[execution]` application settings are:
 | `jitter_fraction` | 0.2 |
 | `max_auth_recoveries` | 2 per plan attempt |
 
-Backoff grows exponentially with bounded jitter. A server's retry delay is a
+For ordinary transient errors, backoff grows exponentially with bounded jitter. A server's retry delay is a
 minimum; if it exceeds the remaining wait budget, the plan fails exhausted
 without retrying early. Retry events include the number and next eligible time.
 Cancellation interrupts retry waits and is checked between meaningful operations,
 before publication and during native browser login. In-flight browser/model
 requests retain their configured finite timeouts.
+
+Browser HTTP 429 uses `[rate_limits]`, independently of these attempt/wait limits.
+The attempt remains in a visible retrying state while its site's browser traffic
+is paused. A durable site lease and cooldown prevent another collection process
+sharing the state directory from immediately retrying. After the wait, the same
+attempt resumes a verified read unit, retaining completed discussions, passes and
+the unread Reddit comment queue. Throttling does not restart the whole pipeline
+or consume ordinary retry attempts. It continues until recovery or cancellation.
+The fixed source window remains unchanged, and records/checkpoints remain
+unpublished until the complete plan succeeds. Trusted cooldown time, starting
+when the response is observed, is excluded from active target deadlines. See
+[configuration.md](configuration.md) for defaults, server timing and scope.
 
 Authentication first records a warning and awaiting-login state. Available
 credentials are submitted at most once per owned site session. Unattended work
@@ -100,5 +122,5 @@ unsafe-operation refusal, cancellation, credential-attempt limits, verified and
 unverified recovery, target aliases, closed tracking reads and crash reconciliation.
 Generated starter TOML also runs twice through real headless Camoufox against
 controlled Facebook/Reddit pages, preserving nested parents and deduplicating the
-second run. These fixtures do not replace developer source-content comparison at
-checkpoint 21.
+second run. Actual authenticated evidence and developer source-content comparisons
+are recorded separately in the [retrieval checklist](../data-retrieval-implementation-checklist.md).

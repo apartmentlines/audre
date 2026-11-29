@@ -27,6 +27,15 @@ max_retry_wait_seconds = 300
 jitter_fraction = 0.2
 max_auth_recoveries = 2
 
+[rate_limits.defaults]
+initial_cooldown_seconds = 900
+multiplier = 2
+max_cooldown_seconds = 3600
+jitter_fraction = 0.1
+server_margin_seconds = 30
+recovery_successes = 5
+recovery_window_seconds = 600
+
 [mcp]
 listen_address = "127.0.0.1"
 port = 8000

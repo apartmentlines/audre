@@ -16,7 +16,7 @@ Native macOS/Windows path behavior is delegated to platformdirs; this developmen
 environment has only verified Linux execution.
 
 The application tables are `paths`, `database`, `browser`, `diagnostics`, `mcp`,
-`models`, and `execution`.
+`models`, `execution`, and `rate_limits`.
 `database.url` is optional; absent it, SQLite is derived from the current data
 directory. URLs do not migrate data. Diagnostic fields are
 `event_retention_days=30`, `artifact_retention_days=7`, `delete_events=true`,
@@ -29,6 +29,44 @@ mode. Python detects the host OS and selects the matching Camoufox OS while
 leaving canvas/WebGL masking automatic. Unsupported host operating systems are
 rejected when opening a driven browser. This setting applies to collection and
 saved-login verification; manual login uses the native browser directly.
+
+Collection throttling uses a global `[rate_limits.defaults]` table and partial
+`[rate_limits.sites.<site>]` overrides. Unspecified site fields inherit the global
+policy. Normal interaction and review pacing remains independent of cooldown.
+
+```toml
+[rate_limits.defaults]
+initial_cooldown_seconds = 900
+multiplier = 2
+max_cooldown_seconds = 3600
+jitter_fraction = 0.1
+server_margin_seconds = 30
+recovery_successes = 5
+recovery_window_seconds = 600
+
+```
+
+HTTP 429 pauses site traffic for 15, then 30, then 60 minutes on consecutive
+recovery rounds, plus 0–10% positive jitter. The fallback cap does not shorten a
+longer `Retry-After`. Reddit's exhausted `X-Ratelimit-Remaining` and delta-seconds
+`X-Ratelimit-Reset` can also extend the wait, including on a successful response.
+Server-derived timing receives the configured safety margin. Website quotas are
+not assumed to equal the OAuth API limits.
+
+Cooldown is independent of `[execution]` retry limits and does not consume the
+target's active collection deadline. It continues until recovery or cancellation.
+Escalation resets only after at least five successful navigations spanning ten
+minutes since the first successful recovery navigation. One successful page
+does not reset it. Settings are per site because plans and entities can share a
+quota. No entity or plan override is needed.
+
+Private operational state under `<state-dir>/rate-limits/` preserves the next
+permitted attempt and escalation across restarts. Collection workers sharing that
+directory serialize each site's browser ownership, even across profiles. Separate
+installations and unrelated browsers cannot be coordinated by this mechanism.
+Restarting retains cooldown but starts collection from committed feed tracking;
+unfinished source content is not saved in the cooldown file. Do not delete that
+state to force an earlier retry.
 
 Global `models.provider` and `models.model` are absent until configured.
 Each step inherits those fields separately and can override either, for Python
@@ -73,11 +111,15 @@ in full. Setting and clearing the same field is rejected. Required schema/identi
 definitions cannot be cleared. Missing parents and cycles fail before execution.
 An entity's namespace remains its own name regardless of inherited identity rules.
 
-Identity definitions select either `fields = ["kind", "id"]` (dotted fields are
+Identity definitions select either `fields = ["node_type", "id"]` (dotted fields are
 supported) or a registered `rule`, with optional `include_target = true` when IDs
 repeat across targets. Composite identities encode scalar types and component
 boundaries as JSON, avoiding concatenation collisions. Include the record type in
 the fields when a source reuses IDs across types.
+
+Starter discussion entities distinguish stable `node_type` (`post` or `comment`)
+from descriptive `kind` (`post`, `comment`, `reply`). Replies share the comment
+namespace, so a source parent can be identified without guessing its nesting depth.
 
 Creation validates the full payload without inserting schema defaults. Updates
 merge with the current stored values before validating: omitted keys survive,
@@ -93,10 +135,9 @@ definition requires a new version to preserve interpretation of older records.
 Queries return these definitions once per relevant `(entity, schema_version)`.
 
 Implemented commands include `init`, `login`, `validate`, `run`, `status`, `logs`,
-`diagnostics export`, and `users add/list/passwd/delete/grant/revoke`. They share
+`diagnostics export`, `mcp serve`, and `users add/list/passwd/delete/grant/revoke`. They share
 commands with the `audre` interactive shell, alongside `help` and `exit`.
-MCP serving integration is pending. The shared cmd2
-grammar accepts directory/env/debug flags after command arguments; flags supplied
+The shared cmd2 grammar accepts directory/env/debug flags after command arguments; flags supplied
 when launching the shell provide defaults for subsequent commands. `--non-interactive`
 prohibits prompts, and opening an interactive shell requires a terminal.
 
@@ -132,9 +173,10 @@ configuration/usage or unavailable interaction, 3 for login deferral/unverified
 login, 4 for unavailable ownership, and 130 for cancellation or declined deletion.
 Run results retain each plan attempt and publication summary.
 
-Starter plans currently declare conservative first-run bounds (seven-day lookback,
-24-hour overlap, at most 20 posts per target, 50 comments per post, five scrolls
-and five older posts to revisit). They reference executable registered Python collection steps and require no
-model credentials. Bounded observations do not establish complete feed coverage.
+Starter plans use a three-day historical backstop, 24-hour timestamp overlap and
+a 3600-second per-target deadline. Facebook also selects 25 distinct discussions
+from Recent Activity. Both required passes must complete before publication.
+Older parent/thread context can still be retrieved to preserve relationships.
+The plans reference registered Python collection steps and require no model credentials.
 See [collection.md](collection.md), [pipelines.md](pipelines.md) and
 [runs.md](runs.md) for extraction, composition and retry settings.

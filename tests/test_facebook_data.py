@@ -86,8 +86,7 @@ def test_scoped_stories_and_direct_reply_parents() -> None:
         {"require": [[{"data": {"node": source}}, {"data": {"node": story("12", "456")}}]]}
     )
     assert set(data.posts) == {"10"}
-    items, skipped = data.thread("10", 50)
-    assert skipped == 0
+    items = data.thread("10")
     by_id = {item.id: item for item in items}
     assert by_id["10"].posted_at == datetime.fromtimestamp(1795820400, UTC)
     assert by_id["10"].payload == {
@@ -98,15 +97,66 @@ def test_scoped_stories_and_direct_reply_parents() -> None:
     }
     assert by_id["20"].parent is not None and by_id["20"].parent.key == ("post", "10")
     assert by_id["21"].parent is not None and by_id["21"].parent.key == ("comment", "20")
-    assert by_id["22"].parent is not None and by_id["22"].parent.key == ("reply", "21")
+    assert by_id["22"].parent is not None and by_id["22"].parent.key == ("comment", "21")
+    assert by_id["22"].parent.kind == "reply"
     assert by_id["20"].payload["author"] == {
         "name": "Fixture author",
         "url": "https://www.facebook.com/profile.php?id=42",
     }
-    assert len(data.thread("10", 0)[0]) == 1
-    limited, skipped = data.thread("10", 1)
-    assert [item.kind for item in limited] == ["post", "comment"]
-    assert skipped == 2
+
+
+@pytest.mark.parametrize(
+    ("attachment", "shared", "expected"),
+    [
+        ({"media": {"__typename": "Photo"}}, False, "image post"),
+        ({"styles": {"attachment": {"media": {"__typename": "Photo"}}}}, False, "image post"),
+        ({"media": {"__typename": "Photo"}}, True, "shared post with image"),
+        ({"media": {"__typename": "GenericAttachmentMedia"}}, False, "attachment-only post"),
+        ({"media": {"__typename": "Video"}}, False, "attachment-only post"),
+        ({}, True, "shared post"),
+    ],
+)
+def test_textless_posts_describe_verified_attachments_without_borrowing_text(
+    attachment: JsonObject, shared: bool, expected: str
+) -> None:
+    """Describe photos and shares from scoped metadata while preserving actual text and identities."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    node: JsonObject = {"post_id": "10", "target_group": {"id": "123"}, "message": None}
+    media: JsonObject = {"attachments": [attachment]}
+    if shared:
+        media.update({"post_id": "99", "message": {"text": "Quoted text is not the post body"}})
+        node["attached_story"] = media
+    else:
+        node.update(media)
+    data.consume(node)
+    item = data.thread("10")[0]
+    assert item.payload["content"] == f"[AUDRE: {expected}; no accompanying text]"
+    assert set(data.posts) == {"10"}
+    data.consume({"post_id": "10", "message": {"text": "Actual caption"}})
+    assert data.thread("10")[0].payload["content"] == "Actual caption"
+
+
+def test_missing_or_unclassified_post_content_is_not_inferred_from_an_image() -> None:
+    """An avatar is not a post photo, and an attachment does not prove absent source text."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(
+        {
+            "post_id": "10",
+            "target_group": {"id": "123"},
+            "message": None,
+            "actors": [{"profile_picture": {"__typename": "Photo"}}],
+        }
+    )
+    assert data.thread("10")[0].payload["content"] is None
+    data.consume(
+        {
+            "post_id": "11",
+            "target_group": {"id": "123"},
+            "attachments": [{"media": {"__typename": "Photo"}}],
+        }
+    )
+    with pytest.raises(AudreError, match="text structure"):
+        data.thread("11")
 
 
 def test_response_fragments_omission_and_missing_parent() -> None:
@@ -131,10 +181,13 @@ def test_response_fragments_omission_and_missing_parent() -> None:
         }
     }
     data.ingest("for (;;);" + json.dumps(response) + "\n" + json.dumps({"data": {}}))
-    items, skipped = data.thread("10", 50)
-    assert skipped == 1
+    with pytest.raises(AudreError, match="unresolved ancestry"):
+        data.thread("10")
+    data.consume({"post_id": "10", "comments": [comment("999")]})
+    items = data.thread("10")
     by_id = {item.id: item for item in items}
-    assert set(by_id) == {"10", "20", "21", "22", "24"}
+    assert set(by_id) == {"10", "20", "21", "22", "23", "24", "999"}
+    assert by_id["23"].parent is not None and by_id["23"].parent.id == "999"
     assert by_id["20"].payload["content"] is None
     assert by_id["20"].payload["author"] == {
         "name": None,
@@ -160,7 +213,7 @@ def test_unknown_times_and_ambiguous_structure() -> None:
         {"post_id": "10", "permalink_url": "https://www.facebook.com/groups/123/posts/10/"}
     )
     with pytest.raises(AudreError, match="text structure"):
-        data.thread("10", 10)
+        data.thread("10")
     with pytest.raises(AudreError, match="contradictory"):
         data.consume({"post_id": "10", "comments": [comment("20", "21", 0)]})
 
@@ -181,3 +234,68 @@ def test_group_and_post_url_scope() -> None:
     data.consume({"__typename": "Group", "url": target.url, "id": "123", "story": story()})
     assert data.target.url == "https://www.facebook.com/groups/123/"
     assert set(data.posts) == {"10"}
+
+
+def test_complete_facebook_thread_preserves_deep_ancestry_and_rejects_partial_context() -> None:
+    """Every accessible observed reply is required, and an unresolved parent fails completion."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    source = story()
+    source["comet_sections"] = {
+        "content": {
+            "story": {"post_id": "10", "target_group": {"id": "123"}, "message": {"text": "root"}}
+        }
+    }
+    source["comments"] = [
+        comment(str(100 + index), str(99 + index) if index else None, index) for index in range(80)
+    ]
+    data.consume(source)
+    items = data.thread("10")
+    assert len(items) == 81
+    assert items[-1].root is not None and items[-1].root.id == "10"
+    assert items[-1].parent is not None and items[-1].parent.id == "178"
+    data.consume({"post_id": "10", "comments": [comment("999", "888", 1)]})
+    with pytest.raises(AudreError, match="unresolved ancestry"):
+        data.thread("10")
+    data.consume({"post_id": "10", "comments": [comment("888")]})
+    assert len(data.thread("10")) == 83
+    with pytest.raises(AudreError, match="conflicting parent"):
+        data.consume({"post_id": "10", "comments": [comment("999", "100", 1)]})
+
+
+def test_facebook_discussion_links_reject_credentialed_and_nonstandard_origins() -> None:
+    """Source-provided links must keep the discussion on the normal authenticated origin."""
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    for url in (
+        "https://name:password@www.facebook.com/groups/123/posts/10/",
+        "https://www.facebook.com:444/groups/123/posts/10/",
+        "https://www.facebook.com:bad/groups/123/posts/10/",
+    ):
+        assert target.post_id(url) is None
+
+
+def test_comment_totals_remain_post_scoped_and_cannot_hide_observed_activity() -> None:
+    """Zero proof must belong to the active post and cannot erase a positive total in the same read."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    first, other = story(), story("20")
+    first["comet_sections"], other["comet_sections"] = {}, {}
+    first["feedback"] = {
+        "id": "feedback:10",
+        "comment_rendering_instance": {"comments": {"total_count": 0}},
+    }
+    other["feedback"] = {
+        "id": "feedback:20",
+        "comment_rendering_instance": {"comments": {"total_count": 7}},
+    }
+    first["attached_story"] = {"comment_rendering_instance": {"comments": {"total_count": 50}}}
+    data.consume([first, other])
+    assert data.comment_totals == {"10": 0, "20": 7}
+    for total in (3, 0, True, -1):
+        data.consume(
+            {
+                "id": "feedback:10",
+                "comment_rendering_instance_for_feed_location": {
+                    "comments": {"total_count": total}
+                },
+            }
+        )
+    assert data.comment_totals == {"10": 3, "20": 7}

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Authorize access · AUDRE</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='oauth.css') }}">
+</head>
+<body>
+  <main class="authorization" aria-labelledby="page-title">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">a</span> AUDRE</div>
+    <section class="card">
+      <header>
+        <p class="eyebrow">ACCOUNT CONNECTION</p>
+        <h1 id="page-title">Connect to AUDRE</h1>
+        <p class="intro"><strong>{{ client }}</strong> would like access to your account.</p>
+      </header>
+
+      <section class="permissions" aria-labelledby="permission-title">
+        <span class="permission-icon" aria-hidden="true">✓</span>
+        <div>
+          <h2 id="permission-title">Read-only access</h2>
+          <p>View your permitted data and diagnostics.</p>
+          <p class="permission-detail">Collection, configuration changes, and account
+            administration are not permitted.</p>
+        </div>
+      </section>
+
+      <form method="post" aria-label="Sign in and authorize access">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <p class="form-intro">Sign in with your AUDRE account to continue.</p>
+        {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username"
+            autocapitalize="none" spellcheck="false" required maxlength="100">
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" type="password" name="password"
+            autocomplete="current-password" required maxlength="1024">
+        </div>
+        <button class="primary" type="submit" name="decision" value="allow">
+          Sign in and allow read access <span aria-hidden="true">→</span>
+        </button>
+        <button class="secondary" type="submit" name="decision" value="deny" formnovalidate>
+          Deny access
+        </button>
+      </form>
+    </section>
+    <p class="footer">Your credentials stay with AUDRE.</p>
+  </main>
+</body>
+</html>

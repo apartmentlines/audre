@@ -49,6 +49,6 @@ Compatibility risks to verify at their ordered gates:
 - SQLite is the development database. PostgreSQL/MariaDB selection, hosting,
   real targets and business-specific plans remain deferred operator choices.
 
-The README's design link currently names `initial-implementation-spec.md`, which
-does not exist. Correct it with the documentation phase; do not remove its
-design-stage status before the commands actually work.
+OAuth/MCP uses the installed Authlib grant interfaces and MCP 2.x `MCPServer`.
+Real HTTP integration and installed-wheel verification are recorded in phases
+22–23. Actual ChatGPT integration remains the separate phase 24 gate.

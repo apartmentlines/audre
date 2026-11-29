@@ -1,4 +1,4 @@
-"""Register typed step/tool implementations and bounded site collection operations."""
+"""Register typed step/tool implementations and coupled site collection operations."""
 
 from __future__ import annotations
 
@@ -11,17 +11,16 @@ from pydantic import BaseModel, Field, model_validator
 from audre.domain.contracts import (
     CollectedRecord,
     Contract,
-    JsonObject,
     Name,
     Nonempty,
     Plan,
-    TrackingWindow,
     TargetResolution,
 )
 from audre.domain.errors import AuthenticationRequired, ConfigurationError
 from audre.domain.interfaces import Site, StepContext, StepImplementation
 from audre.domain.registry import Registry
-from audre.sites.collection import CollectionBounds
+from audre.domain.retrieval import CollectionCompletion, TargetCollection
+from audre.sites.collection import RecordNormalizer
 
 
 class EmptySettings(Contract):
@@ -29,14 +28,14 @@ class EmptySettings(Contract):
 
 
 class CollectionRequest(Contract):
-    """Select declared targets and an entity; traversal limits remain trusted step settings."""
+    """Select declared targets and an entity; coverage policy remains trusted step settings."""
 
     targets: list[Nonempty] = Field(min_length=1, max_length=1000)
     entity: Name
 
     @model_validator(mode="after")
     def unique_targets(self) -> Self:
-        """Prevent repeated tool targets from multiplying a bounded collection."""
+        """Prevent duplicate targets within a collection request."""
         if len(set(self.targets)) != len(self.targets):
             raise ValueError("collection targets must be unique")
         return self
@@ -47,6 +46,7 @@ class CollectedRecords(Contract):
 
     records: list[CollectedRecord] = Field(default_factory=list)
     targets: list[TargetResolution] = Field(default_factory=list)
+    collections: list[CollectionCompletion] = Field(default_factory=list)
 
 
 class CollectSiteStep:
@@ -80,34 +80,51 @@ class CollectSiteStep:
             raise ConfigurationError("Collection references an undeclared entity")
         if self.site.name not in context.browsers:
             raise ConfigurationError("Collection references an unowned site")
-        bounds = CollectionBounds.model_validate(context.settings)
+        RecordNormalizer(context.entities[request.entity], context.identities).validate_entity()
+        settings = self.site.collection_settings.model_validate(context.settings).model_dump(
+            mode="json"
+        )
         records: list[CollectedRecord] = []
         resolutions: list[TargetResolution] = []
+        completions: list[CollectionCompletion] = []
         for target in request.targets:
             context.check()
-            tracking = context.tracking.get((request.entity, target), TrackingWindow())
-            settings: JsonObject = (
-                bounds.model_dump(mode="json")
-                | tracking.model_dump(mode="json")
-                | {"entity": request.entity}
+            context.collection_attempt.require_policy(
+                request.entity, self.site.name, self.site.canonical_target(target), settings
             )
-            try:
-                observed = self.site.collect(target, settings, context)
-            except AuthenticationRequired as exc:
-                raise AuthenticationRequired(str(exc), site=self.site.name) from exc
-            resolved = {record.target for record in observed}
-            if len(resolved) > 1:
-                raise ConfigurationError(
-                    "One collection target resolved to multiple target identities"
-                )
-            if resolved:
-                resolutions.append(
-                    TargetResolution(
-                        entity=request.entity, requested=target, resolved=resolved.pop()
+            observed = context.collection_attempt.collected(request.entity, self.site.name, target)
+            if observed is None:
+                try:
+                    result = self.site.collect(
+                        target, context.entities[request.entity], settings, context
                     )
+                except AuthenticationRequired as exc:
+                    raise AuthenticationRequired(str(exc), site=self.site.name) from exc
+                observed = TargetCollection.model_validate(result.model_dump())
+                completion = observed.completion
+                if (
+                    completion.scope.entity != request.entity
+                    or completion.scope.site != self.site.name
+                    or completion.requested_target != target
+                    or completion.run_start != context.collection_attempt.run_start
+                ):
+                    raise ConfigurationError(
+                        "Collection evidence exceeds its requested source scope"
+                    )
+                context.collection_attempt.remember(observed)
+            completion = observed.completion
+            if completion.requested_target != target:
+                raise ConfigurationError(
+                    "Collection target aliases repeat an already completed source scope"
                 )
-            records.extend(observed)
-        return CollectedRecords(records=records, targets=resolutions)
+            resolutions.append(
+                TargetResolution(
+                    entity=request.entity, requested=target, resolved=completion.scope.target
+                )
+            )
+            completions.append(completion)
+            records.extend(observed.records)
+        return CollectedRecords(records=records, targets=resolutions, collections=completions)
 
 
 @dataclass(frozen=True)
@@ -155,7 +172,7 @@ class StepLibrary:
                 f"{name}_collect",
                 RegisteredStep(
                     operation,
-                    settings_type=CollectionBounds,
+                    settings_type=operation.site.collection_settings,
                     sites=frozenset({name}),
                     preflight=operation.validate_scope,
                     retry_safe=True,
@@ -165,8 +182,8 @@ class StepLibrary:
                 f"{name}_collect",
                 RegisteredTool(
                     operation,
-                    f"Read bounded {name} discussion threads from declared targets",
-                    CollectionBounds,
+                    f"Complete both required {name} collection passes for every requested target",
+                    operation.site.collection_settings,
                     frozenset({name}),
                     retry_safe=True,
                 ),

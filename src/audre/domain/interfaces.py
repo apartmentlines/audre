@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from threading import Event as Cancellation
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, JsonValue
 
@@ -20,9 +20,12 @@ from audre.domain.contracts import (
     Plan,
     RunId,
     StepDefinition,
-    TrackingWindow,
 )
 from audre.domain.models import ModelCapabilities, ModelRequest, ModelResult
+from audre.domain.retrieval import FeedTracking, TargetCollection
+
+if TYPE_CHECKING:
+    from audre.sites.traversal import CollectionAttempt
 
 
 class BrowserOperations(Protocol):
@@ -69,8 +72,16 @@ class ResponseMessages(Protocol):
 class CollectionBrowserOperations(BrowserOperations, Protocol):
     """Read and expand website content through paced, worker-owned operations."""
 
-    def evaluate(self, expression: str) -> JsonValue:
-        """Read structured source data through site-owned code."""
+    def recover_read[T](self, operation: Callable[[], T]) -> T:
+        """Resume a verified read unit after browser-owned rate-limit recovery."""
+        ...
+
+    def new_page(self) -> AbstractContextManager[CollectionBrowserOperations]:
+        """Retain a secondary page in the same authenticated context and ownership scope."""
+        ...
+
+    def evaluate(self, expression: str, *, timeout_ms: float = 15_000) -> JsonValue:
+        """Read structured source data within a finite site-owned operation budget."""
         ...
 
     def scroll(self, distance: int) -> None:
@@ -116,6 +127,16 @@ class IdentityResolution(Protocol):
         ...
 
 
+class CommittedHistory(Protocol):
+    """Expose detached, scoped ancestor reads without publication or transaction ownership."""
+
+    def lookup(
+        self, entity: str, target: str, identities: Sequence[str]
+    ) -> dict[str, CollectedRecord]:
+        """Return only committed records in the requested entity and target."""
+        ...
+
+
 class StepContext(Protocol):
     """Expose invocation data and owned services without publication authority."""
 
@@ -134,7 +155,9 @@ class StepContext(Protocol):
     plan: Plan
     definition: StepDefinition
     settings: JsonObject
-    tracking: Mapping[tuple[str, str], TrackingWindow]
+    tracking: Mapping[tuple[str, str, str], Mapping[str, FeedTracking]]
+    history: CommittedHistory | None
+    collection_attempt: CollectionAttempt
     iteration: int
     previous_output: JsonObject | None
 
@@ -175,6 +198,11 @@ class Site(Protocol):
     name: str
     login_url: str
 
+    @property
+    def collection_settings(self) -> type[BaseModel]:
+        """Declare the site's validated coupled collection settings."""
+        ...
+
     def canonical_target(self, target: str) -> str:
         """Validate and normalize a configured target without browser access."""
         ...
@@ -192,9 +220,9 @@ class Site(Protocol):
         ...
 
     def collect(
-        self, target: str, settings: JsonObject, context: StepContext
-    ) -> Sequence[CollectedRecord]:
-        """Return temporary normalized records within configured bounds."""
+        self, target: str, entity: Entity, settings: JsonObject, context: StepContext
+    ) -> TargetCollection:
+        """Return one complete coupled target read with verified source coverage."""
         ...
 
 

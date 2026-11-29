@@ -1,0 +1,294 @@
+"""Verify complete Facebook discussions through real headless UI actions and source capture."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from contextlib import AbstractContextManager
+from urllib.parse import urlsplit
+
+import pytest
+from playwright.sync_api import Error as BrowserError, Route
+
+from audre.browser.pacing import PacingPolicy
+from audre.browser.session import BrowserWorker
+from audre.domain.errors import AudreError, AuthenticationRequired
+from audre.domain.interfaces import ResponseMessages
+from audre.sites.discussion import DiscussionTraversal, IndividualUnavailable
+from audre.sites.discussion_dom import DiscussionDOM
+from audre.sites.facebook import Facebook
+from audre.sites.facebook_data import FacebookTarget
+from audre.sites.facebook_discussion import FacebookDiscussion
+from audre.sites.traversal import TargetDeadline
+from test_facebook_data import comment
+
+
+class CompleteFacebookFixture:
+    """Expose inclusive sorting, incremental deep replies and isolated active-dialog controls."""
+
+    def __init__(self) -> None:
+        self.mode = "success"
+        self.actions: list[str] = []
+
+    def route(self, route: Route) -> None:
+        """Serve only source-generated requests and annotate loading while replies arrive."""
+        location = urlsplit(route.request.url)
+        if location.hostname != "www.facebook.com":
+            route.abort()
+            return
+        if location.path == "/pending-image.gif":
+            return
+        if location.path == "/api/graphql/":
+            action = route.request.post_data or ""
+            self.actions.append(action)
+            if action == "sort":
+                comments = [
+                    comment(str(100 + index), str(99 + index) if index else None, index)
+                    for index in range(80)
+                ]
+                data = {"id": "feedback:10", "comments": comments}
+            elif action == "text":
+                data = {"post_id": "10", "message": {"text": "Complete source post"}}
+            else:
+                data = {"id": "feedback:10", "comments": [comment("180", "179", 80)]}
+            route.fulfill(
+                content_type="application/json", body=json.dumps({"data": {"node": data}})
+            )
+            return
+        if self.mode == "unavailable":
+            route.fulfill(
+                content_type="text/html",
+                body='<button aria-label="Account">Account</button><main>This content isn\'t available right now</main>',
+            )
+            return
+        source = {
+            "post_id": "10",
+            "permalink_url": "https://www.facebook.com/groups/123/posts/10/",
+            "creation_time": 1795820400,
+            "message": {"text": "Short"},
+            "feedback": {"id": "feedback:10"},
+        }
+        if self.mode.startswith("empty"):
+            source["feedback"] = {
+                "id": "feedback:10",
+                "comment_rendering_instance": {
+                    "comments": {"total_count": 1 if self.mode == "empty-positive-total" else 0}
+                },
+                "comments": [comment("100")] if self.mode == "empty-readable-comment" else [],
+            }
+            route.fulfill(
+                content_type="text/html",
+                body=(
+                    '<button aria-label="Account">Account</button><main><div role="dialog"><div role="dialog" aria-modal="true">'
+                    + (
+                        "<span>No comments yet</span>"
+                        if self.mode != "empty-no-marker"
+                        else "<span>Discussion loading</span>"
+                    )
+                    + '</div></div></main><script type="application/json">'
+                    + json.dumps(source)
+                    + "</script>"
+                ),
+            )
+            return
+        script = r"""
+            function load(action, button) {
+                const dialog = document.querySelector('[role=dialog]:not([hidden])');
+                dialog.setAttribute('aria-busy', 'true');
+                const pending = action === 'reply' && MODE === 'stalled' ?
+                    Promise.resolve() : fetch('/api/graphql/', {method:'POST', body:action}).then(r=>r.text());
+                pending.then(()=>setTimeout(()=>{
+                    if (action === 'sort') {
+                        document.getElementById('sort').textContent = 'All comments';
+                        document.querySelector('[role=menu]').remove();
+                    } else if (!(action === 'reply' && MODE === 'stalled')) {
+                        button.remove();
+                        const article = document.createElement('div'); article.setAttribute('role','article');
+                        article.textContent = action === 'text' ? 'Complete source post' : 'Loaded reply';
+                        dialog.append(article);
+                    }
+                    if (action === 'reply' && MODE === 'mode-loss') document.getElementById('sort').textContent='Most relevant';
+                    dialog.removeAttribute('aria-busy');
+                },200));
+            }
+            function menu() {
+                const node = document.createElement('div'); node.setAttribute('role','menu');
+                node.innerHTML = '<button role="menuitem" onclick="load(\'sort\',this)"><span>All comments</span></button>' +
+                    '<button role="menuitem"><span>Newest</span><span>All comments in chronological order</span></button>';
+                document.body.append(node);
+            }
+        """.replace("MODE", json.dumps(self.mode))
+        account_label = "Account, your profile" if self.mode == "background-loading" else "Account"
+        asset = '<img src="/pending-image.gif" alt="">' if self.mode == "background-loading" else ""
+        route.fulfill(
+            content_type="text/html",
+            body=(
+                f'<html><body><button aria-label="{account_label}">Account</button><main>'
+                '<div role="dialog" hidden><button role="button">View 99 replies</button></div>'
+                '<div role="dialog"><div role="dialog" aria-modal="true"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                '<button role="button" id="sort" onclick="menu()"><span>Most relevant</span></button>'
+                '<button role="button" onclick="load(\'text\',this)">See more</button>'
+                '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=179">Comment</a>'
+                '<button role="button" onclick="load(\'reply\',this)"><span>View 1 reply</span></button></div>'
+                "</div></div></main>"
+                f'<script type="application/json">{json.dumps(source)}</script><script>{script}</script>'
+                f"{asset}</body></html>"
+            ),
+        )
+
+
+@pytest.mark.browser
+def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path: Path) -> None:
+    """Resolve identical reply labels outside articles and reject an unscoped shared wrapper."""
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-controls", PacingPolicy("fast")) as browser:
+            browser._owned_page().set_content(
+                "<main><button>See more</button>"
+                + "".join(
+                    '<section><div><div role="article"><a href="https://www.facebook.com/'
+                    f'groups/123/posts/10/?comment_id={identifier}">Comment</a></div></div>'
+                    '<div><button onclick="this.remove()">View 1 reply</button></div></section>'
+                    for identifier in (100, 200)
+                )
+                + "</main>"
+            )
+            dom = DiscussionDOM(browser, FacebookDiscussion.roots, TargetDeadline(30))
+            first = dom.read()
+            assert [control.token for control in first.controls] == [
+                "post:see more",
+                "100:view 1 reply",
+                "200:view 1 reply",
+            ]
+            browser.click(first.controls[1].selector)
+            assert [control.token for control in dom.read().controls] == [
+                "post:see more",
+                "200:view 1 reply",
+            ]
+            browser._owned_page().evaluate("""() => {
+                    const section = document.querySelectorAll('section')[1];
+                    const extra = section.querySelector('[role=article]').cloneNode(true);
+                    extra.querySelector('a').href += '&reply_comment_id=201';
+                    section.firstElementChild.append(extra);
+                }""")
+            with pytest.raises(BrowserError, match="Ambiguous reply control identity"):
+                dom.read()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("mode", ["success", "background-loading"])
+def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replies(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    """Switch modes, expand complete source text and retrieve a reply to the 80th ancestor."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = mode
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(120)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+            assert result.pages == 1 and result.expansions == 2
+            assert len(result.items) == 82
+            assert result.items[0].payload["content"] == "Complete source post"
+            last = result.items[-1]
+            assert last.id == "180" and last.parent is not None and last.parent.id == "179"
+            assert last.root is not None and last.root.id == "10"
+            assert fixture.actions == ["sort", "text", "reply"]
+            browser._owned_page().evaluate(
+                "document.body.insertAdjacentHTML('beforeend','<div role=dialog>Unrelated dialog</div>')"
+            )
+            with pytest.raises(AudreError, match="ambiguous"):
+                adapter.scope()
+            browser._owned_page().evaluate("document.body.lastElementChild.remove()")
+            if mode == "background-loading":
+                assert browser.evaluate("document.readyState") == "interactive"
+                assert Facebook().authenticated(browser)
+
+
+@pytest.mark.browser
+def test_facebook_empty_discussion_requires_scoped_zero_and_visible_marker(tmp_path: Path) -> None:
+    """An empty source can finish without a sort menu; conflicting or missing proof cannot."""
+    fixture = CompleteFacebookFixture()
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-empty", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            for mode in (
+                "empty",
+                "empty-positive-total",
+                "empty-readable-comment",
+                "empty-no-marker",
+            ):
+                fixture.mode = mode
+                deadline = TargetDeadline(30)
+                with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                    traversal = DiscussionTraversal(adapter, deadline, lambda: None)
+                    if mode == "empty":
+                        result = traversal.collect(target.post_url("10"))
+                        assert [item.id for item in result.items] == ["10"]
+                        assert result.expansions == 0
+                    else:
+                        browser.navigate(target.post_url("10"))
+                        adapter.page.read(adapter.responses)
+                        with pytest.raises(AudreError, match="inclusive comment mode"):
+                            traversal.snapshot()
+
+
+@pytest.mark.browser
+def test_facebook_discussion_distinguishes_stall_mode_loss_and_individual_unavailability(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """None of the failure cases return a partial completed discussion."""
+    fixture = CompleteFacebookFixture()
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            for mode, message in [
+                ("stalled", "three completed loads"),
+                ("mode-loss", "inclusive comment mode"),
+            ]:
+                fixture.mode = mode
+                deadline = TargetDeadline(120)
+                with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                    with pytest.raises(AudreError, match=message):
+                        DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                            target.post_url("10")
+                        )
+            fixture.mode = "unavailable"
+            deadline = TargetDeadline(120)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                with pytest.raises(IndividualUnavailable) as error:
+                    DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                        target.post_url("10")
+                    )
+            assert error.value.post_id == "10" and error.value.reason == "unavailable"
+            for path in ("/login/", "/checkpoint/"):
+                browser.navigate("https://www.facebook.com" + path)
+                with pytest.raises(AuthenticationRequired):
+                    FacebookDiscussion(
+                        browser, Facebook(), target, "10", TargetDeadline(30)
+                    ).ready()
+            fixture.mode = "success"
+            capture = browser.capture_responses
+
+            def limited_capture(
+                endpoint: str, *, max_bytes: int = 16_777_216
+            ) -> AbstractContextManager[ResponseMessages]:
+                """Exercise actual browser response overflow with a small controlled byte allowance."""
+                return capture(endpoint, max_bytes=256)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(browser, "capture_responses", limited_capture)
+                deadline = TargetDeadline(120)
+                with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                    with pytest.raises(AudreError, match="response budget exceeded"):
+                        DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                            target.post_url("10")
+                        )

@@ -487,7 +487,7 @@ def test_collection_preflight_limits_targets_entities_and_sites(tmp_path: Path) 
             ],
         }
     )
-    assert pipeline.prepare(plan, models).steps[0].settings["max_posts_per_target"] == 20
+    assert pipeline.prepare(plan, models).steps[0].settings["historical_backstop_days"] == 3
     plan.steps[0].inputs["entity"] = "outside"
     with pytest.raises(ConfigurationError, match="undeclared entity"):
         pipeline.prepare(plan, models)

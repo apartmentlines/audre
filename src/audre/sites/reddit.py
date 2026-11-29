@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from audre.sites.login import FormLoginSite
-from audre.domain.contracts import CollectedRecord, JsonObject
+from audre.domain.contracts import Entity, JsonObject
 from audre.domain.interfaces import StepContext
-from audre.sites.reddit_collection import RedditCollector
+from audre.domain.retrieval import RedditRetrievalSettings, TargetCollection
+from audre.sites.reddit_retrieval import RedditRetrieval
+from audre.sites.retrieval import TargetReadContext
 from audre.sites.reddit_data import RedditTarget
 
 
@@ -13,9 +15,14 @@ class Reddit(FormLoginSite):
     """Support the username/password form while leaving SSO and challenges private."""
 
     name = "reddit"
+    collection_settings = RedditRetrievalSettings
     home_url = "https://www.reddit.com/"
     login_url = "https://www.reddit.com/login/"
-    authenticated_selector = 'shreddit-app[user-logged-in="true"], a[href="/logout/"], a[href="https://www.reddit.com/logout/"]'
+    authenticated_selector = (
+        'shreddit-app[user-logged-in="true"], a[href="/logout/"], '
+        'a[href="https://www.reddit.com/logout/"], '
+        'body.loggedin:has(form[action$="/logout"][method="post"])'
+    )
     username_selector = 'input[name="username"]:visible'
     password_selector = 'input[name="password"]:visible'
     submit_selector = 'button[type="submit"]:visible'
@@ -26,7 +33,12 @@ class Reddit(FormLoginSite):
         return RedditTarget(target).url
 
     def collect(
-        self, target: str, settings: JsonObject, context: StepContext
-    ) -> list[CollectedRecord]:
-        """Read bounded subreddit threads without publishing temporary observations."""
-        return RedditCollector(self).collect(target, settings, context)
+        self, target: str, entity: Entity, settings: JsonObject, context: StepContext
+    ) -> TargetCollection:
+        """Complete both required subreddit feeds without publishing temporary observations."""
+        return RedditRetrieval(
+            self,
+            target,
+            RedditRetrievalSettings.model_validate(settings),
+            TargetReadContext.for_step(entity, self.name, context),
+        ).collect()

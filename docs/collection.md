@@ -10,7 +10,7 @@ failures affect other targets.
 Read collected data from the command line without starting a server:
 
 ```sh
-audre records --entity reddit_subreddits --limit 10 --json
+audre records --entity reddit_subreddits --limit 10
 audre records --run RUN_ID --limit 10 --json
 ```
 
@@ -21,11 +21,13 @@ outcomes and publication counts alongside the records, including for failed plan
 An empty result can be valid; check the target outcome to distinguish a quiet
 source from a collection failure.
 
-Each response contains one page under `data`, with records, schemas,
-`total_matches`, and `next_cursor`. Continue with `--cursor CURSOR` and the same
-filters until `next_cursor` is null. `--mode new_in_context` includes ancestors
-marked with `is_match: false`. Without `--json`, the page is printed as indented
-JSON without the result envelope.
+Increase `--limit` to read more matches. See
+[pager controls](diagnostics.md#start-with-the-affected-run) for terminal navigation.
+
+JSON responses contain one page under `data`, with records, schemas,
+`total_matches`, and `next_cursor`. Continue
+with `--cursor CURSOR` and the same filters until `next_cursor` is null.
+`--mode new_in_context` includes ancestors marked with `is_match: false`.
 
 Use `--time-field source_posted`, `first_published` (default), or `content_changed`
 with timezone-aware `--since` and `--until` timestamps. For incremental reads,

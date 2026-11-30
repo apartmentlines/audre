@@ -524,8 +524,9 @@ class AudreShell(Cmd):
                     flags.extend([f"--{name}-dir", str(self.resolver.absolute(path))])
             if options.env_file is not None:
                 flags.extend(["--env-file", str(self.resolver.absolute(options.env_file))])
-            self.present(
-                "success",
+            self.present_listing(
+                args,
+                options,
                 {"runs": [run for run in service.queries.status(request)]},
                 detailed=bool(request.run_id or request.attempt_id),
                 command_suffix=" " + shlex.join(flags) if flags else "",
@@ -535,9 +536,38 @@ class AudreShell(Cmd):
     def do_records(self, args: argparse.Namespace) -> None:
         """Read a bounded page of committed values without collecting or changing records."""
         request = RecordArguments.query(args)
-        with self.configured(args) as (_, _, _, writer):
+        with self.configured(args) as (options, _, _, writer):
             page = RecordQueries(writer.database).query(request)
-            self.present("success", page.model_dump(mode="json"))
+            self.present_listing(
+                args,
+                options,
+                page.model_dump(mode="json"),
+            )
+
+    def present_listing(
+        self,
+        args: argparse.Namespace,
+        options: InvocationOptions,
+        data: JsonObject,
+        *,
+        detailed: bool = False,
+        command_suffix: str = "",
+    ) -> None:
+        """Use a terminal pager for human listings while preserving machine envelopes."""
+        if self.machine_output:
+            self.present("success", data)
+            return
+        if "records" in data:
+            visible = {key: value for key, value in data.items() if key != "next_cursor"}
+            text = json.dumps(visible, ensure_ascii=False, indent=2)
+        else:
+            text = "\n".join(
+                HumanOutput.lines(data, detailed=detailed, command_suffix=command_suffix)
+            )
+        if args.no_pager or options.non_interactive:
+            self.poutput(text, apply_style=False)
+        else:
+            self.ppaged(text)
 
     @with_argparser(DataArguments.parser)
     def do_data(self, args: argparse.Namespace) -> None:
@@ -628,10 +658,10 @@ class AudreShell(Cmd):
         if args.action == "stop":
             if updates or clear:
                 raise ConfigurationError("logs stop does not accept selection filters")
-            cursor = self.log_controller.stop()
-            self.perror("Log view stopped." if cursor else "No active log view.")
-            if cursor:
-                self.perror(f"Resume: {cursor}")
+            position = self.log_controller.stop()
+            self.perror("Log view stopped." if position is not None else "No active log view.")
+            if position is not None:
+                self.perror(EventOutput.resume_hint(position))
         else:
             try:
                 self.log_controller.refine(updates, clear)

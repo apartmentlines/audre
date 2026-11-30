@@ -213,7 +213,10 @@ def status_parser() -> CommandParser:
         "--until", type=datetime.fromisoformat, help="Exclusive ISO timestamp with timezone"
     )
     parser.add_argument(
-        "--limit", type=int, default=50, help="Maximum page size (default: %(default)s)"
+        "--limit", type=int, default=10, help="Maximum runs, 1–500 (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--no-pager", action="store_true", help="Print directly without a terminal pager"
     )
     CommonOptions.add(parser)
     return parser

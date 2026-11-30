@@ -245,11 +245,7 @@ class ReplLogController:
                     cursor = follower.resume_cursor
                     summary = Group(
                         view.output.renderer.notice(message),
-                        (
-                            Text(f"Resume: {cursor}", no_wrap=True, overflow="ignore")
-                            if cursor
-                            else Text("")
-                        ),
+                        (Text(EventOutput.resume_hint(follower.position)) if cursor else Text("")),
                     )
                     view.pending = AlertBatch(lambda: summary, lambda: self.valid(view))
                     final_batch = view.pending
@@ -270,12 +266,12 @@ class ReplLogController:
         if view is not None and view.worker is not None:
             view.worker.join(timeout=15)
 
-    def stop(self) -> str | None:
-        """Detach the active view and return its last acknowledged resume cursor."""
+    def stop(self) -> int | None:
+        """Detach the active view and return its last acknowledged local event position."""
         with self.lock:
             view = self.view
             self.view = None
             if view is not None:
                 self.cancel(view)
         self.join(view)
-        return view.resources.follower.resume_cursor if view is not None else None
+        return view.resources.follower.position if view is not None else None

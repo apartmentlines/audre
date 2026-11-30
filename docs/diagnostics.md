@@ -4,7 +4,11 @@
 
 ```sh
 audre status
+audre status --limit 50
 ```
+
+Status defaults to the 10 newest runs. Long terminal output from status and
+records opens a pager: Space advances, `q` exits. Use `--no-pager` to print directly.
 
 Replace `RUN_ID` below with an ID from the output:
 
@@ -73,18 +77,15 @@ logs stop
 ```
 
 Refinement applies to subsequent output. Start another follow to change the run
-or replay older history. `logs stop` reports a resume cursor. To continue later,
-replace `CURSOR` with that value and repeat the same filters:
+or replay older history. Human log output and `logs stop` report a numeric
+`--after-event` position. To continue later, replace `EVENT_ID` with that number
+and repeat the same filters and installation:
 
 ```sh
-audre logs --run RUN_ID --severity debug --resume CURSOR --follow
+audre logs --run RUN_ID --severity debug --after-event EVENT_ID --follow
 ```
 
-This example resumes a viewer filtered only by that run and severity. Filters
-must match the saved cursor. `--cursor` continues a finite snapshot; `--resume`
-catches up after an earlier scan. Tail, cursor, resume, and `--after-event` are
-alternative starting positions. Follow cannot be combined with `--until` or
-`--cursor`.
+Omit `--follow` to read the available events and exit.
 
 ## Inspect page-load failures
 

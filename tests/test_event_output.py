@@ -171,6 +171,24 @@ def test_ndjson_pages_flush_and_broken_pipe_only_detaches(database: Database) ->
     assert len(EventReader(database).events(LocalEventQuery()).events) == 5
 
 
+def test_human_log_continuation_uses_numeric_position(database: Database) -> None:
+    """Offer a short numeric checkpoint that resumes without replaying displayed events."""
+    writer = EventWriter(database, SecretRedactor())
+    writer.emit(
+        Event(occurred_at=datetime.now(UTC), severity="info", operation="test", message="first")
+    )
+    follower = EventFollower(EventReader(database), LocalEventQuery())
+    output, notices = io.StringIO(), io.StringIO()
+    assert EventOutput(output, notices, machine=False).run(follower) == 0
+    assert f"--after-event {follower.position}" in notices.getvalue()
+    assert follower.resume_cursor and follower.resume_cursor not in notices.getvalue()
+    writer.emit(
+        Event(occurred_at=datetime.now(UTC), severity="info", operation="test", message="second")
+    )
+    rest = EventReader(database).events(LocalEventQuery(after_event_id=follower.position))
+    assert [event["message"] for event in rest.events] == ["second"]
+
+
 def test_interrupt_and_viewer_failure_use_stream_framing(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:

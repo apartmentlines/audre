@@ -9,6 +9,7 @@ import sys
 import shlex
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager
+from datetime import UTC, datetime, timedelta
 from threading import Event as Cancellation
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,8 @@ from audre.cli.parsers import entity_choices, user_choices
 from audre.cli.shell import AudreShell
 from audre.config.credentials import Credentials
 from audre.config.paths import DirectoryOverrides, Setup
-from audre.diagnostics.events import EventWriter
+from audre.diagnostics.events import AuditLifecycle, EventWriter
+from audre.diagnostics.redaction import SecretRedactor
 from audre.plans.runner import RunService
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.data import DataService
@@ -84,6 +86,51 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> Iterator[CommandFixture]:
         yield CommandFixture(fixture)
     finally:
         fixture.database.close()
+
+
+def test_status_default_limit_order_and_filters(commands: CommandFixture) -> None:
+    """Show the newest ten matching runs and honor a larger requested limit."""
+    lifecycle = AuditLifecycle(EventWriter(commands.runner.database, SecretRedactor()))
+    now = datetime.now(UTC)
+    identifiers = []
+    for index in range(23):
+        run = lifecycle.start_run(
+            "selected" if index < 22 else "other",
+            "test",
+            1,
+            "test",
+            "owner",
+            now + timedelta(seconds=index),
+        )
+        identifiers.append(str(run.id.value))
+    first = commands.command("status --profile selected")["data"]
+    assert [run["id"] for run in first["runs"]] == identifiers[12:22][::-1]
+    larger = commands.command("status --profile selected --limit 50")["data"]
+    assert [run["id"] for run in larger["runs"]] == identifiers[:22][::-1]
+    assert commands.command("status --limit 0")["status"] == "configuration"
+
+
+@pytest.mark.parametrize("command", ["status", "records"])
+def test_listing_human_pager_and_bypass(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    """Share paging in CLI/REPL while keeping JSON and noninteractive invocations unpaged."""
+    commands.command("run default --non-interactive")
+    commands.command("run default --non-interactive")
+    commands.shell.defaults = InvocationOptions()
+    pages: list[str] = []
+    monkeypatch.setattr(commands.shell, "ppaged", pages.append)
+    commands.shell.onecmd_plus_hooks(f"{command} --limit 1")
+    assert len(pages) == 1 and pages[0]
+    assert "next_cursor" not in pages[0]
+    commands.shell.repl_active = True
+    commands.shell.onecmd_plus_hooks(f"{command} --limit 1")
+    assert len(pages) == 2 and pages[-1] == pages[0]
+    for flags in ("--no-pager", "--non-interactive", "--json"):
+        commands.shell.onecmd_plus_hooks(f"{command} --limit 1 {flags}")
+    assert len(pages) == 2
 
 
 def test_run_validate_status_logs_export_share_real_library_outcomes(
@@ -271,7 +318,8 @@ def test_records_direct_cli_and_human_output_use_selected_installation(
     assert page["total_matches"] == 2
     commands.shell.defaults = InvocationOptions()
     human = commands.command(f"records --run {run}")
-    assert commands.shell.command_status == 0 and human == page
+    assert commands.shell.command_status == 0
+    assert human == {key: value for key, value in page.items() if key != "next_cursor"}
 
 
 def test_execution_exit_codes_distinguish_defer_failure_overlap_and_cancel(

@@ -219,8 +219,13 @@ class EventOutput:
                 Cmd2GeneralConsole(file=self.output).print("No matching events.")
             if follower.resume_cursor:
                 Cmd2GeneralConsole(file=self.notices).print(
-                    Text(f"Resume: {follower.resume_cursor}", no_wrap=True, overflow="ignore")
+                    Text(self.resume_hint(follower.position))
                 )
+
+    @staticmethod
+    def resume_hint(position: int) -> str:
+        """Offer a compact local continuation while machine output retains protected cursors."""
+        return f"Continue with --after-event {position} using the same filters and installation."
 
     def run(self, follower: EventFollower) -> int:
         """View synchronously without turning a viewer failure into collection cancellation."""

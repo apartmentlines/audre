@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import bz2
+import fcntl
 import json
 import os
 import select
+import shutil
 import signal
+import struct
 import subprocess
 import sys
 import time
+import termios
 from pathlib import Path
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -72,6 +76,39 @@ class TerminalSession:
                 self.process.kill()
                 self.process.wait(timeout=5)
             os.close(self.master)
+
+
+@pytest.mark.skipif(shutil.which("less") is None, reason="requires the less terminal pager")
+def test_repl_status_pager_scroll_and_quit() -> None:
+    """Scroll a larger requested list through the actual pager and restore the prompt."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    database = Database(setup.paths.database_url(setup.settings))
+    lifecycle = AuditLifecycle(EventWriter(database, SecretRedactor()))
+    now = datetime.now(UTC)
+    identifiers = [
+        str(
+            lifecycle.start_run(
+                "default", "test", 1, "test", "owner", now + timedelta(seconds=index)
+            ).id.value
+        )
+        for index in range(19)
+    ]
+    database.close()
+    terminal = TerminalSession()
+    try:
+        fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 8, 120, 0, 0))
+        terminal.until("audre>")
+        terminal.send("status --limit 19\n")
+        terminal.until(identifiers[-1])
+        terminal.send(" ")
+        terminal.until(identifiers[8])
+        terminal.send("q")
+        terminal.until("audre>")
+        terminal.send("quit\n")
+        assert terminal.process.wait(timeout=10) == 0
+    finally:
+        terminal.close()
 
 
 @pytest.mark.parametrize("bracketed", [False, True])

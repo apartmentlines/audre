@@ -65,7 +65,10 @@ class RecordArguments:
         )
         parser.add_argument("--cursor", help="Next page cursor; repeat the same selection")
         parser.add_argument(
-            "--limit", type=int, default=50, help="Matches per page, 1–500 (default: %(default)s)"
+            "--limit", type=int, default=50, help="Maximum matches, 1–500 (default: %(default)s)"
+        )
+        parser.add_argument(
+            "--no-pager", action="store_true", help="Print directly without a terminal pager"
         )
         parser.add_argument(
             "--max-response-records",

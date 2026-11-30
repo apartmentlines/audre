@@ -7,7 +7,9 @@ import json
 import subprocess
 import sys
 import shlex
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager
+from threading import Event as Cancellation
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,8 @@ from audre.config.credentials import Credentials
 from audre.config.paths import DirectoryOverrides, Setup
 from audre.diagnostics.events import EventWriter
 from audre.plans.runner import RunService
-from audre.storage.locks import Ownership
+from audre.storage.locks import Ownership, OwnershipUnavailable
+from audre.storage.data import DataService
 from audre.users.service import UserService
 from test_runner import MemoryWorker, RunnerFixture
 
@@ -584,6 +587,192 @@ def test_completion_does_not_create_storage(commands: CommandFixture, tmp_path: 
     assert commands.complete(f"status --config-dir {config} --data-dir {data} --run ") == ()
     assert not list(data.iterdir())
     assert commands.complete(f"run --env-file {tmp_path}/absent ") == ("default",)
+
+
+def test_data_commands_confirm_preview_and_preserve_history(
+    commands: CommandFixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Direct and REPL dispatch share preview, confirmation, JSON and cancellation behavior."""
+    commands.command("run default --non-interactive")
+    history = commands.command("status")["data"]["runs"]
+    users = UserService(commands.runner.database, commands.runner.setup.paths.config_dir)
+    users.add("reader", "fixture-password")
+    users.grant("reader", "reddit_subreddits")
+    inventory = commands.command("data list")["data"]["data_entities"]
+    assert {item["entity"] for item in inventory} == {"facebook_groups", "reddit_subreddits"}
+    before = commands.command("data show reddit_subreddits")["data"]["data_summary"]
+    assert before["counts"]["records"] == 1
+    assert (
+        commands.command("data clear reddit_subreddits --non-interactive")["status"]
+        == "configuration"
+    )
+    assert commands.shell.command_status == 2
+    assert commands.command("data show reddit_subreddits")["data"]["data_summary"] == before
+    commands.shell.stdin = TerminalInput()
+
+    def decline(prompt: str, **kwargs: object) -> str:
+        preview = capsys.readouterr().err
+        assert "reddit_subreddits" in preview and "1 records" in preview
+        assert "all profiles" in preview
+        return ""
+
+    monkeypatch.setattr(commands.shell, "read_input", decline)
+    assert commands.command("data clear reddit_subreddits")["status"] == "cancelled"
+    assert commands.shell.command_status == 130
+
+    def approve(prompt: str, **kwargs: object) -> str:
+        assert "1 records" in capsys.readouterr().err
+        return "yes"
+
+    monkeypatch.setattr(commands.shell, "read_input", approve)
+    result = commands.command("data clear reddit_subreddits")
+    assert result["status"] == "success" and commands.shell.command_status == 0
+    assert result["data"]["cleared_data"] == before
+    assert (
+        commands.command("data show reddit_subreddits")["data"]["data_summary"]["counts"]["records"]
+        == 0
+    )
+    assert commands.command("status")["data"]["runs"] == history
+    assert users.list()[0].entities == ["reddit_subreddits"]
+    assert (
+        commands.command("data show facebook_groups")["data"]["data_summary"]["counts"]["records"]
+        == 1
+    )
+    assert (
+        commands.command("data clear facebook_groups --yes --non-interactive")["status"]
+        == "success"
+    )
+    assert commands.command("data show missing")["status"] == "configuration"
+
+
+def test_data_clear_rejects_active_collection(commands: CommandFixture) -> None:
+    """The run is registered before callbacks and collection begin, including with no attempts."""
+    commands.command("run default --non-interactive")
+    result: list[str] = []
+
+    def on_started(run: object) -> None:
+        result.append(commands.command("data clear reddit_subreddits --yes")["status"])
+        assert commands.shell.command_status == 4
+
+    commands.runner.service.run("default", on_started=on_started)
+    assert result == ["ownership_unavailable"]
+    assert DataService(commands.runner.database).show("reddit_subreddits").counts.records == 1
+
+
+def test_new_collection_cannot_register_during_clear(
+    commands: CommandFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A collector must acquire the clear/publication gate before registering or reading feeds."""
+    publication = Ownership.publication
+
+    def immediate(
+        ownership: Ownership,
+        entities: Sequence[str],
+        timeout: float = 30,
+        cancellation: Cancellation | None = None,
+    ) -> AbstractContextManager[None]:
+        return publication(ownership, entities, timeout=0, cancellation=cancellation)
+
+    with publication(Ownership(commands.runner.database), ["reddit_subreddits"]):
+        monkeypatch.setattr(Ownership, "publication", immediate)
+        with pytest.raises(OwnershipUnavailable):
+            commands.runner.service.run("default")
+    assert all(site.calls == 0 for site in commands.runner.sites.values())
+    assert commands.command("status")["data"]["runs"] == []
+
+
+def test_data_target_selection_and_cancelled_input(
+    commands: CommandFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Target arguments reach the service, and interrupted confirmation preserves stored data."""
+    commands.command("run default --non-interactive")
+    alias = "https://www.reddit.com/r/GROUP/"
+    scoped = commands.command(f"data show reddit_subreddits --target {alias}")["data"][
+        "data_summary"
+    ]
+    commands.shell.stdin = TerminalInput()
+
+    def interrupted(prompt: str, **kwargs: object) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(commands.shell, "read_input", interrupted)
+    assert (
+        commands.command(f"data clear reddit_subreddits --target {alias}")["status"] == "cancelled"
+    )
+    assert commands.shell.command_status == 130
+    assert (
+        commands.command(f"data show reddit_subreddits --target {alias}")["data"]["data_summary"]
+        == scoped
+    )
+    result = commands.command(
+        f"data clear reddit_subreddits --target {alias} --yes --non-interactive"
+    )
+    assert result["status"] == "success" and result["data"]["cleared_data"] == scoped
+
+
+def test_data_completion_uses_canonical_targets_and_selected_installation(
+    commands: CommandFixture, tmp_path: Path
+) -> None:
+    """Exercise actual tab completion after configuration and diagnostic history disappear."""
+    from sqlalchemy import delete
+    from audre.storage.tables import EventRow, RunRow
+    from test_retrieval_tracking import TrackingFixture
+
+    assert "data" in commands.complete("da")
+    assert set(commands.complete("data ")) == {"list", "show", "clear"}
+    commands.command("run default --non-interactive")
+    empty = TrackingFixture(commands.runner.database, entity="empty_discussion", community="empty")
+    empty.publish(empty.collection(empty=True))
+    service = DataService(commands.runner.database)
+    targets = service.show("reddit_subreddits").targets
+    root = commands.runner.setup.paths.config_dir
+    (root / "entities" / "reddit_subreddits.toml").unlink()
+    (root / "plans" / "collect_reddit.toml").unlink()
+    with commands.runner.database.transaction() as session:
+        session.execute(delete(EventRow))
+        session.execute(delete(RunRow))
+    for operation in ("show", "clear"):
+        assert "reddit_subreddits" in commands.complete(f"data {operation} ")
+        assert commands.complete(f"data {operation} reddit") == ("reddit_subreddits",)
+        choices = commands.complete(f"data {operation} reddit_subreddits --target ")
+        assert set(choices) == set(targets)
+        assert not any("facebook" in target for target in choices)
+        assert "--json" in commands.complete(f"data {operation} reddit_subreddits --")
+        assert commands.complete(f"data {operation} missing --target ") == ()
+        assert set(targets) == set(
+            commands.complete(f"data {operation} --config-dir {root} reddit_subreddits --target ")
+        )
+    assert "--yes" in commands.complete("data clear reddit_subreddits --")
+    for operation in ("show", "clear"):
+        assert commands.complete(f"data {operation} empty_discussion --target ") == (
+            empty.scope.target,
+        )
+    for entity, alias, canonical in (
+        ("reddit_subreddits", "https://www.reddit.com/r/GROUP/", targets[0]),
+        ("empty_discussion", empty.scope.target.rstrip("/"), empty.scope.target),
+    ):
+        result = commands.command(f"data show {entity} --target {alias}")
+        assert result["status"] == "success"
+        assert result["data"]["data_summary"]["target"] == canonical
+    absent = tmp_path / "empty-data"
+    assert commands.complete(f"data show --data-dir {absent} ") == ()
+    assert not absent.exists()
+
+
+def test_data_human_output(commands: CommandFixture) -> None:
+    """Readable data inspection displays the same counts and scope as JSON."""
+    commands.command("run default --non-interactive")
+    commands.shell.defaults = InvocationOptions()
+    for command, expected in (
+        ("data list", "reddit_subreddits: 1 records"),
+        ("data show reddit_subreddits", "Last collection at:"),
+        ("data clear reddit_subreddits --yes", "Collected data cleared:"),
+    ):
+        commands.output.seek(0)
+        commands.output.truncate()
+        commands.shell.onecmd_plus_hooks(command)
+        assert commands.shell.command_status == 0
+        assert expected in commands.output.getvalue()
 
 
 def test_targeted_status_displays_details_evidence_and_log_commands(

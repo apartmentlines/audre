@@ -34,6 +34,31 @@ save the completed sweep's `next_after_publication` and pass it as
 `audre help records` lists selection and response-size options. Local CLI reads
 have access to all stored entities; use [MCP](mcp.md) for account-scoped access.
 
+## Manage stored entity data
+
+List stored entities, then inspect one's counts and targets. Replace `ENTITY`
+with a name returned by `data list`:
+
+```sh
+audre data list
+audre data show ENTITY
+```
+
+Wait for active collection to finish, then replace `TARGET` with an exact target
+from `data show ENTITY`:
+
+```sh
+audre data clear ENTITY --target 'TARGET'
+```
+
+`clear` previews the scope and deletion counts, then asks for confirmation,
+defaulting to no. Omit `--target` to clear the whole entity.
+
+Deletion removes records, their revisions, and collection checkpoints for every
+profile sharing that entity and database. Configuration and run history remain.
+Later runs can collect the cleared data again within the
+[configured collection window](#adjust-collection-settings).
+
 ## Adjust collection settings
 
 Edit the existing `[steps.settings]` table in the relevant plan:

@@ -15,6 +15,12 @@ Read the repository's `AGENTS.md` and inspect the working tree before editing.
 Use the existing editable Python environment; confirm it points to this checkout.
 Apply available language skills for code changes. Keep staging with the developer.
 
+**NEVER run `audre data clear` without explicit developer approval for the
+installation, entity, and target scope being cleared.** Repair authorization
+does not authorize deleting collected data; `--yes` only bypasses the CLI prompt.
+Use `audre data list` and `audre data show ENTITY` for inspection. See
+[stored data management](../../../docs/collection.md#manage-stored-entity-data).
+
 Use [audre-operate](../audre-operate/SKILL.md) for run control and routine triage.
 When arriving with a diagnostic bundle, inspect it before triggering another live
 collection. Record the profile, run/attempt IDs, failed target/pass, error category,

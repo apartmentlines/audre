@@ -28,6 +28,8 @@ from audre.cli.log_arguments import LogArguments
 from audre.cli.repl_events import ReplLogController
 from audre.cli.run_events import RunEventView
 from audre.cli.record_arguments import RecordArguments
+from audre.cli.data_arguments import DataArguments
+from audre.cli.data_output import DataOutput
 from audre.cli.parsers import (
     profile_parser,
     config_parser,
@@ -61,6 +63,7 @@ from audre.plans.runner import RunService
 from audre.mcp.service import MCPService
 from audre.web.service import WebService
 from audre.storage.database import Database
+from audre.storage.data import DataService, DataSummary
 from audre.storage.locks import OwnershipUnavailable
 from audre.storage.queries import RecordQueries
 from audre.users.service import UserService
@@ -536,6 +539,56 @@ class AudreShell(Cmd):
             page = RecordQueries(writer.database).query(request)
             self.present("success", page.model_dump(mode="json"))
 
+    @with_argparser(DataArguments.parser)
+    def do_data(self, args: argparse.Namespace) -> None:
+        """Inspect stored scopes or clear them after a preview and explicit confirmation."""
+        with self.configured(args) as (options, _, _, writer):
+            service = DataService(writer.database)
+            if args.operation == "list":
+                self.present("success", {"data_entities": [dict(item) for item in service.list()]})
+                return
+            if args.operation == "show":
+                self.present(
+                    "success",
+                    {
+                        "data_summary": service.show(args.entity, args.target).model_dump(
+                            mode="json"
+                        )
+                    },
+                )
+                return
+
+            def confirm(summary: DataSummary) -> bool:
+                """Keep previews on stderr so stdout remains one JSON result envelope."""
+                for line in DataOutput.summary(summary.model_dump(mode="json")):
+                    self.perror(line, apply_style=False)
+                self.perror(
+                    "Clearing affects all profiles sharing this entity. Run history and configuration are retained.",
+                    apply_style=False,
+                )
+                if args.yes:
+                    return True
+                if options.non_interactive or not self.stdin.isatty():
+                    raise ConfigurationError(
+                        "Data clearing requires --yes without an interactive terminal"
+                    )
+                return self.read_input(
+                    "Delete this collected data? [y/N] ", history=[]
+                ).strip().lower() in {"y", "yes"}
+
+            removed = service.clear(args.entity, args.target, confirm)
+            if removed is None:
+                self.command_status = 130
+                self.present("cancelled", {"message": "Deletion declined"})
+            else:
+                self.present(
+                    "success",
+                    {
+                        "message": "Collected data cleared",
+                        "cleared_data": removed.model_dump(mode="json"),
+                    },
+                )
+
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:
         """Read bounded history, follow commits, or manage the active REPL log view."""
@@ -685,6 +738,10 @@ class AudreShell(Cmd):
                     {"schema_version": 1, "status": status, "data": data}, ensure_ascii=False
                 )
             )
+            return
+        if any(name in data for name in ("data_entities", "data_summary", "cleared_data")):
+            for line in DataOutput.lines(data):
+                self.poutput(line, apply_style=False)
             return
         if "records" in data:
             self.poutput(json.dumps(data, ensure_ascii=False, indent=2), apply_style=False)

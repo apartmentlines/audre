@@ -168,14 +168,15 @@ class RunService:
             prepared = self.validate(profile, overrides)
             CrashRecovery(self.writer).reconcile(str(path), socket.gethostname(), datetime.now(UTC))
             TemporaryWorkspace.cleanup_abandoned(self.setup.paths.cache_dir)
-            run = self.audit.start_run(
-                profile,
-                str(path),
-                os.getpid(),
-                socket.gethostname(),
-                str(uuid4()),
-                datetime.now(UTC),
-            )
+            with Ownership(self.database).publication(sorted(prepared.entities)):
+                run = self.audit.start_run(
+                    profile,
+                    str(path),
+                    os.getpid(),
+                    socket.gethostname(),
+                    str(uuid4()),
+                    datetime.now(UTC),
+                )
             control = RunControl(cancellation or Cancellation(), interactive, notify)
             started = monotonic()
             if on_started is not None:

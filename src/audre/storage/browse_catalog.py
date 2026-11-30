@@ -36,9 +36,9 @@ class BrowseCatalog:
     ) -> None:
         self.entities = {name: entity.model_copy(deep=True) for name, entity in entities.items()}
         self.classifier = classifier
-        self._summaries: OrderedDict[tuple[object, str | None, str | None, int], EntitySummary] = (
-            OrderedDict()
-        )
+        self._summaries: OrderedDict[
+            tuple[object, str | None, str | None, int, int, int], EntitySummary
+        ] = OrderedDict()
         self._lock = Lock()
 
     def tabs(self, session: Session) -> list[EntityTab]:
@@ -121,8 +121,18 @@ class BrowseCatalog:
     def summary(
         self, session: Session, entity: str | None, target: str | None, watermark: int
     ) -> EntitySummary:
-        """Reuse only bounded metadata summaries at the same committed entity boundary."""
-        key = session.get_bind().engine, entity, target, watermark
+        """Reuse summaries only while publication and scope sizes remain unchanged."""
+        records = (
+            session.scalar(self.records(entity, target).with_only_columns(func.count(RecordRow.id)))
+            or 0
+        )
+        feeds = select(func.count()).select_from(FeedTrackingRow)
+        if entity is not None:
+            feeds = feeds.where(FeedTrackingRow.entity == entity)
+        if target is not None:
+            feeds = feeds.where(FeedTrackingRow.target == target)
+        feed_count = session.scalar(feeds) or 0
+        key = session.get_bind().engine, entity, target, watermark, records, feed_count
         with self._lock:
             cached = self._summaries.get(key)
             if cached is not None:

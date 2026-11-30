@@ -27,11 +27,13 @@ from audre.domain.errors import ConfigurationError, ErrorCategory
 from audre.domain.event_queries import EventQuery
 from audre.sites.registry import Sites
 from audre.storage.database import Database
+from audre.storage.data import DataService
 from audre.storage.tables import (
     AttemptEntityRow,
     AttemptRow,
     EventEntityRow,
     EventRow,
+    EntityRow,
     RunRow,
     UserRow,
 )
@@ -75,15 +77,32 @@ class CompletionCatalog:
                 values[name] = CompletionItem(name)
         if historical or category == "users":
             try:
-                request = self.request(category, tokens)
                 with self.session() as session:
-                    for item in self.retained(session, category, request):
+                    items = (
+                        self.stored_data(session, category, tokens)
+                        if category in {"data_entities", "data_targets"}
+                        else self.retained(session, category, self.request(category, tokens))
+                    )
+                    for item in items:
                         values[str(item.value)] = item
             except Exception:
                 logging.getLogger(__name__).debug(
                     "Retained completion unavailable for %s", category
                 )
         return Choices(items=list(values.values())[: self.limit])
+
+    def stored_data(
+        self, session: Session, category: str, tokens: dict[str, list[str]]
+    ) -> Iterator[CompletionItem]:
+        """Complete durable data scopes independently of configuration and event retention."""
+        if category == "data_entities":
+            statement = select(EntityRow.name).order_by(EntityRow.name).limit(self.limit)
+        elif tokens.get("entity"):
+            statement = DataService.targets(tokens["entity"][-1]).limit(self.limit)
+        else:
+            return
+        for name in session.scalars(statement):
+            yield CompletionItem(name)
 
     def configured(self, category: str, tokens: dict[str, list[str]]) -> list[str]:
         """Narrow configured names through selected profiles, plans, entities and sites."""

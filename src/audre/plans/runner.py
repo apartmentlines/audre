@@ -15,7 +15,8 @@ from threading import Event as Cancellation, Lock
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from playwright.sync_api import Error as BrowserError
+from audre.browser.errors import BrowserFailures, BrowserTransportError
 from pydantic import Field, JsonValue, computed_field
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -561,7 +562,7 @@ class AttemptExecutor:
             except AuthenticationRequired as exc:
                 if not self.authenticate(exc, browsers):
                     return None
-            except (AudreError, BrowserTimeout) as exc:
+            except (AudreError, BrowserError) as exc:
                 for browser in browsers.values():
                     browser.capture_failure("collection", type(exc).__name__)
                 error = self.normalize(exc)
@@ -589,7 +590,7 @@ class AttemptExecutor:
                     self.check()
                 waited += delay
                 attempts += 1
-                if isinstance(exc, BrowserTimeout):
+                if isinstance(error, BrowserTransportError):
                     for browser in browsers.values():
                         self.check()
                         browser.relaunch(headless=self.profile.profile.headless)
@@ -773,13 +774,7 @@ class AttemptExecutor:
     @staticmethod
     def normalize(error: BaseException) -> AudreError:
         """Classify known timeouts; unexpected exceptions remain hard failures with safe descriptions."""
-        if isinstance(error, AudreError):
-            return error
-        if isinstance(error, KeyboardInterrupt):
-            return AudreError("Profile run cancelled", ErrorCategory.CANCELLATION)
-        if isinstance(error, BrowserTimeout):
-            return AudreError("Browser operation timed out", ErrorCategory.TRANSIENT)
-        return AudreError(f"Unexpected {type(error).__name__}; inspect local diagnostics")
+        return BrowserFailures.normalize(error)
 
     def failed(self, exception: BaseException) -> AttemptResult:
         """Retain sanitized stack locations without source values, raw provider errors or local variables."""

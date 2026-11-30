@@ -25,11 +25,17 @@ from audre.sites.facebook_discussion import FacebookDiscussion
 from audre.sites.facebook_feed_browser import FacebookFeedBrowser
 from audre.sites.login import FormLoginSite
 from audre.sites.retrieval import SourceAccumulator, TargetReadContext
-from audre.sites.traversal import ChronologicalTraversal, SourceWindow, TraversalProgress
+from audre.sites.recovery import ReadRecovery
+from audre.domain.interfaces import CollectionBrowserOperations
+from audre.sites.traversal import (
+    ChronologicalTraversal,
+    SourceWindow,
+    TraversalProgress,
+)
 
 
 class FacebookRetrieval:
-    """Retain both pass results until the runner can publish the complete plan atomically."""
+    """Retain both pass results until the runner can publish the complete target atomically."""
 
     def __init__(
         self,
@@ -87,7 +93,7 @@ class FacebookRetrieval:
 
     def feed(self) -> FacebookFeedBrowser:
         """Create a short capture lifetime that never accumulates unrelated discussion responses."""
-        return FacebookFeedBrowser(self.browser, self.site, self.target, self.deadline)
+        return FacebookFeedBrowser(self.browser, self.site, self.target, self.deadline, self.check)
 
     def preflight(self) -> None:
         """Verify both required source modes and reconcile any source-confirmed group alias."""
@@ -138,7 +144,15 @@ class FacebookRetrieval:
             self.reused += 1
             return True
         try:
-            result = self.browser.recover_read(lambda: self.read_discussion(identifier))
+            result = ReadRecovery(
+                self.browser,
+                self.deadline,
+                self.check,
+                self.context.emit,
+                site="facebook",
+                target=self.target.url,
+                source_id=identifier,
+            ).run(lambda browser: self.read_discussion(identifier, browser))
         except IndividualUnavailable as exc:
             self.unavailable[identifier] = exc
             self.event(
@@ -157,12 +171,14 @@ class FacebookRetrieval:
         self.expansions += result.expansions
         return True
 
-    def read_discussion(self, identifier: str) -> DiscussionResult:
+    def read_discussion(
+        self, identifier: str, browser: CollectionBrowserOperations
+    ) -> DiscussionResult:
         """Restart only an incomplete discussion from its verified source document."""
         self.context_fetches += 1
         self.progress.traversal("discussion.expand")
         with FacebookDiscussion(
-            self.browser, self.site, self.target, identifier, self.deadline
+            browser, self.site, self.target, identifier, self.deadline
         ) as adapter:
             return DiscussionTraversal(adapter, self.deadline, self.check).collect(
                 self.target.post_url(identifier)

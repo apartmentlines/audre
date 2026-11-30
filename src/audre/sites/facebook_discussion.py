@@ -113,7 +113,6 @@ class FacebookDiscussion:
             self.canonical_url(url),
             ready=self.ready,
             deadline=self.deadline,
-            responses=self.responses,
         )
         self.browser.wait_visible(
             ':is(main,[role="main"],[role="dialog"]):visible',

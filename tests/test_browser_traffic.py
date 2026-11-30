@@ -228,8 +228,9 @@ def test_empty_429_resumes_same_navigation_with_no_background_traffic(
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("renewed", [False, True])
 def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
-    tmp_path: Path, traffic_server: TrafficServer
+    tmp_path: Path, traffic_server: TrafficServer, renewed: bool
 ) -> None:
     clock = FakeTime()
     origin = f"http://127.0.0.1:{traffic_server.server_port}"
@@ -246,6 +247,13 @@ def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
         browser = worker.session(tmp_path / "fetch-browser", PacingPolicy("fast"))
         browser.traffic = BrowserTraffic(circuit, "127.0.0.1")
         with browser:
+            if renewed:
+                original = browser._owned_page()
+                traffic = browser.traffic
+                browser.renew_page()
+                assert original.is_closed()
+                assert browser._owned_page().context is original.context
+                assert browser.traffic is traffic
 
             def read() -> str:
                 browser.navigate(origin + "/read")
@@ -254,8 +262,23 @@ def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
                 return "current discussion"
 
             with browser.capture_responses(origin + "/data") as responses:
-                completed.append(browser.recover_read(read))
+                from audre.sites.recovery import ReadRecovery
+                from audre.sites.traversal import TargetDeadline
+
+                deadline = TargetDeadline(60)
+                completed.append(
+                    ReadRecovery(
+                        browser,
+                        deadline,
+                        lambda: None,
+                        lambda event: None,
+                        site="local",
+                        target=origin,
+                        source_id="current",
+                    ).run(lambda page: read())
+                )
                 assert responses.drain() == ['<p id="ready">Complete</p>']
+                assert deadline.read_retries == 0
             assert completed == ["prior discussion", "current discussion"]
             assert traffic_server.paths.count("/data") == 3
             assert traffic_server.paths.count("/read") == 3

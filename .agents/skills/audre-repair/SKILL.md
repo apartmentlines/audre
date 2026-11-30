@@ -54,6 +54,7 @@ starting points, relative to the repository root:
 
 | Failure boundary | Code and focused tests |
 | --- | --- |
+| Browser transport or read recovery | `src/audre/browser/errors.py`, `src/audre/browser/responses.py`, `src/audre/sites/recovery.py`; `tests/test_response_buffer.py`, `tests/test_read_recovery.py`, `tests/test_browser_traffic.py` |
 | Facebook feed decoding/order | `src/audre/sites/facebook_feeds.py`, `facebook_feed_browser.py`; `tests/test_facebook_feeds.py`, `test_facebook_feed_browser.py` |
 | Facebook discussion extraction | `src/audre/sites/facebook_data.py`, `facebook_discussion.py`, `facebook_retrieval.py`; corresponding `tests/test_facebook_*.py` |
 | Reddit feed/discussion extraction | `src/audre/sites/reddit_feeds.py`, `reddit_data.py`, `reddit_discussion.py`, `reddit_retrieval.py`; corresponding `tests/test_reddit_*.py` |

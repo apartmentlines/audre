@@ -3,13 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
 import hashlib
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
-
-from audre.diagnostics.logging import EventLogging
-from audre.domain.contracts import Event
 from audre.domain.errors import AudreError
 from audre.domain.interfaces import CollectionBrowserOperations, ResponseMessages
 from audre.sites.facebook_data import FacebookData
@@ -37,14 +32,6 @@ class FacebookPage:
         return ["this content isn't available right now", "this content isn't available at the moment"]
             .some(message => text.includes(message));
     }"""
-    blank = """() => {
-        const visible = e => e.getClientRects().length > 0 &&
-            getComputedStyle(e).visibility !== 'hidden';
-        const surfaces = [...document.querySelectorAll('main,[role="main"],[role="dialog"],[role="feed"]')];
-        const controls = [...document.querySelectorAll('input,button,[role="button"],a[href],[role="alert"],iframe,canvas,video')];
-        return !!document.body && !document.body.innerText.trim() &&
-            surfaces.length > 0 && !surfaces.some(visible) && !controls.some(visible);
-    }"""
 
     def __init__(self, browser: CollectionBrowserOperations, data: FacebookData) -> None:
         self.browser = browser
@@ -59,35 +46,11 @@ class FacebookPage:
         *,
         ready: Callable[[], None],
         deadline: TargetDeadline,
-        responses: ResponseMessages,
     ) -> None:
-        """Reopen a blank initial document once, retaining positive readiness and target limits.
-
-        :param ready: Verify the source location, account and required surface.
-        :param responses: Discard incomplete response data before the same-URL reopen.
-        :raises BrowserTimeout: If a visible page fails readiness or reopening cannot recover.
-        """
+        """Require positive readiness; the enclosing read boundary owns all transient retries."""
         deadline.check()
         browser.navigate(url)
-        try:
-            ready()
-        except BrowserTimeout:
-            deadline.check()
-            if browser.url != url or browser.evaluate(FacebookPage.blank) is not True:
-                raise
-            responses.drain()
-            EventLogging.event(
-                Event(
-                    occurred_at=datetime.now(UTC),
-                    severity="warning",
-                    operation="facebook.page.reopen",
-                    message="Reopening blank Facebook page once",
-                    site="facebook",
-                )
-            )
-            deadline.check()
-            browser.navigate(url)
-            ready()
+        ready()
 
     def read(self, responses: ResponseMessages | None = None) -> None:
         """Read each script once per navigation, then apply newer incremental responses."""

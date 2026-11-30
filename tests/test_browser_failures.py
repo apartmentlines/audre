@@ -238,6 +238,9 @@ def test_failure_snapshot_survives_reopen_children_relaunch_and_export(
             )
             assert evidence["dom_content_loaded"] is True and evidence["load_event"] is False
             assert evidence["capture_errors"] == 0
+            health = evidence["page_health"]
+            assert isinstance(health, dict)
+            assert health["available"] is True and health["performance_available"] is True
             fixture.release()
             browser.navigate("https://fixture.example/healthy")
             browser.wait_visible("#ready")

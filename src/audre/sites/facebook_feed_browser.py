@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from collections.abc import Callable
 import hashlib
 import json
 from time import monotonic
@@ -16,6 +17,8 @@ from audre.domain.interfaces import CollectionBrowserOperations, ResponseMessage
 from audre.sites.facebook_data import FacebookTarget
 from audre.sites.facebook_feeds import FacebookFeedBatch, FacebookFeedData, FacebookFeedMode
 from audre.sites.facebook_page import FacebookPage
+from audre.sites.recovery import ReadRecovery
+from audre.diagnostics.logging import EventLogging
 from audre.sites.login import FormLoginSite
 from audre.sites.traversal import TargetDeadline
 
@@ -49,12 +52,14 @@ class FacebookFeedBrowser:
         site: FormLoginSite,
         target: FacebookTarget,
         deadline: TargetDeadline,
+        check: Callable[[], None] | None = None,
     ) -> None:
         self.browser = browser
         self.site = site
         self.target = target
         self.requested = target.url
         self.deadline = deadline
+        self.check = check or deadline.check
         self.stack = ExitStack()
         self.responses: ResponseMessages | None = None
         self.data: FacebookFeedData | None = None
@@ -105,10 +110,23 @@ class FacebookFeedBrowser:
 
     def open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
         """Select a normal sorted-view URL and verify its returned source section header."""
+        return ReadRecovery(
+            self.browser,
+            self.deadline,
+            self.check,
+            EventLogging.event,
+            site="facebook",
+            target=self.target.url,
+            source_id=mode,
+            fresh_page=False,
+        ).run(lambda browser: self._open(mode))
+
+    def _open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
+        """Recreate all feed parsing state for a verified initial-page retry."""
         if self.responses is None:
             raise AudreError("Facebook feed requires active source response capture")
         self.deadline.check()
-        self.responses.drain()
+        self.responses.reset()
         self.mode = mode
         self.data = FacebookFeedData(self.target, mode)
         self.seen.clear()
@@ -119,7 +137,6 @@ class FacebookFeedBrowser:
             f"{self.target.url}?sorting_setting={mode}",
             ready=self.ready,
             deadline=self.deadline,
-            responses=self.responses,
         )
         return self.read()
 

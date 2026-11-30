@@ -19,6 +19,9 @@ from audre.sites.discussion_dom import DiscussionDOM
 from audre.sites.facebook import Facebook
 from audre.sites.facebook_data import FacebookTarget
 from audre.sites.facebook_discussion import FacebookDiscussion
+from audre.sites.recovery import ReadRecovery
+from audre.domain.interfaces import CollectionBrowserOperations
+from audre.sites.discussion import DiscussionResult
 from audre.sites.traversal import TargetDeadline
 from test_facebook_data import comment
 
@@ -203,10 +206,25 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
             browser._owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(120)
-            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
-                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
-                    target.post_url("10")
-                )
+            adapters: list[FacebookDiscussion] = []
+
+            def read(page: CollectionBrowserOperations) -> DiscussionResult:
+                with FacebookDiscussion(page, Facebook(), target, "10", deadline) as current:
+                    adapters.append(current)
+                    return DiscussionTraversal(current, deadline, lambda: None).collect(
+                        target.post_url("10")
+                    )
+
+            result = ReadRecovery(
+                browser,
+                deadline,
+                lambda: None,
+                lambda event: None,
+                site="facebook",
+                target=target.url,
+                source_id="10",
+            ).run(read)
+            adapter = adapters[-1]
             assert result.pages == 1 and result.expansions == 2
             assert len(result.items) == 82
             assert result.items[0].payload["content"] == "Complete source post"

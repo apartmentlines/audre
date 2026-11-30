@@ -14,13 +14,14 @@ from playwright.sync_api import Error as BrowserError, Page, Response
 from pydantic import JsonValue, TypeAdapter
 
 from audre.browser.pacing import PacingPolicy
+from audre.browser.errors import BrowserFailures, BrowserTransportError
 from audre.browser.evidence import BrowserActionTrace
 from audre.browser.failures import BrowserFailureCapture
 from audre.browser.responses import ResponseBuffer
 from audre.browser.traffic import BrowserTraffic
 from audre.diagnostics.logging import EventLogging
 from audre.domain.contracts import Event, JsonObject
-from audre.domain.errors import AudreError, ErrorCategory, RateLimitInterrupted
+from audre.domain.errors import AudreError, RateLimitInterrupted
 
 if TYPE_CHECKING:
     from audre.browser.session import BrowserWorker
@@ -74,6 +75,17 @@ class BrowserPage:
         if self.failure_capture is not None:
             self.failure_capture.failure(operation, error_type)
 
+    def renew_page(self) -> None:
+        """Replace a failed page while retaining its authenticated context and site circuit."""
+        previous = self._owned_page()
+        self.pacing.action("replace page")
+        replacement = previous.context.new_page()
+        if self.failure_capture is not None:
+            self.failure_capture.detach()
+        self._page = replacement
+        self._owned_page()
+        previous.close()
+
     @contextmanager
     def new_page(self) -> Iterator[BrowserPage]:
         """Keep a secondary page under the same session, pacing and worker lifetime.
@@ -97,8 +109,8 @@ class BrowserPage:
         finally:
             self.worker.check_owner()
             try:
-                if not page.is_closed():
-                    page.close()
+                if child._page is not None and not child._page.is_closed():
+                    child._page.close()
             finally:
                 if child.failure_capture is not None:
                     child.failure_capture.detach()
@@ -183,15 +195,9 @@ class BrowserPage:
         except BrowserError as exc:
             if navigation_failure is not None:
                 raise navigation_failure from exc
-            code = str(exc).partition("\n")[0].removeprefix("Page.goto: ").partition(" ")[0]
-            if code in {
-                "NS_ERROR_NET_EMPTY_RESPONSE",
-                "NS_ERROR_NET_RESET",
-                "NS_ERROR_NET_TIMEOUT",
-            }:
-                raise AudreError(
-                    f"Browser navigation transport failed: {code}", ErrorCategory.TRANSIENT
-                ) from exc
+            error = BrowserFailures.normalize(exc)
+            if isinstance(error, BrowserTransportError):
+                raise error from exc
             raise
         finally:
             page.remove_listener("response", observe)
@@ -304,11 +310,17 @@ class BrowserPage:
         buffer = ResponseBuffer(endpoint, self.worker.check_owner, max_bytes=max_bytes)
         if self.traffic is not None:
             self.traffic.buffers.append(buffer)
+        page.on("request", buffer.started)
         page.on("response", buffer.receive)
+        page.on("requestfinished", buffer.finished)
+        page.on("requestfailed", buffer.failed)
         try:
             yield buffer
         finally:
+            page.remove_listener("request", buffer.started)
             page.remove_listener("response", buffer.receive)
+            page.remove_listener("requestfinished", buffer.finished)
+            page.remove_listener("requestfailed", buffer.failed)
             buffer.clear()
             if self.traffic is not None:
                 self.traffic.buffers.remove(buffer)

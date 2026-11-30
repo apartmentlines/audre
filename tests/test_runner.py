@@ -11,10 +11,12 @@ from threading import Barrier, get_ident
 from uuid import uuid4
 
 import pytest
+from playwright.sync_api import Error as BrowserError
 from sqlalchemy import func, select
 from sqlalchemy.pool import QueuePool
 
 from audre.browser.pacing import PacingPolicy
+from audre.browser.errors import BrowserTransportError
 from audre.browser.failures import BrowserFailureCapture
 from audre.browser.session import BrowserSession, BrowserWorker
 from audre.config.credentials import Credentials
@@ -167,6 +169,12 @@ class ControlledSite:
             self.barrier.wait(timeout=10)
         if self.mode == "transient" and self.calls == 1 or self.mode == "exhaust":
             raise AudreError("Controlled service unavailable", ErrorCategory.TRANSIENT, 0.001)
+        if self.mode in {"transport", "driver"} and self.calls == 1:
+            raise (
+                BrowserTransportError("body_evicted")
+                if self.mode == "transport"
+                else BrowserError("NS_ERROR_NET_RESET https://private/?secret=value")
+            )
         if self.mode == "hard":
             raise ValueError("private source value must not reach diagnostics")
         if self.mode == "cancel":
@@ -403,10 +411,18 @@ def test_collection_failure_captures_browser_evidence_before_recovery(
     assert result.run.outcome == (Outcome.FAILED if mode == "hard" else Outcome.SUCCEEDED)
 
 
+@pytest.mark.parametrize("mode", ["transient", "transport", "driver"])
 def test_safe_retry_discards_temporary_state_and_records_required_wait(
-    runner: RunnerFixture,
+    runner: RunnerFixture, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
-    runner.sites["facebook"].mode = "transient"
+    relaunched: list[bool] = []
+
+    def relaunch(browser: MemoryBrowser, *, headless: bool) -> None:
+        browser.worker.check_owner()
+        relaunched.append(headless)
+
+    monkeypatch.setattr(MemoryBrowser, "relaunch", relaunch)
+    runner.sites["facebook"].mode = mode
     result = runner.service.run("default")
     assert result.run.outcome == Outcome.SUCCEEDED
     site = runner.sites["facebook"]
@@ -416,6 +432,8 @@ def test_safe_retry_discards_temporary_state_and_records_required_wait(
     retry = next(event for event in runner.events() if event.operation == "retry.scheduled")
     assert retry.retry_number == 1 and retry.next_retry_at is not None
     assert (retry.next_retry_at - retry.occurred_at).total_seconds() > 0
+    assert len(relaunched) == (0 if mode == "transient" else 1)
+    assert "secret" not in retry.message and "private" not in retry.message
     assert runner.count(PublicationRow) == 2
 
 

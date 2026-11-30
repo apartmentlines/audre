@@ -217,6 +217,7 @@ class TargetDeadline:
         self.pause_started: float | None = None
         self.pause_depth = 0
         self.login_active = False
+        self.read_retries = 0
 
     @property
     def elapsed(self) -> float:
@@ -359,6 +360,8 @@ class CollectionAttempt:
         if previous.seconds != existing.seconds:
             raise AudreError("Resolved target collection budgets disagree")
         deadline = max((previous, existing), key=lambda item: item.elapsed)
+        if previous is not existing:
+            deadline.read_retries = previous.read_retries + existing.read_retries
         for key, candidate in list(self.deadlines.items()):
             if candidate is previous or candidate is existing:
                 self.deadlines[key] = deadline

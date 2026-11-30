@@ -277,6 +277,8 @@ class BrowserFailureCapture:
         if self.page is None:
             return
         try:
+            details = self.document(operation, error_type)
+            details["page_health"] = self.health()
             EventLogging.event(
                 Event(
                     occurred_at=datetime.now(UTC),
@@ -284,8 +286,32 @@ class BrowserFailureCapture:
                     operation="browser.failure",
                     message="Browser failure evidence captured",
                     site=self.site,
-                    details=self.document(operation, error_type),
+                    details=details,
                 )
             )
         except Exception:
             self.capture_errors += 1
+
+    def health(self) -> JsonObject:
+        """Capture bounded readiness facts without page text, inputs or source payloads."""
+        if self.page is None or self.page.is_closed():
+            return {"available": False}
+        try:
+            handle = self.page.wait_for_function(
+                """() => ({
+                available: true,
+                ready_state: document.readyState,
+                performance_available: typeof performance === 'object' && performance !== null,
+                body_has_text: !!document.body?.innerText.trim(),
+                visible_surfaces: [...document.querySelectorAll('main,[role="main"],[role="feed"],[role="dialog"]')]
+                    .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden').length
+            })""",
+                timeout=250,
+            )
+            try:
+                value = handle.json_value()
+                return value if isinstance(value, dict) else {"available": False}
+            finally:
+                handle.dispose()
+        except Error:
+            return {"available": False}

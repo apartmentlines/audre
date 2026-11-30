@@ -9,7 +9,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Route
+from playwright.sync_api import Route, TimeoutError as BrowserTimeout
+from audre.browser.errors import BrowserTransportError
+from audre.domain.interfaces import CollectionBrowserOperations
+from audre.sites.discussion import DiscussionResult
 from pydantic import JsonValue
 
 from audre.browser.pacing import PacingPolicy
@@ -157,6 +160,53 @@ class FacebookRetrievalFixture:
         self.activity_opens = 0
         self.discussions.clear()
         self.events.clear()
+
+
+@pytest.mark.browser
+def test_discussion_recovery_retains_completed_records_and_discards_failed_reads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Timeout then transport failure on B retries B alone and opens a fresh page before success."""
+    Initializer().initialize()
+    fixture = FacebookRetrievalFixture()
+    original = FacebookRetrieval.read_discussion
+    failures = 0
+
+    def read(
+        collector: FacebookRetrieval,
+        identifier: str,
+        browser: CollectionBrowserOperations,
+    ) -> DiscussionResult:
+        nonlocal failures
+        result = original(collector, identifier, browser)
+        if identifier == "20" and failures < 2:
+            failures += 1
+            assert len(collector.accumulator.items) == 3
+            if failures == 1:
+                raise BrowserTimeout("Controlled incomplete discussion")
+            raise BrowserTransportError("NS_ERROR_NET_RESET")
+        return result
+
+    monkeypatch.setattr(FacebookRetrieval, "read_discussion", read)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "recovery", PacingPolicy("fast")) as browser:
+            browser._owned_page().context.route("**/*", fixture.route)
+            original_page = browser._owned_page()
+            collector = fixture.collector(browser)
+            result = collector.collect()
+            assert len(result.records) == 9
+            assert fixture.discussions == {"10": 1, "20": 3, "30": 1}
+            assert collector.deadline.read_retries == 2
+            assert len(browser._owned_page().context.pages) == 1
+            assert original_page.is_closed() and browser._owned_page() is not original_page
+            retries = [
+                event for event in fixture.events if event.operation == "collection.read.retry"
+            ]
+            assert [event.details["recovery"] for event in retries] == [
+                "reopen",
+                "fresh_page",
+            ]
 
 
 @pytest.mark.browser

@@ -90,16 +90,24 @@ Replace `RUN_ID` with the affected run:
 
 ```sh
 audre logs --run RUN_ID --operation browser.failure --tail all --json
+audre logs --run RUN_ID --operation browser.response.failed --tail all --json
 ```
 
-These events capture JavaScript errors, failed requests, and outstanding requests
-with their ages when collection encounters a browser failure. They are included
+`browser.failure` captures JavaScript errors, failed requests, and outstanding
+requests with their ages. `browser.response.failed` identifies failures reading
+source responses, such as HTTP errors or interrupted downloads. Both are included
 in diagnostic exports without enabling screenshots or traces. Keep `record_level`
 at `warning`, `info`, or `debug` to retain them.
 
 Outstanding requests may be normal background activity; compare them with the
 errors before identifying a cause. Nonzero `dropped_errors`, `dropped_requests`,
 or `capture_errors` indicate incomplete evidence.
+
+Use `page_health` in `browser.failure` to check whether the page had text or visible
+application elements. An unavailable snapshot does not prove the page was blank.
+
+Check `collection.read.retry` for local read retries and `retry.scheduled` for
+target restarts; see [retry limits](runs.md#retries-and-rate-limits).
 
 ## Export evidence
 

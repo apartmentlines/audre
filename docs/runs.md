@@ -68,6 +68,11 @@ deferred logins and failures; a scheduler cannot complete browser challenges.
 
 ## Retries and rate limits
 
+Transient failures while opening a Facebook feed or reading a discussion retry
+without repeating completed discussions. At most two local retries are allowed
+per read and six across a target's execution, including target restarts. These
+retries consume the target's collection deadline.
+
 Ordinary transient failures can retry the affected target from the beginning
 when its steps are safe to repeat. Completed targets are not repeated by that
 retry. Model calls for the retried target may be charged again. The `[execution]`

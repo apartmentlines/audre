@@ -68,6 +68,10 @@ class ResponseMessages(Protocol):
         """Consume response bodies without exporting browser handles."""
         ...
 
+    def reset(self) -> None:
+        """Discard an incomplete capture before restarting a complete read unit."""
+        ...
+
 
 class CollectionBrowserOperations(BrowserOperations, Protocol):
     """Read and expand website content through paced, worker-owned operations."""
@@ -78,6 +82,10 @@ class CollectionBrowserOperations(BrowserOperations, Protocol):
 
     def new_page(self) -> AbstractContextManager[CollectionBrowserOperations]:
         """Retain a secondary page in the same authenticated context and ownership scope."""
+        ...
+
+    def renew_page(self) -> None:
+        """Replace this read's page while preserving session ownership and site cooldowns."""
         ...
 
     def evaluate(self, expression: str, *, timeout_ms: float = 15_000) -> JsonValue:

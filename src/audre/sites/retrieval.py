@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from playwright.sync_api import TimeoutError as BrowserTimeout
+from audre.browser.errors import BrowserFailures
 
 from audre.domain.contracts import CollectedRecord, Entity, Event, JsonObject
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
@@ -136,19 +136,7 @@ class TargetReadContext:
         self, scope: CollectionScope, pass_name: str, deadline: TargetDeadline, error: BaseException
     ) -> None:
         """Retain source scope and incomplete coverage without logging raw browser exceptions."""
-        category = (
-            error.category
-            if isinstance(error, AudreError)
-            else (
-                ErrorCategory.TRANSIENT
-                if isinstance(error, BrowserTimeout)
-                else (
-                    ErrorCategory.CANCELLATION
-                    if isinstance(error, KeyboardInterrupt)
-                    else ErrorCategory.HARD
-                )
-            )
-        )
+        category = BrowserFailures.normalize(error).category
         self.emit(
             Event(
                 occurred_at=datetime.now(UTC),

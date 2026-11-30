@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from audre.diagnostics.logging import EventLogging
+from audre.browser.errors import BrowserFailures
 
 import json
 from dataclasses import dataclass
@@ -248,21 +249,13 @@ class Pipeline:
                     raise AudreError("Step output failed its declared contract") from exc
                 runtime.check()
             except (Exception, KeyboardInterrupt) as exc:
-                category = (
-                    exc.category
-                    if isinstance(exc, AudreError)
-                    else (
-                        ErrorCategory.CANCELLATION
-                        if isinstance(exc, KeyboardInterrupt)
-                        else ErrorCategory.HARD
-                    )
-                )
+                category = BrowserFailures.normalize(exc).category
                 runtime.diagnostics.emit(
                     Event(
                         occurred_at=datetime.now(UTC),
                         severity=(
                             "warning"
-                            if category == ErrorCategory.AUTHENTICATION
+                            if category in {ErrorCategory.AUTHENTICATION, ErrorCategory.TRANSIENT}
                             else "info" if category == ErrorCategory.CANCELLATION else "error"
                         ),
                         operation="step.completed",

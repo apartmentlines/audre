@@ -212,6 +212,12 @@ def test_owned_pages_share_authentication_and_preserve_independent_views(
             with browser.new_page() as discussion:
                 discussion.navigate(local_page)
                 assert discussion.visible("#authenticated")
+                original = discussion._owned_page()
+                discussion.renew_page()
+                replacement = discussion._owned_page()
+                assert original.is_closed()
+                discussion.navigate(local_page)
+                assert discussion.visible("#authenticated")
                 discussion.fill("#username", "discussion")
                 browser.scroll(600)
                 browser.wait_until("scrollY > 0")
@@ -232,6 +238,8 @@ def test_owned_pages_share_authentication_and_preserve_independent_views(
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     with pytest.raises(AudreError, match="worker thread"):
                         executor.submit(discussion.evaluate, "1").result()
+            assert replacement.is_closed()
+            assert browser._owned_page().context.pages == [browser._owned_page()]
             with pytest.raises(AudreError, match="closed"):
                 discussion.evaluate("1")
             assert browser.visible("#authenticated")
@@ -249,7 +257,7 @@ def test_bounded_extraction_and_positive_legacy_reddit_authentication(
         with worker.session(tmp_path / "bounded", PacingPolicy("fast")) as browser:
             browser.navigate(local_page)
             assert browser.evaluate("() => false") is False
-            with pytest.raises(AudreError, match="Browser navigation transport failed") as failure:
+            with pytest.raises(AudreError, match="Browser transport interrupted") as failure:
                 browser.navigate(local_page.rstrip("/") + "/empty-response")
             assert failure.value.category == ErrorCategory.TRANSIENT
             assert local_page not in str(failure.value)

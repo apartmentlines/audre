@@ -409,20 +409,23 @@ class MCPFixtureData:
 
 
 @pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post"])
-def test_confidential_oauth_client(listener: HTTPServer, database: Database, method: str) -> None:
+@pytest.mark.parametrize("username", ["alice", "Alice+Alerts@Example.COM"])
+def test_confidential_oauth_client(
+    listener: HTTPServer, database: Database, method: str, username: str
+) -> None:
     """Require each registered confidential-client authentication method in addition to PKCE."""
     Initializer().initialize()
     setup = PathResolver().resolve()
     setup.settings.mcp.public_base_url = "https://audre.example"
     setup.settings.mcp.port = listener.port
-    UserService(database, setup.paths.config_dir).add("alice", "private-fixture-password")
+    UserService(database, setup.paths.config_dir).add(username, "private-fixture-password")
     listener.start(MCPService(setup, database).application())
     with httpx.Client(
         base_url=f"http://127.0.0.1:{listener.port}",
         headers={"Host": "audre.example", "Accept": "application/json, text/event-stream"},
     ) as http:
         flow = OAuthFlow(http, method)
-        code = flow.authorize("alice", "private-fixture-password")
+        code = flow.authorize(username.lower(), "private-fixture-password")
         assert flow.exchange(code).status_code in {400, 401}
         assert flow.client_secret
         if method == "client_secret_basic":

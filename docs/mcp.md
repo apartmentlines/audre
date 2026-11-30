@@ -61,10 +61,7 @@ audre users delete alice
 ```
 
 New users start with no entity access. Grants can precede collection. Accounts
-are separate from collection profiles and website logins. Usernames start with
-an ASCII letter or digit and accept letters, digits, dots, underscores, and
-hyphens (1–100 characters); they are normalized to lowercase. Passwords accept
-12–1024 characters and exclude line breaks and NUL.
+are separate from collection profiles and website logins.
 
 Revocation affects the next query. Password changes invalidate existing access;
 deleting an account preserves collected data. Deletion prompts for confirmation.

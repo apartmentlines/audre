@@ -306,26 +306,36 @@ def test_progress_display_failure_does_not_cancel_foreground_execution(
     assert "synthetic display failure" in capsys.readouterr().err
 
 
-def test_password_stdin_grants_revocation_deletion_and_history(commands: CommandFixture) -> None:
+@pytest.mark.parametrize(
+    "username", ["Alice", "Alice+Alerts@Example.COM", '"Alice Smith"@example.com']
+)
+def test_password_stdin_grants_revocation_deletion_and_history(
+    commands: CommandFixture, username: str
+) -> None:
     password = " exact-password!^*123 "
+    argument = shlex.quote(username)
     commands.shell.stdin = io.StringIO(password + "\n")
     assert (
-        commands.command("users add Alice --password-stdin --non-interactive")["status"]
+        commands.command(f"users add {argument} --password-stdin --non-interactive")["status"]
         == "success"
     )
     users = UserService(commands.runner.database, commands.runner.setup.paths.config_dir)
-    assert users.authenticate("alice", password) is not None
+    assert users.authenticate(username.lower(), password) is not None
     assert users.list()[0].entities == []
-    assert commands.command("users grant alice reddit_subreddits")["status"] == "success"
+    assert commands.command(f"users grant {argument} reddit_subreddits")["status"] == "success"
     listed = commands.command("users list")
     assert listed["data"]["users"][0]["entities"] == ["reddit_subreddits"]
-    assert commands.command("users revoke alice reddit_subreddits")["status"] == "success"
+    assert commands.command(f"users revoke {argument} reddit_subreddits")["status"] == "success"
     commands.shell.stdin = io.StringIO("replacement-password!^*\n")
-    assert commands.command("users passwd alice --password-stdin")["status"] == "success"
-    assert users.authenticate("alice", password) is None
-    assert commands.command("users delete alice --non-interactive")["status"] == "configuration"
+    assert commands.command(f"users passwd {argument} --password-stdin")["status"] == "success"
+    assert users.authenticate(username, password) is None
+    assert (
+        commands.command(f"users delete {argument} --non-interactive")["status"] == "configuration"
+    )
     assert users.list()
-    assert commands.command("users delete alice --yes --non-interactive")["status"] == "success"
+    assert (
+        commands.command(f"users delete {argument} --yes --non-interactive")["status"] == "success"
+    )
     assert users.list() == []
     assert (
         commands.command("users add bob --password should-never-be-printed")["status"]

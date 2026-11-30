@@ -110,6 +110,78 @@ def accounts(database: Database, tmp_path: Path) -> AccountFixture:
     return AccountFixture(database, tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("username", "normalized"),
+    [
+        ("Alice", "alice"),
+        ("Alice+Alerts@Example.COM", "alice+alerts@example.com"),
+        ("!#$%&'*+-/=?^_`{|}~@example.com", "!#$%&'*+-/=?^_`{|}~@example.com"),
+        ('"Alice Smith"@example.com', '"alice smith"@example.com'),
+        (r'"Alice\"Smith"@[IPv6:2001:db8::1]', r'"alice\"smith"@[ipv6:2001:db8::1]'),
+        ("用户@例子.测试", "用户@例子.测试"),
+        ("A" * 100, "a" * 100),
+    ],
+)
+def test_username_characters(username: str, normalized: str) -> None:
+    """Accept email punctuation, quoted local parts and international account names."""
+    assert UserService.normalize_username(username) == normalized
+
+
+@pytest.mark.parametrize(
+    "username",
+    [
+        "",
+        " ",
+        " alice",
+        "alice ",
+        "a\nb",
+        "a\rb",
+        "a\tb",
+        "a\x00b",
+        "a\x1bb",
+        "a\x7fb",
+        "a\u200bb",
+        "a" * 101,
+        "İ" * 100,
+    ],
+)
+def test_invalid_username(username: str) -> None:
+    """Reject blank, invisible, padded or oversized normalized account names."""
+    with pytest.raises(ConfigurationError, match="Username"):
+        UserService.normalize_username(username)
+
+
+@pytest.mark.parametrize(
+    "username",
+    [
+        "Alice+Alerts@Example.COM",
+        "!#$%&'*+-/=?^_`{|}~@example.com",
+        '"Alice Smith"@example.com',
+        "用户@例子.测试",
+    ],
+)
+def test_email_username_account_lifecycle(accounts: AccountFixture, username: str) -> None:
+    """Use email-style names for enrollment, login, grants, password changes and deletion."""
+    service = accounts.service
+    user = service.add(username, PASSWORD)
+    assert user.username == username.lower()
+    principal = service.authenticate(username, PASSWORD)
+    assert principal is not None and principal.user_id == user.id
+    assert service.authenticate(username.lower(), PASSWORD) == principal
+    with pytest.raises(ConfigurationError, match="already exists"):
+        service.add(username.lower(), PASSWORD)
+    service.grant(username, "reddit_subreddits")
+    assert service.permissions(principal) == frozenset({"reddit_subreddits"})
+    service.revoke(username, "reddit_subreddits")
+    assert service.permissions(principal) == frozenset()
+    service.change_password(username, "replacement-private-password")
+    assert service.authenticate(username, PASSWORD) is None
+    assert service.authenticate(username, "replacement-private-password") is not None
+    service.delete(username)
+    assert service.authenticate(username, "replacement-private-password") is None
+    assert user.id not in {item.id for item in service.list()}
+
+
 def test_create_no_grants_hashing_and_duplicates(accounts: AccountFixture) -> None:
     """Fresh users have no implicit entity access, and duplicate enrollment changes nothing."""
     users = accounts.service.list()

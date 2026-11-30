@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import secrets
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -56,12 +55,18 @@ class UserService:
 
     @staticmethod
     def normalize_username(username: str) -> str:
-        """Use one portable ASCII case-insensitive account namespace."""
-        if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}", username) is None:
+        """Normalize printable account names, including email addresses, to lowercase."""
+        normalized = username.lower()
+        if (
+            not 1 <= len(normalized) <= 100
+            or not normalized.isprintable()
+            or normalized != normalized.strip()
+        ):
             raise ConfigurationError(
-                "Username must contain 1–100 ASCII letters, digits, dots, underscores or hyphens"
+                "Username must contain 1–100 printable characters after lowercasing, "
+                "without leading or trailing whitespace"
             )
-        return username.lower()
+        return normalized
 
     def _hash(self, password: str) -> str:
         """Validate and hash private input without including it in exceptions."""

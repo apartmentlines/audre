@@ -56,8 +56,9 @@ audre data clear ENTITY --target 'TARGET'
 `clear` previews the scope and deletion counts, then asks for confirmation,
 defaulting to no. Omit `--target` to clear the whole entity.
 
-Deletion removes records, their revisions, and collection checkpoints for every
-profile sharing that entity and database. Configuration and run history remain.
+Deletion removes records, their revisions, target metadata and metric history,
+and collection checkpoints for every profile sharing that entity and database.
+Configuration and run history remain.
 Later runs can collect the cleared data again within the
 [configured collection window](#adjust-collection-settings).
 

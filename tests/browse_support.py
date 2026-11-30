@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from audre.config.entities import IdentityResolver
 from audre.domain.contracts import AttemptId, CollectedRecord, Entity, JsonObject, RunId
+from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import CollectionCompletion, CollectionScope, FeedCompletion
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, PublicationResult, Publisher
@@ -81,6 +82,14 @@ class BrowseFixture:
                     requested_target=empty_target,
                     source_target_id=empty_target,
                     run_start=self.now,
+                    metadata=TargetMetadata(
+                        target=empty_target,
+                        observed_at=self.now,
+                        name="Fixture",
+                        description="",
+                        source_created_at=None,
+                        member_count=10,
+                    ),
                     passes=[
                         FeedCompletion(pass_name="posts", cutoff=self.now, reason="feed_exhausted")
                     ],

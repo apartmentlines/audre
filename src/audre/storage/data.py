@@ -21,6 +21,8 @@ from audre.storage.tables import (
     RevisionRow,
     RunRow,
     TargetResolutionRow,
+    TargetRow,
+    TargetMetricRow,
 )
 
 
@@ -32,6 +34,8 @@ class DataCounts(Contract):
     observations: int
     feed_checkpoints: int
     target_aliases: int
+    targets: int
+    target_metrics: int
 
 
 class DataSummary(Contract):
@@ -67,6 +71,7 @@ class DataService:
     def targets(entity: str) -> Select[str]:
         """Select distinct canonical targets from stored records and collection evidence."""
         statements = [
+            select(TargetRow.canonical_target.label("target")).where(TargetRow.entity == entity),
             select(RecordRow.target.label("target")).where(RecordRow.entity == entity),
             select(FeedTrackingRow.target.label("target")).where(FeedTrackingRow.entity == entity),
             select(TargetResolutionRow.resolved.label("target")).where(
@@ -105,6 +110,16 @@ class DataService:
         with self.database.read() as session:
             return self._summary(session, entity, target)
 
+    @staticmethod
+    def target_rows(entity: str, target: str | None) -> Select[int]:
+        """Select descriptive rows and their dependent measurements for the requested scope."""
+        statement = select(TargetRow.id).where(TargetRow.entity == entity)
+        return (
+            statement.where(TargetRow.canonical_target == target)
+            if target is not None
+            else statement
+        )
+
     def _summary(self, session: Session, entity: str, target: str | None) -> DataSummary:
         """Validate scope and count dependent objects in the caller's snapshot."""
         if session.get(EntityRow, entity) is None:
@@ -123,6 +138,7 @@ class DataService:
         records = self.records(entity, target)
         feeds = self.feeds(entity, target)
         aliases = self.aliases(entity, target)
+        target_rows = self.target_rows(entity, target)
         count, first, latest = session.execute(
             records.with_only_columns(
                 func.count(RecordRow.id),
@@ -135,6 +151,14 @@ class DataService:
             target=target,
             targets=targets,
             counts=DataCounts(
+                targets=session.scalar(select(func.count()).select_from(target_rows.subquery()))
+                or 0,
+                target_metrics=session.scalar(
+                    select(func.count())
+                    .select_from(TargetMetricRow)
+                    .where(TargetMetricRow.target_id.in_(target_rows))
+                )
+                or 0,
                 records=count,
                 revisions=session.scalar(
                     select(func.count())
@@ -222,3 +246,6 @@ class DataService:
         session.execute(delete(RecordRow).where(record_scope))
         session.execute(delete(FeedTrackingRow).where(feed_scope))
         session.execute(delete(TargetResolutionRow).where(alias_scope))
+        target_rows = self.target_rows(entity, target)
+        session.execute(delete(TargetMetricRow).where(TargetMetricRow.target_id.in_(target_rows)))
+        session.execute(delete(TargetRow).where(TargetRow.id.in_(target_rows)))

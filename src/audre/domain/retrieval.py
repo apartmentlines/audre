@@ -9,6 +9,7 @@ from typing import Literal, Self
 from pydantic import AwareDatetime, Field, model_validator
 
 from audre.domain.contracts import CollectedRecord, Contract, Name, Nonempty
+from audre.domain.targets import TargetMetadata
 
 
 class RetrievalSettings(Contract):
@@ -166,12 +167,17 @@ class CollectionCompletion(Contract):
     source_target_id: Nonempty
     run_start: AwareDatetime
     passes: list[PassCompletion] = Field(min_length=1)
+    metadata: TargetMetadata
     exclusions: list[IndividualExclusion] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def complete_site_operation(self) -> Self:
         """Reject missing passes and observations newer than the fixed attempt boundary."""
         names = [item.pass_name for item in self.passes]
+        if self.metadata.target != self.scope.target:
+            raise ValueError("Target metadata disagrees with the canonical community")
+        if self.metadata.observed_at < self.run_start:
+            raise ValueError("Target metadata predates the collection attempt")
         if len(names) != len(set(names)):
             raise ValueError("Collection completion contains duplicate passes")
         if self.scope.site in {"reddit", "facebook"}:

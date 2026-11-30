@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from audre.domain.contracts import CollectedRecord
+from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import (
     ActivityCompletion,
     CollectionCompletion,
@@ -38,6 +39,14 @@ def test_confirmed_activity_exclusions_preserve_sample_membership_without_invent
         requested_target="https://www.facebook.com/groups/123/",
         source_target_id="123",
         run_start=NOW,
+        metadata=TargetMetadata(
+            target="https://www.facebook.com/groups/123/",
+            observed_at=NOW,
+            name="Fixture",
+            description="",
+            source_created_at=None,
+            member_count=10,
+        ),
         passes=[
             FeedCompletion(pass_name="posts", cutoff=CUTOFF, reason="feed_exhausted"),
             ActivityCompletion(
@@ -97,6 +106,14 @@ class CollectionFixture:
             requested_target=TARGET,
             source_target_id="fixture",
             run_start=NOW,
+            metadata=TargetMetadata(
+                target=TARGET,
+                observed_at=NOW,
+                name="Fixture",
+                description="",
+                source_created_at=None,
+                member_count=10,
+            ),
             passes=[
                 FeedCompletion(
                     pass_name="posts",
@@ -275,6 +292,7 @@ def test_facebook_sample_counts_distinct_posts_and_requires_both_passes() -> Non
     evidence["scope"] = CollectionScope(entity="discussion", site="facebook", target=target)
     evidence["source_target_id"] = "123"
     evidence["requested_target"] = target
+    evidence["metadata"] = base.completion.metadata.model_copy(update={"target": target})
     evidence["passes"] = [
         base.completion.passes[0],
         ActivityCompletion(

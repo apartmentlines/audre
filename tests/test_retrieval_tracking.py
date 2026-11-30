@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from audre.domain.contracts import AttemptId, CollectedRecord, Entity, IdentityDefinition, RunId
 from audre.domain.errors import ConfigurationError
+from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import (
     CollectionCompletion,
     CollectionScope,
@@ -96,6 +97,14 @@ class TrackingFixture:
                 requested_target=self.scope.target.rstrip("/"),
                 source_target_id=self.community,
                 run_start=run_start,
+                metadata=TargetMetadata(
+                    target=self.scope.target,
+                    observed_at=run_start,
+                    name="Fixture",
+                    description="",
+                    source_created_at=None,
+                    member_count=10,
+                ),
                 passes=list(passes),
             ),
         )

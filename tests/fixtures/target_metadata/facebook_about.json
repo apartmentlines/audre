@@ -1,0 +1,33 @@
+{
+  "data": {
+    "group": {
+      "id": "123",
+      "about_feed_units": [
+        {
+          "__typename": "GroupsAboutFeedAboutCardUnit",
+          "group": {
+            "id": "123",
+            "description_with_entities": {
+              "text": ""
+            }
+          }
+        },
+        {
+          "__typename": "GroupsAboutFeedActivityCardUnit",
+          "group": {
+            "id": "123",
+            "created_time": 1602795474,
+            "group_total_members_info_text": "63,038 total members"
+          }
+        }
+      ]
+    },
+    "header": {
+      "__typename": "Group",
+      "id": "123",
+      "name": "Example community",
+      "url": "https://www.facebook.com/groups/123/",
+      "group_content_views": []
+    }
+  }
+}

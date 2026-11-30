@@ -29,6 +29,7 @@ from audre.sites.retrieval import TargetReadContext
 from audre.sites.traversal import CollectionAttempt
 from test_facebook_data import comment
 from test_facebook_feeds import FacebookFeedPackets
+from metadata_support import MetadataFixture
 
 
 class FacebookRetrievalFixture:
@@ -77,6 +78,9 @@ class FacebookRetrievalFixture:
             route.abort()
             return
         auth = '<button aria-label="Account">Account</button>'
+        if location.path.endswith("/about"):
+            route.fulfill(content_type="text/html", body=MetadataFixture.facebook_html())
+            return
         if "/posts/" in location.path:
             identifier = location.path.rstrip("/").rsplit("/", 1)[-1]
             self.discussions[identifier] = self.discussions.get(identifier, 0) + 1
@@ -259,7 +263,7 @@ def test_facebook_coupled_collection_distinguishes_exhaustion_exclusions_and_lat
                     event.details["pass"]
                     for event in fixture.events
                     if event.operation == "collection.pass.completed"
-                ] == ["posts"]
+                ] == ["metadata", "posts"]
             fixture.reset("short")
             short = fixture.collector(browser).collect().completion.passes[1]
             assert isinstance(short, ActivityCompletion)

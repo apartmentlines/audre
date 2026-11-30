@@ -21,6 +21,7 @@ from audre.domain.retrieval import (
 from audre.sites.collection import SourceReference
 from audre.sites.discussion import DiscussionResult, DiscussionTraversal, IndividualUnavailable
 from audre.sites.facebook_data import FacebookTarget
+from audre.sites.facebook_metadata import FacebookMetadata
 from audre.sites.facebook_discussion import FacebookDiscussion
 from audre.sites.facebook_feed_browser import FacebookFeedBrowser
 from audre.sites.login import FormLoginSite
@@ -347,6 +348,18 @@ class FacebookRetrieval:
     def collect_passes(self) -> TargetCollection:
         """Validate both source modes and accumulate one complete temporary target."""
         self.check()
+        self.active_pass = "metadata"
+        self.event(
+            "collection.pass.started", "Required target metadata read started", {"pass": "metadata"}
+        )
+        metadata = self.browser.recover_read(
+            lambda: FacebookMetadata.read(self.browser, self.site, self.target, self.deadline)
+        )
+        scope = CollectionScope(entity=self.scope.entity, site="facebook", target=self.target.url)
+        self.deadline = self.context.attempt.resolve_target(self.scope, scope)
+        self.scope = scope
+        self.event("collection.pass.completed", "Target metadata validated", {"pass": "metadata"})
+        self.active_pass = "preflight"
         self.browser.recover_read(self.preflight)
         posts = self.browser.recover_read(self.posts)
         activity = self.browser.recover_read(self.activity)
@@ -358,6 +371,7 @@ class FacebookRetrieval:
                 requested_target=self.requested_target,
                 source_target_id=self.target.identifier,
                 run_start=self.context.attempt.run_start,
+                metadata=metadata,
                 passes=[posts, activity],
                 exclusions=[
                     IndividualExclusion(

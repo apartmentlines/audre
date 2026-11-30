@@ -31,6 +31,7 @@ from audre.storage.catalog import EntityCatalog
 from audre.storage.database import Database
 from audre.storage.locks import Ownership
 from audre.storage.tracking import CollectionTracking
+from audre.storage.targets import TargetPublisher
 from audre.storage.tables import (
     PublicationRow,
     RecordObservationRow,
@@ -126,6 +127,10 @@ class Publisher:
             CollectionCompletion.model_validate(item.model_dump()) for item in collections
         ]
         if context.target is not None:
+            if definitions and not completions:
+                raise ConfigurationError(
+                    "Target publication requires collection and metadata evidence"
+                )
             if any(item.requested_target != context.target for item in completions):
                 raise ConfigurationError("Publication completion exceeds target execution scope")
             permitted = {(item.scope.entity, item.scope.target) for item in completions}
@@ -205,6 +210,7 @@ class Publisher:
                     result.publication_id,
                     collection_scopes,
                 )
+                TargetPublisher.reconcile(session, completions, result.publication_id)
                 CollectionTracking(self.database).reconcile(
                     session, completions, result.publication_id
                 )

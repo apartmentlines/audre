@@ -27,6 +27,7 @@ from audre.sites.collection import SourceItem, SourceReference
 from audre.sites.discussion import DiscussionResult, DiscussionTraversal, IndividualUnavailable
 from audre.sites.login import FormLoginSite
 from audre.sites.reddit_data import RedditData, RedditTarget
+from audre.sites.reddit_metadata import RedditMetadata
 from audre.sites.reddit_discussion import RedditDiscussion
 from audre.sites.reddit_feeds import (
     RedditCommentsPage,
@@ -514,6 +515,15 @@ class RedditRetrieval:
     def collect_passes(self, post_feed: RedditFeeds, comment_feed: RedditFeeds) -> TargetCollection:
         """Validate both source feeds and accumulate one complete temporary target."""
         self.check()
+        self.active_pass = "metadata"
+        self.event(
+            "collection.pass.started", "Required target metadata read started", {"pass": "metadata"}
+        )
+        metadata = self.browser.recover_read(
+            lambda: RedditMetadata.read(self.browser, self.target, self.deadline)
+        )
+        self.event("collection.pass.completed", "Target metadata validated", {"pass": "metadata"})
+        self.active_pass = "preflight"
         initial_posts = post_feed.browser.recover_read(post_feed.open_posts)
         initial_comments = comment_feed.browser.recover_read(comment_feed.open_comments)
         pending_posts: RedditPostsPage | None = initial_posts
@@ -534,6 +544,7 @@ class RedditRetrieval:
                 requested_target=self.requested_target,
                 source_target_id=self.target.name,
                 run_start=self.context.attempt.run_start,
+                metadata=metadata,
                 passes=[posts, comments],
                 exclusions=[
                     *self.comment_exclusions.values(),

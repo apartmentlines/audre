@@ -42,6 +42,7 @@ def test_clear_alias_removes_only_its_scope_and_allows_fresh_collection(database
     assert summary.counts.observations == 4
     assert summary.counts.feed_checkpoints == 2
     assert summary.counts.target_aliases == 1
+    assert summary.counts.targets == 1 and summary.counts.target_metrics == 2
     assert summary.last_collection_at == changed.completion.run_start
     previews: list[DataSummary] = []
 
@@ -57,6 +58,9 @@ def test_clear_alias_removes_only_its_scope_and_allows_fresh_collection(database
     assert removed == summary == previews[0]
     assert service.show("discussion").targets == [other_target.scope.target]
     assert service.show("other").counts.records == 2
+    for entity in ("discussion", "other"):
+        remaining = service.show(entity).counts
+        assert remaining.targets == remaining.target_metrics == 1
     with database.read() as session:
         assert session.scalar(select(func.count()).select_from(PublicationRow)) == 4
         assert session.scalar(select(func.count()).select_from(EntitySchemaRow)) == 2
@@ -85,6 +89,8 @@ def test_whole_entity_empty_targets_decline_and_invalid_selection(database: Data
         "observations": 0,
         "feed_checkpoints": 0,
         "target_aliases": 0,
+        "targets": 0,
+        "target_metrics": 0,
     }
     assert service.show("discussion").targets == []
     assert service.list() == [{"entity": "discussion", "records": 0}]

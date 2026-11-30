@@ -21,7 +21,14 @@ from audre.models.service import ModelService
 from audre.plans.steps import CollectedRecords
 from audre.sites.traversal import CollectionAttempt
 from audre.sites.retrieval import TargetReadContext
-from audre.storage.tables import FeedTrackingRow, PublicationRow, RecordRow, TargetResolutionRow
+from audre.storage.tables import (
+    FeedTrackingRow,
+    PublicationRow,
+    RecordRow,
+    TargetResolutionRow,
+    TargetRow,
+    TargetMetricRow,
+)
 from audre.storage.tracking import CollectionTracking
 from test_pipeline import ScriptedProvider
 from test_runner import ControlledSite, MemoryBrowser, RunnerFixture
@@ -49,6 +56,8 @@ class CollectionProvider(ScriptedProvider):
                 result.records.clear()
             elif self.behavior == "evidence":
                 result.collections.clear()
+            elif self.behavior == "metadata":
+                result.collections[0].metadata.member_count = 999
             elif self.behavior == "repeat" and len(self.requests) == 1:
                 self.requests.append(request)
                 return ModelResult(
@@ -68,7 +77,9 @@ class CollectionProvider(ScriptedProvider):
         return super().request(request)
 
 
-@pytest.mark.parametrize("behavior", ["intact", "repeat", "alter", "omit", "evidence", "skip"])
+@pytest.mark.parametrize(
+    "behavior", ["intact", "repeat", "alter", "omit", "evidence", "metadata", "skip"]
+)
 def test_model_collection_requires_actual_unchanged_source_results(
     runner: RunnerFixture, behavior: str
 ) -> None:
@@ -105,6 +116,7 @@ recent_activity_posts = 4
     assert runner.sites["facebook"].calls == (0 if behavior == "skip" else 1)
     assert runner.count(RecordRow) == runner.count(PublicationRow) == int(succeeds)
     assert runner.count(FeedTrackingRow) == int(succeeds)
+    assert runner.count(TargetRow) == runner.count(TargetMetricRow) == int(succeeds)
 
 
 def test_later_target_failure_retains_earlier_target_and_checkpoints(
@@ -138,7 +150,14 @@ def test_later_target_failure_retains_earlier_target_and_checkpoints(
     assert result.run.outcome == Outcome.FAILED
     assert all(
         runner.count(table) == 1
-        for table in (RecordRow, PublicationRow, TargetResolutionRow, FeedTrackingRow)
+        for table in (
+            RecordRow,
+            PublicationRow,
+            TargetResolutionRow,
+            FeedTrackingRow,
+            TargetRow,
+            TargetMetricRow,
+        )
     )
 
 
@@ -164,7 +183,14 @@ def test_publication_failure_rolls_back_records_aliases_and_tracking(
     assert runner.service.run("default").run.outcome == Outcome.FAILED
     assert all(
         runner.count(table) == 0
-        for table in (RecordRow, PublicationRow, TargetResolutionRow, FeedTrackingRow)
+        for table in (
+            RecordRow,
+            PublicationRow,
+            TargetResolutionRow,
+            FeedTrackingRow,
+            TargetRow,
+            TargetMetricRow,
+        )
     )
     monkeypatch.setattr(CollectionTracking, "reconcile", reconcile)
     assert runner.service.run("default").run.outcome == Outcome.SUCCEEDED

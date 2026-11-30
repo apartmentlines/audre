@@ -20,6 +20,7 @@ from audre.domain.contracts import CollectedRecord, Entity, JsonObject, Outcome
 from audre.domain.errors import ConfigurationError
 from audre.domain.interfaces import IdentityResolution, StepContext
 from audre.domain.queries import RecordQuery
+from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import (
     CollectionCompletion,
     CollectionScope,
@@ -92,6 +93,14 @@ class CatalogSite(FormLoginSite):
                 requested_target=target,
                 source_target_id="catalog-42",
                 run_start=context.collection_attempt.run_start,
+                metadata=TargetMetadata(
+                    target=target,
+                    observed_at=context.collection_attempt.run_start,
+                    name="Fixture",
+                    description="",
+                    source_created_at=None,
+                    member_count=10,
+                ),
                 passes=[
                     FeedCompletion(
                         pass_name="inventory",

@@ -1,0 +1,12 @@
+{
+  "kind": "t5",
+  "data": {
+    "display_name": "fixture",
+    "url": "/r/fixture/",
+    "name": "t5_fixture",
+    "title": "Example community",
+    "public_description": "A community for fixture discussions.",
+    "created_utc": 1264710707.0,
+    "subscribers": 76045
+  }
+}

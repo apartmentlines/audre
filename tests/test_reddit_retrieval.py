@@ -27,6 +27,7 @@ from audre.sites.reddit_retrieval import RedditRetrieval
 from audre.sites.retrieval import TargetReadContext
 from audre.sites.traversal import CollectionAttempt
 from test_rate_limits import FakeTime
+from metadata_support import MetadataFixture
 
 
 class RedditRetrievalFixture:
@@ -95,6 +96,8 @@ class RedditRetrievalFixture:
             return
         self.visited.append(location.path + ("?" + location.query if location.query else ""))
         auth = '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+        if MetadataFixture.reddit_route(route):
+            return
         if location.path.endswith("/new/"):
             body = (
                 auth
@@ -508,7 +511,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
                     for event in fixture.events
                     if event.operation == "collection.pass.completed"
                 ]
-                assert staged == ["posts"]
+                assert staged == ["metadata", "posts"]
             fixture.mode, fixture.comments_visits = "deleted", 0
             fixture.events.clear()
             deleted = fixture.collector(browser).collect()

@@ -26,6 +26,7 @@ from audre.config.settings import BrowserSettings
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import CollectedRecord, Entity, JsonObject, Outcome, Profile
+from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import (
     ActivityCompletion,
     CollectionCompletion,
@@ -54,9 +55,9 @@ from audre.storage.database import Database
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.publication import PublicationContext, Publisher
 from audre.storage.tables import (
+    Base,
     AttemptRow,
     EventRow,
-    FeedTrackingRow,
     PublicationRow,
     RecordRow,
     RunRow,
@@ -224,6 +225,14 @@ class ControlledSite:
                 requested_target=target,
                 source_target_id=resolved.rstrip("/").rsplit("/", 1)[-1],
                 run_start=context.collection_attempt.run_start,
+                metadata=TargetMetadata(
+                    target=resolved,
+                    observed_at=context.collection_attempt.run_start,
+                    name="Fixture",
+                    description="",
+                    source_created_at=None,
+                    member_count=10,
+                ),
                 passes=[
                     FeedCompletion(
                         pass_name="posts",
@@ -290,12 +299,7 @@ class RunnerFixture:
 
     def count(
         self,
-        table: (
-            type[RecordRow]
-            | type[PublicationRow]
-            | type[TargetResolutionRow]
-            | type[FeedTrackingRow]
-        ),
+        table: type[Base],
     ) -> int:
         with self.database.read() as session:
             return session.scalar(select(func.count()).select_from(table)) or 0

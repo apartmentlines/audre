@@ -107,6 +107,38 @@ class TargetResolutionRow(Base):
     publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
 
 
+class TargetRow(Base):
+    """Current descriptive metadata within an entity's canonical site target namespace."""
+
+    __tablename__ = "targets"
+    __table_args__ = (UniqueConstraint("entity", "site", "target_digest", name="uq_targets_scope"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entity: Mapped[str] = mapped_column(ForeignKey("entities.name"))
+    site: Mapped[str] = mapped_column(String(100))
+    target_digest: Mapped[str] = mapped_column(String(64))
+    canonical_target: Mapped[str] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    source_created_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    first_observed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    last_observed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
+
+
+class TargetMetricRow(Base):
+    """One dated measurement per target publication, including unchanged or unavailable counts."""
+
+    __tablename__ = "target_metrics"
+    __table_args__ = (
+        CheckConstraint("member_count IS NULL OR member_count >= 0", name="nonnegative_members"),
+        Index("ix_target_metrics_observed", "target_id", "observed_at"),
+    )
+    target_id: Mapped[int] = mapped_column(ForeignKey("targets.id"), primary_key=True)
+    publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"), primary_key=True)
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    member_count: Mapped[int | None] = mapped_column(Integer)
+
+
 class FeedTrackingRow(Base):
     """Atomically committed per-community feed coverage independent of source records."""
 

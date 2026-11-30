@@ -33,6 +33,7 @@ class FacebookTarget:
         ):
             raise ConfigurationError("Facebook target must be an HTTPS group URL")
         self.identifier = match.group(1)
+        self.configured_identifier = self.identifier
 
     @property
     def url(self) -> str:
@@ -40,10 +41,11 @@ class FacebookTarget:
         return f"https://www.facebook.com/groups/{self.identifier}/"
 
     def post_id(self, url: str) -> str | None:
-        """Accept only a post inside this exact group, never suggested external targets."""
+        """Accept the configured group name and its verified numeric identity."""
         location = urlsplit(url)
+        group = f"(?:{re.escape(self.identifier)}|{re.escape(self.configured_identifier)})"
         match = re.fullmatch(
-            rf"/groups/{re.escape(self.identifier)}/(?:posts|permalink)/([A-Za-z0-9_-]+)/?",
+            rf"/groups/{group}/(?:posts|permalink)/([A-Za-z0-9_-]+)/?",
             location.path,
         )
         try:

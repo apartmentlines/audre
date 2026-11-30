@@ -56,6 +56,44 @@ class FacebookFeedPackets:
         }
 
 
+def test_facebook_feed_accepts_configured_vanity_links_after_group_resolution() -> None:
+    """Numeric group metadata and configured vanity permalinks describe the same feed."""
+    packets = FacebookFeedPackets()
+    target = FacebookTarget("https://www.facebook.com/groups/example/")
+    feed = FacebookFeedData(target, "CHRONOLOGICAL")
+    story = packets.story("10")
+    story["permalink_url"] = "https://www.facebook.com/groups/example/posts/10/"
+    feed.ingest(
+        json.dumps(
+            {
+                "data": {
+                    "group": {
+                        "__typename": "Group",
+                        "id": "123",
+                        "url": target.url,
+                        "vanity": "example",
+                        "group_feed": {
+                            "edges": [
+                                {"node": packets.header()},
+                                {"node": story},
+                                {"node": packets.story("20")},
+                            ],
+                            "page_info": {"has_next_page": False, "end_cursor": None},
+                        },
+                    }
+                }
+            }
+        )
+    )
+    batch = feed.completed.popleft()
+    assert target.identifier == "123"
+    assert [entry.source_identity for entry in batch.entries] == ["10", "20"]
+    assert batch.signals["10"]["content"] == "Content 10"
+    assert batch.signals["20"]["content"] == "Content 20"
+    assert target.post_id("https://www.facebook.com/groups/unrelated/posts/10/") is None
+    assert target.post_id("https://unrelated.example/groups/example/posts/10/") is None
+
+
 def test_facebook_feed_preserves_indexed_order_and_ignores_unrelated_pagination() -> None:
     """SSR wrappers and continuation responses share one scoped ordered-page contract."""
     packets = FacebookFeedPackets()

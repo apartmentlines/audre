@@ -83,20 +83,31 @@ class CompleteFacebookFixture:
             source["feedback"] = {
                 "id": "feedback:10",
                 "comment_rendering_instance": {
-                    "comments": {"total_count": 1 if self.mode == "empty-positive-total" else 0}
+                    "comments": {"total_count": 1 if self.mode.endswith("positive-total") else 0}
                 },
-                "comments": [comment("100")] if self.mode == "empty-readable-comment" else [],
+                "comments": [comment("100")] if self.mode.endswith("readable-comment") else [],
             }
+            marker = (
+                "Example Member turned off commenting for this post."
+                if self.mode.startswith("empty-disabled")
+                else "No comments yet"
+            )
             route.fulfill(
                 content_type="text/html",
                 body=(
                     '<button aria-label="Account">Account</button><main><div role="dialog"><div role="dialog" aria-modal="true">'
                     + (
-                        "<span>No comments yet</span>"
-                        if self.mode != "empty-no-marker"
-                        else "<span>Discussion loading</span>"
+                        f"<span hidden>{marker}</span>"
+                        if self.mode.endswith("hidden-marker")
+                        else (
+                            f"<span>{marker}</span>"
+                            if not self.mode.endswith(("no-marker", "outside-marker"))
+                            else "<span>Discussion loading</span>"
+                        )
                     )
-                    + '</div></div></main><script type="application/json">'
+                    + "</div></div></main>"
+                    + (f"<span>{marker}</span>" if self.mode.endswith("outside-marker") else "")
+                    + '<script type="application/json">'
                     + json.dumps(source)
                     + "</script>"
                 ),
@@ -245,7 +256,10 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
 
 
 @pytest.mark.browser
-def test_facebook_empty_discussion_requires_scoped_zero_and_visible_marker(tmp_path: Path) -> None:
+@pytest.mark.parametrize("marker", ["empty", "empty-disabled"])
+def test_facebook_empty_discussion_requires_scoped_zero_and_visible_marker(
+    tmp_path: Path, marker: str
+) -> None:
     """An empty source can finish without a sort menu; conflicting or missing proof cannot."""
     fixture = CompleteFacebookFixture()
     target = FacebookTarget("https://www.facebook.com/groups/123/")
@@ -253,16 +267,18 @@ def test_facebook_empty_discussion_requires_scoped_zero_and_visible_marker(tmp_p
         with worker.session(tmp_path / "facebook-empty", PacingPolicy("fast")) as browser:
             browser._owned_page().route("**/*", fixture.route)
             for mode in (
-                "empty",
-                "empty-positive-total",
-                "empty-readable-comment",
-                "empty-no-marker",
+                marker,
+                f"{marker}-positive-total",
+                f"{marker}-readable-comment",
+                f"{marker}-no-marker",
+                f"{marker}-hidden-marker",
+                f"{marker}-outside-marker",
             ):
                 fixture.mode = mode
                 deadline = TargetDeadline(30)
                 with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                     traversal = DiscussionTraversal(adapter, deadline, lambda: None)
-                    if mode == "empty":
+                    if mode == marker:
                         result = traversal.collect(target.post_url("10"))
                         assert [item.id for item in result.items] == ["10"]
                         assert result.expansions == 0

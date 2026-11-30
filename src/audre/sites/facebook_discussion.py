@@ -80,12 +80,15 @@ class FacebookDiscussion:
         return self.active_dialog if count else ':is(main,[role="main"]):visible'
 
     def empty(self) -> bool:
-        """Require both scoped zero-total metadata and an explicit visible empty discussion message."""
+        """Require scoped zero-total metadata and a visible empty or disabled-comment notice."""
         if self.data.comment_totals.get(self.post_id) != 0 or any(
             item["post"] == self.post_id for item in self.data.comments.values()
         ):
             return False
-        return self.browser.visible(f'{self.scope()} :text-is("No comments yet")')
+        return self.browser.visible(
+            f'{self.scope()} :is(:text-is("No comments yet"),'
+            ':text-matches("^.+ turned off commenting for this post[.]$"))'
+        )
 
     def ready(self) -> None:
         """Distinguish explicit individual exclusion from login, scope or extraction failure."""

@@ -61,6 +61,35 @@ def test_record_threshold_preserves_run_state_and_policy(database: Database) -> 
     )
 
 
+def test_attempt_target_is_redacted_before_event_storage(database: Database) -> None:
+    """Target context added by the writer receives the same sanitization as event details."""
+    writer = EventWriter(database, SecretRedactor(["private-target"]))
+    audit = AuditLifecycle(writer)
+    now = datetime.now(UTC)
+    run = audit.start_run("default", "test", 1, "test", "owner", now)
+    attempt = audit.start_attempt(
+        run, "collect", ["sample"], now, target="https://example.test/private-target"
+    )
+    writer.emit(
+        Event(
+            occurred_at=now,
+            severity="info",
+            operation="collection.progress",
+            message="Progress",
+            run_id=run.id,
+            attempt_id=attempt.id,
+            entities=["sample"],
+            details={"records": 1},
+        )
+    )
+    with database.read() as session:
+        events = list(
+            session.scalars(select(EventRow).where(EventRow.attempt_id == str(attempt.id.value)))
+        )
+        assert len(events) == 2
+        assert all(event.details["target"] == "https://example.test/[REDACTED]" for event in events)
+
+
 def test_debug_bridge_records_once_independent_of_display_level(database: Database) -> None:
     """A bound logger stores DEBUG even when its unbound fallback displays only INFO."""
     stream = io.StringIO()

@@ -24,6 +24,8 @@ Copy the failing target's attempt ID from status and pass it as
 the plan's own events; use `--run RUN_ID` with `--plan PLAN_NAME` to include its targets.
 Replace `PLAN_NAME` with the plan name shown in status.
 
+After fixing a failure, [rerun only the affected target](runs.md#run-selected-plans-or-targets).
+
 | Symptom | Next action |
 | --- | --- |
 | Validation rejects empty targets | Configure targets for every selected plan, or remove the unused plan from the profile |

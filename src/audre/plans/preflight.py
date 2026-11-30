@@ -55,11 +55,15 @@ class Preflight:
         profile = overrides.apply(self.configuration.profile(name))
         if not profile.plans:
             raise ConfigurationError("Selected profile has no plans")
+        selected = overrides.select_targets(
+            [self.configuration.plan(name) for name in profile.plans]
+        )
+        profile = profile.model_copy(update={"plans": [plan.name for plan in selected]})
         plans: list[PreparedPlan] = []
         entities: dict[str, Entity] = {}
         owned: set[str] = set()
-        for name in profile.plans:
-            plan = self.configuration.plan(name)
+        for plan in selected:
+            name = plan.name
             if plan.requires_targets and not plan.targets:
                 raise ConfigurationError(
                     f"{self.configuration.path('plans', name)}: targets: configure at least one target"

@@ -24,7 +24,7 @@ from audre.domain.contracts import (
 )
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
-from audre.storage.tables import AttemptRow, PublicationRow, FeedTrackingRow, RecordRow
+from audre.storage.tables import AttemptRow, PublicationRow, FeedTrackingRow, RecordRow, EventRow
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.domain.interfaces import StepContext
 from audre.domain.retrieval import TargetCollection
@@ -36,6 +36,7 @@ from audre.storage.queries import RecordQueries
 from audre.plans.steps import CollectedRecords, EmptySettings, RegisteredStep
 from audre.config.credentials import Credentials
 from audre.config.settings import ModelsSettings
+from audre.config.runtime import RunOverrides
 from audre.domain.interfaces import Provider
 from audre.domain.registry import Registry
 from audre.models.service import ModelService
@@ -106,6 +107,69 @@ def test_target_publications_have_independent_identity_and_survive_audit_retenti
         assert [row.target for row in publications] == [context.target for context in contexts]
         assert {row.parent_attempt_id for row in publications} == {str(parent.id.value)}
         assert len({row.attempt_id for row in publications}) == 2
+
+
+@pytest.mark.parametrize(
+    "plans", [[], ["collect_facebook"], ["collect_reddit", "collect_facebook"]]
+)
+def test_selected_targets_publish_only_requested_work_in_configured_order(
+    runner: RunnerFixture,
+    plans: list[str],
+) -> None:
+    """Filters change actual browser work, publication and diagnostics without editing files."""
+    TargetFixture.configure(runner)
+    runner.set_profile()
+    path = runner.setup.paths.config_dir / "plans" / "collect_facebook.toml"
+    original = path.read_text()
+    selected = [TargetFixture.targets[2], TargetFixture.targets[0], TargetFixture.targets[0]]
+    result = runner.service.run("default", RunOverrides(plans=plans, targets=selected))
+    assert result.run.outcome == Outcome.SUCCEEDED
+    assert [item.attempt.plan for item in result.attempts] == ["collect_facebook"]
+    children = result.attempts[0].targets
+    assert [item.attempt.target for item in children] == [selected[1], selected[0]]
+    assert runner.sites["facebook"].calls == 2 and runner.sites["reddit"].calls == 0
+    assert path.read_text() == original
+    with runner.database.read() as session:
+        publications = list(session.scalars(select(PublicationRow)))
+        assert {row.target for row in publications} == set(selected)
+        for child in children:
+            events = list(
+                session.scalars(
+                    select(EventRow).where(EventRow.attempt_id == str(child.attempt.id.value))
+                )
+            )
+            assert events and all(
+                event.details["target"] == child.attempt.target for event in events
+            )
+            assert any(event.operation == "step.started" for event in events)
+
+
+def test_plan_selection_skips_invalid_unselected_plan(runner: RunnerFixture) -> None:
+    """A broken unrelated plan cannot block a focused run."""
+    path = runner.setup.paths.config_dir / "plans" / "collect_facebook.toml"
+    path.write_text("invalid toml")
+    result = runner.service.run("default", RunOverrides(plans=["collect_reddit"]))
+    assert result.run.outcome == Outcome.SUCCEEDED
+    assert runner.sites["facebook"].calls == 0
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        RunOverrides(plans=["missing"]),
+        RunOverrides(targets=["missing"]),
+        RunOverrides(targets=["https://www.facebook.com/groups/123/", "missing"]),
+        RunOverrides(plans=["collect_reddit"], targets=["https://www.facebook.com/groups/123/"]),
+    ],
+)
+def test_invalid_selection_starts_no_work(runner: RunnerFixture, overrides: RunOverrides) -> None:
+    """Every requested value must match before any attempt or publication is created."""
+    with pytest.raises(ConfigurationError):
+        runner.service.run("default", overrides)
+    assert all(site.calls == 0 for site in runner.sites.values())
+    with runner.database.read() as session:
+        assert list(session.scalars(select(AttemptRow))) == []
+        assert list(session.scalars(select(PublicationRow))) == []
 
 
 def test_preflight_prepares_complete_independent_target_pipelines(runner: RunnerFixture) -> None:

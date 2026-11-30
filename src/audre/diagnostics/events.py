@@ -68,6 +68,12 @@ class EventWriter:
 
     def write(self, session: Session, event: Event) -> int | None:
         """Write inside an audit-only transaction used for an atomic status transition."""
+        if event.attempt_id is not None:
+            attempt = session.get(AttemptRow, str(event.attempt_id.value))
+            if attempt is not None and attempt.target is not None:
+                event = event.model_copy(
+                    update={"details": {"target": attempt.target} | event.details}
+                )
         clean = self.prepare(event)
         if not self.record_level.includes(clean.severity):
             return None

@@ -46,6 +46,16 @@ def plan_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
     return app.completion_names("plans", arg_tokens, historical=True)
 
 
+def configured_plan_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer only plans available in the selected configuration."""
+    return app.completion_names("plans", arg_tokens)
+
+
+def target_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+    """Offer exact targets within the selected profile and plans."""
+    return app.completion_names("targets", arg_tokens)
+
+
 def site_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer registered login sites independently of configured collection plans."""
     return app.completion_names("sites", {})
@@ -80,6 +90,20 @@ def profile_parser() -> CommandParser:
     """Describe validation and runtime overrides using one source of profile options."""
     parser = CommandParser(description="Run the selected profile and its selected plans")
     parser.add_argument("profile", choices_provider=profile_choices, help="Configured profile name")
+    parser.add_argument(
+        "--plan",
+        action="append",
+        default=[],
+        choices_provider=configured_plan_choices,
+        help="Select a plan within the profile; repeat for several",
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        default=[],
+        choices_provider=target_choices,
+        help="Select an exact configured target within selected plans; repeat for several",
+    )
     parser.add_argument(
         "--headed", action="store_true", help="Use visible browsers for this invocation"
     )
@@ -119,6 +143,28 @@ def edit_parser() -> CommandParser:
         help="Editor command with arguments; overrides VISUAL and EDITOR (e.g. 'code --wait')",
     )
     CommonOptions.add(parser)
+    return parser
+
+
+def config_parser() -> CommandParser:
+    """Inspect configuration with the same grammar in the CLI and REPL."""
+    parser = CommandParser(description="List configuration or show one item's resolved settings")
+    groups = parser.add_subparsers(dest="group", required=True)
+    for group, provider in (
+        ("sites", site_choices),
+        ("profiles", profile_choices),
+        ("entities", entity_choices),
+        ("plans", configured_plan_choices),
+        ("settings", None),
+    ):
+        command = groups.add_parser(group, help=f"Inspect {group}")
+        command.add_argument(
+            "name",
+            nargs="?",
+            choices_provider=provider,
+            help="Item name (omit to list all); for settings, an audre.toml section",
+        )
+        CommonOptions.add(command)
     return parser
 
 

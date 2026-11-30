@@ -44,6 +44,29 @@ Cancellation or a shared database or browser failure can stop further work.
 Previously committed targets retain their results in every case. A plan succeeds
 only when all its targets succeed.
 
+## Run selected plans or targets
+
+Use the same profile and saved login to rerun only the work you need:
+
+```sh
+audre run default --plan collect_reddit
+audre run default --plan collect_facebook --plan collect_reddit
+audre config plans collect_reddit
+```
+
+Copy a target exactly as shown in the [configuration view](configuration.md#inspect-configuration).
+Replace `TARGET_URL` below with that value, including any trailing slash:
+
+```sh
+audre validate default --plan collect_reddit --target 'TARGET_URL'
+audre run default --plan collect_reddit --target 'TARGET_URL'
+```
+
+Repeat `--target` for several targets. Without `--plan`, targets are matched across
+the profile's plans. With both flags, only matching targets in the selected plans
+run; plans with no matching targets are omitted. If a target occurs in several
+selected plans, it runs in each. Each selected target restarts from the beginning.
+
 ## Schedule unattended runs
 
 First complete a manual run with the intended profile and credentials. Find the
@@ -123,7 +146,7 @@ that viewer.
 
 After a crash or cancelled run, invoke `audre run default` again. Saved sessions
 and published results are retained; unfinished targets start over. The new run
-visits every configured target, including those that previously succeeded, using
+visits every configured target unless you [select specific work](#run-selected-plans-or-targets), using
 the [incremental collection window](collection.md#understand-repeat-runs).
 Recollected records are deduplicated according to their entity definition.
 

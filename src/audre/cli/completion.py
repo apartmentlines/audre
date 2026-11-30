@@ -91,7 +91,7 @@ class CompletionCatalog:
             tokens.get(key) for key in ("profile", "plan", "entity")
         ):
             return list(Sites.builtins().names())
-        if category not in {"profiles", "plans", "entities", "sites", "steps"}:
+        if category not in {"profiles", "plans", "entities", "sites", "steps", "targets"}:
             return []
         constrained = any(
             tokens.get(key)
@@ -113,6 +113,8 @@ class CompletionCatalog:
             return sorted({entity for plan in plans for entity in plan.entities})
         if category == "sites":
             return sorted({site for plan in plans for site in plan.sites})
+        if category == "targets":
+            return sorted({target for plan in plans for target in plan.targets})
         return sorted({step.id for plan in plans for step in plan.steps})
 
     def configured_profiles(self, plans: set[str]) -> list[str]:

@@ -104,6 +104,38 @@ def test_rendering_colors_literal_content_wrapping_and_plain_output(
     assert not EventRenderer(plain=True).event(row).spans
 
 
+def test_target_context_is_separate_from_message_and_counts() -> None:
+    """Keep the activity readable first, with complete literal context on an indented line."""
+    target = "https://www.facebook.com/groups/123/"
+    rendered = (
+        EventRenderer(plain=True)
+        .event(
+            {
+                "occurred_at": "2026-11-30T03:13:56.109Z",
+                "severity": "info",
+                "run_id": "76371f47-1234",
+                "plan": "collect_facebook",
+                "step": "collect",
+                "site": "facebook",
+                "entities": ["facebook_groups"],
+                "message": "Collection progress",
+                "details": {
+                    "target": target,
+                    "records": 71,
+                    "posts": 61,
+                    "comments": 8,
+                    "replies": 2,
+                },
+            }
+        )
+        .plain.splitlines()
+    )
+    assert len(rendered) == 2
+    assert "Collection progress  records=71" in rendered[0]
+    assert rendered[1].startswith("    [run:76371f47 / plan:collect_facebook")
+    assert f"target:{target}" in rendered[1]
+
+
 def test_ndjson_pages_flush_and_broken_pipe_only_detaches(database: Database) -> None:
     """A batch limit does not truncate history, and each frame is immediately flushed."""
     writer = EventWriter(database, SecretRedactor())

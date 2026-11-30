@@ -5,6 +5,8 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | I want to… | Guide |
 | --- | --- |
 | Choose sources, profiles, credentials, or installation paths | [Configure AUDRE](configuration.md) |
+| List sites, profiles, entities, plans, targets, or application settings | [Inspect configuration](configuration.md#inspect-configuration) |
+| Run only selected plans or targets | [Select collection work](runs.md#run-selected-plans-or-targets) |
 | Choose SQLite, MariaDB, or PostgreSQL storage | [Choose database storage](configuration.md#choose-database-storage) |
 | Log in, run collection, schedule jobs, or stop a run | [Run and schedule collection](runs.md) |
 | Adjust collection windows or understand coverage | [Understand collected data](collection.md) |

@@ -20,6 +20,7 @@ from cmd2.pt_utils import Cmd2History
 from audre.browser.service import LoginService
 from audre.cli.options import CommandParser, CommonOptions, InvocationOptions
 from audre.cli.editor import ConfigurationEditor
+from audre.cli.configuration import ConfigurationView
 from audre.cli.completion import CompletionCatalog
 from audre.cli.presentation import HumanOutput
 from audre.cli.event_output import EventOutput
@@ -29,6 +30,7 @@ from audre.cli.run_events import RunEventView
 from audre.cli.record_arguments import RecordArguments
 from audre.cli.parsers import (
     profile_parser,
+    config_parser,
     validate_parser,
     edit_parser,
     history_parser,
@@ -373,8 +375,28 @@ class AudreShell(Cmd):
     def overrides(args: argparse.Namespace) -> RunOverrides:
         """Keep one invocation's visibility, pacing and scheduling choices separate."""
         return RunOverrides(
-            headed=args.headed, pacing=args.pacing, execution_mode=args.execution_mode
+            headed=args.headed,
+            pacing=args.pacing,
+            execution_mode=args.execution_mode,
+            plans=args.plan,
+            targets=args.target,
         )
+
+    @with_argparser(config_parser)
+    def do_config(self, args: argparse.Namespace) -> None:
+        """List configuration or inspect an item without opening storage or browsers."""
+        options = InvocationOptions.from_namespace(args, self.defaults)
+        self.machine_output = options.machine
+        root = self.resolver.absolute(
+            options.directories.config_dir or self.resolver.defaults.config_dir
+        )
+        data = ConfigurationView(root).inspect(
+            args.group, args.name, exclude_none=not self.machine_output
+        )
+        if self.machine_output:
+            self.present("success", data)
+        else:
+            self.poutput(ConfigurationView.render(data), soft_wrap=False)
 
     @with_argparser(validate_parser)
     def do_validate(self, args: argparse.Namespace) -> None:

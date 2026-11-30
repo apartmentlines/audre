@@ -16,6 +16,8 @@ Your current Python environment should already contain audre installed as an edi
 
 ## Documentation
 
+Before making ANY changes to README.md or any files in the `docs` directory, ALWAYS review this, mention that you've reviewed it, then name the reader's task and the minimum documentation change needed to support it, using the guidelines in this section BEFORE you make the change. I'm tired of you documenting things incorrectly, the guidance below is your true north for documentation changes, fucking use it!
+
 Treat documentation as a task-oriented guide for humans and AI agents using AUDRE.
 
 * Keep `README.md` a brief developer quickstart: install, configure one source, validate, log in, complete an initial run, inspect results, read logs, and export diagnostics. Lead with copyable commands and link to the manual for detail.
@@ -27,6 +29,8 @@ Treat documentation as a task-oriented guide for humans and AI agents using AUDR
 * Match documentation changes to the user-visible impact of a code change. Finish by checking local links and reviewing the text for relevance, duplication, and brevity.
 
 ## Skill maintenance
+
+Before making ANY changes to any files in the `.agents/skills` directory of this repository, ALWAYS review this, mention that you've reviewed it, then name the agent's task and the minimum skill change needed to support it, using the guidelines in this section BEFORE you make the change. I'm tired of you managing skills incorrectly, the guidance below is your true north for changes to skills, fucking use it!
 
 After each code or documentation change, assess whether it affects the workflows or guidance in `.agents/skills/audre-operate/` or `.agents/skills/audre-repair/`. Review affected skills and make only the adjustments needed to keep their instructions, examples, and references accurate. Keep guidance concise and link to authoritative documentation for details. Leave skills unchanged when their guidance remains accurate; the impact check is required, an edit is conditional.
 

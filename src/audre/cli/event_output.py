@@ -93,11 +93,21 @@ class EventRenderer:
         entities = event.get("entities")
         if isinstance(entities, list) and entities:
             context.append("entity:" + ",".join(self.clean(item) for item in entities))
-        if context:
-            line.append("[" + " / ".join(context) + "] ", style=self.style("dim"))
         message_style = "bold green" if event.get("outcome") == "succeeded" else "bold"
         line.append(self.clean(event.get("message", "")), style=self.style(message_style))
         details = event.get("details")
+        if isinstance(details, dict) and details.get("target"):
+            context.append(f"target:{self.clean(details['target'])}")
+        if isinstance(details, dict) and not self.debug:
+            useful = [
+                f"{name}={self.clean(value)}"
+                for name, value in details.items()
+                if name in self.count_fields
+            ]
+            if useful:
+                line.append("  " + "  ".join(useful), style=self.style("dim"))
+        if context:
+            line.append("\n    [" + " / ".join(context) + "]", style=self.style("dim"))
         if isinstance(details, dict):
             if self.debug:
                 line.append(
@@ -112,14 +122,6 @@ class EventRenderer:
                     )
                     line.append(f"\n    {self.clean(name)}: ", style=self.style("dim"))
                     line.append(self.clean(rendered).replace("\n", "\n      "))
-            else:
-                useful = [
-                    f"{name}={self.clean(value)}"
-                    for name, value in details.items()
-                    if name in self.count_fields
-                ]
-                if useful:
-                    line.append("  " + "  ".join(useful), style=self.style("dim"))
         return line
 
     def notice(self, message: str) -> Text:

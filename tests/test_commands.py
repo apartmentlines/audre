@@ -106,6 +106,95 @@ def test_run_validate_status_logs_export_share_real_library_outcomes(
     assert commands.shell.command_status == 2
 
 
+def test_config_lists_details_settings_and_completion(commands: CommandFixture) -> None:
+    """Expose all four inventories and resolved detail through the shared shell grammar."""
+    for group, name in (
+        ("sites", "reddit"),
+        ("profiles", "default"),
+        ("entities", "reddit_subreddits"),
+        ("plans", "collect_reddit"),
+    ):
+        result = commands.command(f"config {group}")
+        assert result["status"] == "success"
+        assert name in {item["name"] for item in result["data"]["items"]}
+        detail = commands.command(f"config {group} {name}")["data"]["items"]
+        assert len(detail) == 1 and detail[0]["name"] == name
+        assert name in commands.complete(f"config {group} ")
+    plan = commands.command("config plans collect_reddit")["data"]["items"][0]
+    assert plan["targets"] == ["https://www.reddit.com/r/GROUP/"]
+    assert plan["steps"][0]["id"] == "collect"
+    settings = commands.command("config settings")["data"]["settings"]
+    assert settings["execution"]["max_workers"] == 4
+    assert commands.command("config settings web")["data"]["settings"] == {"web": settings["web"]}
+    for command in ("config profiles missing", "config sites missing", "config settings missing"):
+        assert commands.command(command)["status"] == "configuration"
+    assert all(site.calls == 0 for site in commands.runner.sites.values())
+
+
+def test_config_reads_selected_directory_without_database_or_credentials(
+    commands: CommandFixture,
+    tmp_path: Path,
+) -> None:
+    """Settings inspection remains available with unavailable database and credential files."""
+    root = tmp_path / "config-only"
+    root.mkdir()
+    (root / "audre.toml").write_text(
+        '[database]\nurl = "postgresql://user:private-password@unavailable/db"\n'
+        "[web]\nport = 9123\n"
+    )
+    selected = shlex.quote(str(root))
+    result = commands.command(
+        f"config settings --config-dir {selected} --env-file /missing/credentials"
+    )
+    assert result["status"] == "success"
+    assert "private-password" not in json.dumps(result)
+    assert result["data"]["settings"]["web"]["port"] == 9123
+    assert commands.command(f"config plans --config-dir {selected}")["data"]["items"] == []
+    direct = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "audre",
+            "config",
+            "settings",
+            "web",
+            "--config-dir",
+            str(root),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(direct.stdout)["data"]["settings"]["web"]["port"] == 9123
+    commands.shell.defaults = InvocationOptions()
+    commands.output.seek(0)
+    commands.output.truncate()
+    commands.shell.onecmd_plus_hooks("config plans collect_reddit")
+    assert "targets = [" in commands.output.getvalue()
+    assert "https://www.reddit.com/r/GROUP/" in commands.output.getvalue()
+    assert "[[steps]]" in commands.output.getvalue()
+
+
+def test_run_and_validate_select_plans_and_targets(commands: CommandFixture) -> None:
+    """The public command grammar narrows execution and completes exact configured targets."""
+    target = "https://www.reddit.com/r/GROUP/"
+    selection = f"default --plan collect_reddit --target {target}"
+    assert commands.command(f"validate {selection}")["data"]["plans"] == ["collect_reddit"]
+    multiple = commands.command(
+        "validate default --plan collect_reddit --plan collect_facebook "
+        f"--target {target} --target https://www.facebook.com/groups/123/"
+    )
+    assert multiple["data"]["plans"] == ["collect_facebook", "collect_reddit"]
+    result = commands.command(f"run {selection} --non-interactive")
+    assert result["status"] == "succeeded"
+    assert commands.runner.sites["reddit"].calls == 1
+    assert commands.runner.sites["facebook"].calls == 0
+    assert commands.complete("run default --plan collect_reddit --target ") == (target,)
+    assert commands.command("run default --plan missing")["status"] == "configuration"
+    assert commands.command("run default --target missing")["status"] == "configuration"
+
+
 def test_records_page_through_run_publications_and_reject_changed_filters(
     commands: CommandFixture,
 ) -> None:

@@ -83,8 +83,11 @@ assuming the bundle contains full DOM or network responses.
 Run the regression test plus adjacent tests for the changed boundary and applicable
 lint/type checks. Use [audre-operate](../audre-operate/SKILL.md) for a controlled
 rerun when live collection is within the user's authorized task. Select the
-affected profile; if narrowing the reproduction, use explicit configuration
-copies and track their paths, selected plans, and targets. A new profile has
+affected profile; narrow the reproduction with repeatable `--plan` and `--target`
+selectors on both `validate` and `run`, retaining the profile's saved sessions.
+See [selection rules](../../../docs/runs.md#run-selected-plans-or-targets).
+Use explicit configuration copies when changing settings and track their paths.
+A new profile has
 separate login sessions, while profiles sharing an entity/database share records
 and checkpoints. Use an isolated installation and synthetic fixtures when the
 test requires isolation.

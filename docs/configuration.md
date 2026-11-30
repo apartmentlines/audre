@@ -24,6 +24,29 @@ audre edit audre.toml --editor 'code --wait'
 | `entities/*.toml` | Record definitions; the supplied definitions suit the starter plans |
 | `.env` | Optional site credentials and model API keys |
 
+## Inspect configuration
+
+```sh
+audre config sites
+audre config profiles
+audre config entities
+audre config plans
+audre config settings
+```
+
+Add an item name to see its full definition, or a section name to focus the
+`audre.toml` settings view:
+
+```sh
+audre config sites reddit
+audre config profiles default
+audre config entities reddit_subreddits
+audre config plans collect_reddit
+audre config settings execution
+```
+
+Plan views include targets. Add `--json` for structured output.
+
 ## Select targets and plans
 
 Edit the top-level `targets` in each plan you want to run. Replace these

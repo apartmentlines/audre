@@ -18,6 +18,10 @@ neither a scheduler nor a persistent background supervisor.
 - Read [configuration](../../../docs/configuration.md) when setup needs work
   and [collection coverage](../../../docs/collection.md) to interpret success.
   Use `audre help COMMAND` for the installed command grammar.
+- Inspect configuration with `audre config profiles PROFILE`, `audre config plans
+  PLAN`, and `audre config settings`; omit an item name to list its group.
+  Include the selected `--config-dir` on each command. See
+  [configuration views](../../../docs/configuration.md#inspect-configuration).
 - Inspect existing status before starting work. Adopt an already-running requested
   collection when appropriate, retaining its run ID and known process/session.
 - Initialize missing installations only as part of requested setup. Existing
@@ -39,6 +43,9 @@ audre run PROFILE --config-dir /path/to/config --non-interactive --json
 ```
 
 Validation checks selected configuration, not login or website availability.
+For a scoped run, pass the same repeatable `--plan` and/or `--target` selectors
+to validation and execution. Copy exact target values from `config plans`;
+see [selection rules](../../../docs/runs.md#run-selected-plans-or-targets).
 Launch the run in a controllable foreground tool session and retain its handle.
 Capture its exit code, stdout result envelope, and stderr progress separately.
 The run ID appears promptly on stderr and in the final result's `data.run.id.value`.

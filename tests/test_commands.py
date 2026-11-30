@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.document import Document
 
 from audre.cli.options import InvocationOptions
 from audre.cli.editor import ConfigurationEditor
@@ -29,6 +31,7 @@ from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.data import DataService
 from audre.users.service import UserService
 from test_runner import MemoryWorker, RunnerFixture
+from test_retrieval_tracking import TrackingFixture
 
 
 class TerminalInput(io.StringIO):
@@ -36,6 +39,87 @@ class TerminalInput(io.StringIO):
 
     def isatty(self) -> bool:
         return True
+
+
+def test_data_commands_show_target_metadata_and_complete_names(commands: CommandFixture) -> None:
+    """Existing inspection commands expose metadata; names complete to entity-scoped URLs."""
+    fixture = TrackingFixture(commands.runner.database)
+    collection = fixture.collection(empty=True)
+    collection.completion.metadata.name = "Target display name"
+    collection.completion.metadata.member_count = 0
+    fixture.publish(collection)
+    listing = commands.command("data show discussion")["data"]
+    assert listing["target_metadata"][0]["name"] == "Target display name"
+    assert listing["target_metadata"][0]["member_count"] == 0
+    result = commands.command(f"data show discussion --target {fixture.scope.target.rstrip('/')}")
+    assert result["data"]["target_metadata"][0]["target"] == fixture.scope.target
+    assert "observations" not in result["data"]["target_metadata"][0]
+    assert commands.command("targets list discussion")["status"] == "configuration"
+    assert commands.complete("data show discussion --target ") == (fixture.scope.target,)
+    assert commands.complete("data show discussion --target display") == (fixture.scope.target,)
+    start = "data show discussion --target "
+    items = commands.shell.complete("DISPLAY", start + "DISPLAY", len(start), len(start) + 7)
+    assert items.items[0].value == fixture.scope.target
+    assert items.items[0].display_meta == "Target display name"
+    for fragment in ("display", '"Target dis'):
+        document = Document(start + fragment, cursor_position=len(start + fragment))
+        completer = commands.shell.main_session.completer
+        assert completer is not None
+        completed = list(completer.get_completions(document, CompleteEvent()))
+        assert len(completed) == 1
+        completion = completed[0]
+        edited = (
+            document.text[: document.cursor_position + completion.start_position] + completion.text
+        )
+        assert shlex.split(edited) == [
+            "data",
+            "show",
+            "discussion",
+            "--target",
+            fixture.scope.target,
+        ]
+    assert commands.complete("data show discussion --target https://www.reddit.com/r/fix") == (
+        fixture.scope.target,
+    )
+    assert commands.command("data show discussion --target missing")["status"] == "configuration"
+    duplicate = TrackingFixture(commands.runner.database, community="duplicate")
+    other = duplicate.collection(empty=True)
+    other.completion.metadata.name = "Target display name"
+    duplicate.publish(other)
+    foreign = TrackingFixture(commands.runner.database, entity="other", community="hidden")
+    hidden = foreign.collection(empty=True)
+    hidden.completion.metadata.name = "Target display name"
+    foreign.publish(hidden)
+    assert set(commands.complete("data show discussion --target display")) == {
+        fixture.scope.target,
+        duplicate.scope.target,
+    }
+    document = Document(start + '"Target dis', cursor_position=len(start + '"Target dis'))
+    completer = commands.shell.main_session.completer
+    assert completer is not None
+    matches = list(completer.get_completions(document, CompleteEvent()))
+    assert len(matches) == 2
+    assert {
+        shlex.split(document.text[: document.cursor_position + match.start_position] + match.text)[
+            -1
+        ]
+        for match in matches
+    } == {fixture.scope.target, duplicate.scope.target}
+    assert commands.complete("data show other --target display") == (foreign.scope.target,)
+    assert commands.complete("data clear discussion --target display") == tuple(
+        sorted((fixture.scope.target, duplicate.scope.target))
+    )
+    assert commands.complete("data show missing --target display") == ()
+    commands.shell.defaults = InvocationOptions()
+    for command, expected in (
+        ("data show discussion", "Target display name"),
+        (f"data show discussion --target {fixture.scope.target}", "Subscribers: 0"),
+    ):
+        commands.output.seek(0)
+        commands.output.truncate()
+        commands.shell.onecmd_plus_hooks(command)
+        assert commands.shell.command_status == 0
+        assert expected in commands.output.getvalue()
 
 
 class CommandFixture:

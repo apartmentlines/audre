@@ -38,6 +38,8 @@ class RecordCard:
     group_id: int
     boundary: str | None
     focused: bool
+    target_label: str
+    target_url: str
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,7 @@ class CardBuilder:
         binding: PresentationBinding | None,
         origin: BrowseRequest,
         focus: int | None = None,
+        target_name: str | None = None,
     ) -> RecordCard:
         """Create detached display values; raw JSON and relationships remain common."""
         record = item.record
@@ -187,4 +190,6 @@ class CardBuilder:
             group_id=item.group_id,
             boundary=item.boundary,
             focused=focus == record.id,
+            target_label=ContentPreview.text(target_name or record.target, 240),
+            target_url=url_for("target_detail", entity=record.entity, target=record.target),
         )

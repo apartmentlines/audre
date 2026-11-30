@@ -44,6 +44,19 @@ If collection publishes while you browse, “Data changed while browsing” asks
 to restart the filtered view. Use its refresh link. This can happen even when
 recollection leaves the text unchanged.
 
+## Inspect targets
+
+Choose an entity, then **Targets** to search by name or identifier. Open a target
+for its description, community creation date, latest membership count, and links
+to its records, analytics, and source page. Check **Metadata last observed** to
+judge freshness; the community creation date is separate from AUDRE's observations.
+
+Use the membership chart and **Membership observations** table to compare counts
+over time; **Older observations** continues the history. Reddit counts subscribers.
+Unavailable counts appear as gaps, not zeroes.
+
+For CLI or REPL access, see [inspect stored entity data](collection.md#manage-stored-entity-data).
+
 ## Read analytics
 
 Open **Analytics** for all entities, or choose an entity and target. Date filters

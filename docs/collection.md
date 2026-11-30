@@ -46,8 +46,18 @@ audre data list
 audre data show ENTITY
 ```
 
-Wait for active collection to finish, then replace `TARGET` with an exact target
-from `data show ENTITY`:
+The entity view lists target names, latest membership, and metadata observation
+times. To inspect one target's full metadata, replace `TARGET` with its listed
+**Target** value:
+
+```sh
+audre data show ENTITY --target 'TARGET'
+```
+
+Add `--json` for structured output. For membership history,
+[open the target in the viewer](web.md#inspect-targets).
+
+To delete that target's collected data, wait for active collection to finish:
 
 ```sh
 audre data clear ENTITY --target 'TARGET'

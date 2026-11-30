@@ -93,6 +93,7 @@ class TargetPage(Contract):
     """Bound canonical target choices independently of record pagination."""
 
     targets: list[str]
+    names: dict[str, str] = Field(default_factory=dict)
     next_after: str | None = None
 
 
@@ -123,6 +124,7 @@ class BrowseView(Contract):
     summary: EntitySummary
     tabs: list[EntityTab]
     targets: TargetPage
+    target_names: dict[str, str] = Field(default_factory=dict)
 
 
 class RecordDetail(Contract):
@@ -131,3 +133,4 @@ class RecordDetail(Contract):
     record: StoredRecord
     schema_context: SchemaContext
     watermark: int
+    target_name: str | None = None

@@ -29,6 +29,7 @@ from audre.cli.run_events import RunEventView
 from audre.cli.record_arguments import RecordArguments
 from audre.cli.data_arguments import DataArguments
 from audre.cli.data_output import DataOutput
+from audre.cli.target_completion import TargetCompleter
 from audre.cli.parsers import (
     profile_parser,
     config_parser,
@@ -125,6 +126,7 @@ class AudreShell(Cmd):
         self.editor = ""
         self.settables["editor"].description = "Editor command override; empty uses VISUAL/EDITOR"
         self.defaults = defaults or InvocationOptions()
+        self.main_session.completer = TargetCompleter(self)
         self.prompt = "audre> "
         self.resolver = PathResolver(cwd=cwd)
         self.command_status = 0
@@ -580,11 +582,7 @@ class AudreShell(Cmd):
             if args.operation == "show":
                 self.present(
                     "success",
-                    {
-                        "data_summary": service.show(args.entity, args.target).model_dump(
-                            mode="json"
-                        )
-                    },
+                    service.inspect(args.entity, args.target).model_dump(mode="json"),
                 )
                 return
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from audre.analytics.results import AnalyticsDashboard, DiscussionSummary
+from audre.domain.target_views import MembershipPage
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,38 @@ class Charts:
         "first_published": "First collected (first publication)",
         "content_changed": "Content changed",
     }
+
+    @staticmethod
+    def membership(page: MembershipPage) -> ActivityChart | None:
+        """Plot actual elapsed time and break lines at explicitly unavailable observations."""
+        observations = list(reversed(page.observations))
+        known = [point.member_count for point in observations if point.member_count is not None]
+        if not known:
+            return None
+        first, last = observations[0].observed_at, observations[-1].observed_at
+        span = (last - first).total_seconds()
+        maximum = max(1, max(known))
+        segments: list[list[tuple[float, float]]] = [[]]
+        for point in observations:
+            if point.member_count is None:
+                if segments[-1]:
+                    segments.append([])
+                continue
+            x = 64 + (point.observed_at - first).total_seconds() * 536 / span if span else 332
+            y = 210 - point.member_count * 168 / maximum
+            segments[-1].append((round(x, 2), round(y, 2)))
+        return ActivityChart(
+            maximum,
+            Charts.time(first),
+            Charts.time(last),
+            tuple(
+                ChartLine(
+                    "Membership", "records", " ".join(f"{x},{y}" for x, y in points), tuple(points)
+                )
+                for points in segments
+                if points
+            ),
+        )
 
     @staticmethod
     def time(value: datetime | None) -> str:

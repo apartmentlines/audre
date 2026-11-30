@@ -27,7 +27,7 @@ from audre.domain.errors import ConfigurationError, ErrorCategory
 from audre.domain.event_queries import EventQuery
 from audre.sites.registry import Sites
 from audre.storage.database import Database
-from audre.storage.data import DataService
+from audre.storage.target_queries import TargetQueries
 from audre.storage.tables import (
     AttemptEntityRow,
     AttemptRow,
@@ -98,7 +98,15 @@ class CompletionCatalog:
         if category == "data_entities":
             statement = select(EntityRow.name).order_by(EntityRow.name).limit(self.limit)
         elif tokens.get("entity"):
-            statement = DataService.targets(tokens["entity"][-1]).limit(self.limit)
+            page = TargetQueries.choices(
+                session,
+                tokens["entity"][-1],
+                search=tokens.get("target", [""])[-1],
+                limit=self.limit,
+            )
+            for target in page.targets:
+                yield CompletionItem(target, display_meta=page.names.get(target, ""))
+            return
         else:
             return
         for name in session.scalars(statement):

@@ -29,6 +29,7 @@ from audre.domain.contracts import Event
 from audre.domain.event_queries import LocalEventQuery
 from audre.storage.database import Database
 from audre.users.service import UserService
+from test_retrieval_tracking import TrackingFixture
 
 
 class TerminalSession:
@@ -76,6 +77,48 @@ class TerminalSession:
                 self.process.kill()
                 self.process.wait(timeout=5)
             os.close(self.master)
+
+
+def test_repl_target_name_completion_executes_canonical_selection() -> None:
+    """Complete a quoted multiword name in a real prompt and inspect exactly that target."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    database = Database(setup.paths.database_url(setup.settings))
+    fixture = TrackingFixture(database)
+    collection = fixture.collection(empty=True)
+    collection.completion.metadata.name = "Target display name"
+    collection.completion.metadata.description = "Metadata completion verified"
+    fixture.publish(collection)
+    database.close()
+    terminal = TerminalSession()
+    try:
+        fcntl.ioctl(terminal.master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 140, 0, 0))
+        terminal.until("audre>")
+        terminal.send('data show discussion --target "Target dis\t')
+        terminal.until(fixture.scope.target)
+        terminal.send("\n\n")
+        terminal.until("Description: Metadata completion verified")
+        terminal.send("exit\n")
+        assert terminal.process.wait(timeout=10) == 0
+    finally:
+        terminal.close()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "audre",
+            "data",
+            "show",
+            "discussion",
+            "--target",
+            fixture.scope.target,
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout)["data"]["target_metadata"][0]["name"] == "Target display name"
 
 
 @pytest.mark.skipif(shutil.which("less") is None, reason="requires the less terminal pager")

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="{{ url_for('targets', entity=entity) }}">← Targets</a></p>
+<header class="entity-heading"><div><p class="eyebrow">{{ entity }} · {{ info.site or 'Site unavailable' }}</p><h1>{{ info.name or info.target }}</h1><p class="target-identifier">{{ info.target }}</p></div></header>
+<nav class="view-tabs target-actions" aria-label="Target actions"><a href="{{ url_for('entity', entity=entity, target=info.target) }}">View records</a><a href="{{ url_for('entity_analytics', entity=entity, target=info.target) }}">View analytics</a>{% if source_url %}<a href="{{ source_url }}" target="_blank" rel="noopener noreferrer">Open source ↗</a>{% endif %}</nav>
+<section class="chart-panel" aria-labelledby="about-target"><h2 id="about-target">About this target</h2>
+{% if info.last_observed_at is none %}<p class="notice">Target metadata has not been recorded.</p>{% endif %}
+<div class="record-body target-description">{{ info.description if info.description is not none else 'Description not available.' }}{% if info.description == '' %}<span class="subtle">Empty description.</span>{% endif %}</div>
+<dl class="metadata"><dt>Community created · UTC</dt><dd>{{ time(info.source_created_at) }}</dd><dt>{{ info.count_label }}</dt><dd>{{ info.member_count if info.member_count is not none else 'Not available' }}</dd><dt>Count observed · UTC</dt><dd>{{ time(info.member_count_observed_at) }}</dd><dt>Metadata first observed · UTC</dt><dd>{{ time(info.first_observed_at) }}</dd><dt>Metadata last observed · UTC</dt><dd>{{ time(info.last_observed_at) }}</dd></dl></section>
+<section class="chart-panel" aria-labelledby="membership-heading"><h2 id="membership-heading">{{ info.count_label }} over time</h2>
+{% if history.observations %}
+<p class="subtle">{{ history.observations|length }} observations on this page. Unavailable counts leave gaps; repeated counts remain observations.</p>
+{% if chart %}<svg class="activity-chart" viewBox="0 0 640 280" role="img" aria-labelledby="membership-title membership-description"><title id="membership-title">{{ info.count_label }} by observation time</title><desc id="membership-description">UTC observation time runs left to right. Gaps mark unavailable counts. Exact times and counts appear in the table below.</desc><text x="64" y="20">{{ info.count_label }}</text><path class="chart-axis" d="M64 36 V210 H600"/><text x="52" y="48" text-anchor="end">{{ chart.maximum }}</text><text x="52" y="215" text-anchor="end">0</text>{% for line in chart.lines %}<g class="chart-series records"><polyline points="{{ line.points }}"/>{% for x, y in line.dots %}<circle cx="{{ x }}" cy="{{ y }}" r="3"/>{% endfor %}</g>{% endfor %}<text x="64" y="242">{{ chart.first[:10] }}</text><text x="600" y="242" text-anchor="end">{{ chart.last[:10] }}</text><text x="330" y="270" text-anchor="middle">Observation time · UTC</text></svg>
+{% else %}<p>No known counts to plot on this page.</p>{% endif %}
+<details><summary>Membership observations</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Membership observations"><table class="membership-table"><caption>{{ info.count_label }} · newest observations first</caption><thead><tr><th scope="col">Observed · UTC</th><th scope="col">{{ info.count_label }}</th></tr></thead><tbody>{% for observation in history.observations %}<tr><th scope="row">{{ time(observation.observed_at) }}</th><td>{{ observation.member_count if observation.member_count is not none else 'Not available' }}</td></tr>{% endfor %}</tbody></table></div></details>
+{% else %}<p>No membership observations have been recorded.</p>{% endif %}
+<nav class="pagination" aria-label="Membership history pages"><a href="{{ latest_url }}">Latest / refresh</a>{% if next_url %}<a rel="next" href="{{ next_url }}">Older observations →</a>{% endif %}</nav>
+</section>
+{% endblock %}

@@ -14,6 +14,7 @@ from audre.domain.browse import BrowseError, EntitySummary, EntityTab, TargetPag
 from audre.domain.contracts import Entity, StoredRecord
 from audre.presentation.contracts import SchemaContext
 from audre.storage.materialization import RecordMaterializer
+from audre.storage.target_queries import TargetQueries
 from audre.storage.tables import (
     EntityRow,
     FeedTrackingRow,
@@ -96,26 +97,11 @@ class BrowseCatalog:
         after: str | None = None,
         search: str = "",
         limit: int = 100,
+        selected: str | None = None,
     ) -> TargetPage:
-        """Page exact canonical targets including verified feeds with no stored records."""
-        if not 1 <= limit <= 200 or len(search) > 4096 or (after is not None and len(after) > 4096):
-            raise BrowseError("Invalid target selection; reset target search.")
-        targets = union(
-            select(RecordRow.target).where(
-                true() if entity is None else RecordRow.entity == entity
-            ),
-            select(FeedTrackingRow.target).where(
-                true() if entity is None else FeedTrackingRow.entity == entity
-            ),
-        ).subquery()
-        statement = select(targets.c.target).order_by(targets.c.target).limit(limit + 1)
-        if after is not None:
-            statement = statement.where(targets.c.target > after)
-        if search:
-            statement = statement.where(targets.c.target.contains(search, autoescape=True))
-        values = list(session.scalars(statement))
-        return TargetPage(
-            targets=values[:limit], next_after=values[limit - 1] if len(values) > limit else None
+        """Page stored target choices with names, including targets without records."""
+        return TargetQueries.choices(
+            session, entity, after=after, search=search, limit=limit, selected=selected
         )
 
     def summary(

@@ -66,7 +66,11 @@ class AnalyticsService:
                 ),
                 tabs=self.browse.catalog.tabs(session),
                 targets=self.browse.catalog.targets(
-                    session, request.entity, after=target_after, search=target_search
+                    session,
+                    request.entity,
+                    after=target_after,
+                    search=target_search,
+                    selected=request.target,
                 ),
             )
 

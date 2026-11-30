@@ -12,6 +12,7 @@ from audre.presentation.inspection import RecordInspection
 from audre.web.parameters import WebParameters
 from audre.web.viewmodels import CardBuilder, CardLayout
 from audre.web.charts import Charts
+from audre.web.targets import TargetRoutes
 
 if TYPE_CHECKING:
     from audre.web.app import WebApplication
@@ -24,6 +25,7 @@ class WebRoutes:
         self.application = application
         self.browse = application.browse
         self.cards = CardBuilder(application.presentation)
+        self.targets = TargetRoutes(application)
         app = application.app
         app.add_url_rule("/", "index", self.index)
         app.add_url_rule("/entities/<entity>", "entity", self.entity)
@@ -81,6 +83,7 @@ class WebRoutes:
                 configured.presentation if configured else None,
                 origin,
                 selection.focus,
+                target_name=data.target_names.get(value.record.target),
             )
             for value in data.page.records
         ]
@@ -215,6 +218,7 @@ class WebRoutes:
             detail.schema_context,
             configured.presentation if configured else None,
             origin,
+            target_name=detail.target_name,
         )
         raw = RecordInspection.preview(detail, self.application.settings.max_response_bytes // 2)
         return render_template(

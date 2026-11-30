@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<nav class="entity-tabs" aria-label="Entities">{% for tab in tabs %}<a href="{{ url_for('targets', entity=tab.name) }}" {% if tab.name == entity %}aria-current="page"{% endif %}>{{ tab.display_name }}</a>{% endfor %}</nav>
+<header class="entity-heading"><div><p class="eyebrow">Your collection</p><h1>{{ title }}</h1></div></header>
+<nav class="view-tabs" aria-label="Entity sections"><a href="{{ url_for('entity', entity=entity) }}">Records</a><a href="{{ url_for('entity_analytics', entity=entity) }}">Analytics</a><a href="{{ url_for('targets', entity=entity) }}" aria-current="page">Targets</a></nav>
+<form class="filters" method="get"><label>Find a target<input name="search" value="{{ selection.search }}" placeholder="Name or identifier" maxlength="4096"></label><label>Page size<input name="limit" type="number" min="1" max="200" value="{{ selection.limit }}"></label><button type="submit">Find targets</button></form>
+{% if page.targets %}<div class="table-scroll" tabindex="0" role="region" aria-label="Targets"><table class="target-table"><caption>Stored targets · {{ page.targets|length }} on this page</caption><thead><tr><th scope="col">Target</th><th scope="col">Site</th><th scope="col">Latest membership</th><th scope="col">Metadata observed · UTC</th></tr></thead><tbody>
+{% for info in page.targets %}<tr><th scope="row"><a href="{{ url_for('target_detail', entity=entity, target=info.target) }}">{{ info.name or info.target }}</a>{% if info.name %}<span class="target-identifier">{{ info.target }}</span>{% endif %}</th><td>{{ info.site or 'Not available' }}</td><td>{{ info.member_count if info.member_count is not none else 'Not available' }} {{ info.count_label|lower }}</td><td>{{ time(info.last_observed_at) }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<section class="empty-state"><h2>No matching targets</h2><p>Try another name or identifier. Targets appear after data is published.</p></section>{% endif %}
+<nav class="pagination" aria-label="Target pages"><a href="{{ url_for('targets', entity=entity, search=selection.search, limit=selection.limit) }}">First / refresh</a>{% if next_url %}<a rel="next" href="{{ next_url }}">More targets →</a>{% endif %}</nav>
+{% endblock %}

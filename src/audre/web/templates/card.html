@@ -1,6 +1,7 @@
 {% from "content.html" import text_content, field_value %}
 {% if card.boundary %}<p class="boundary">{{ card.boundary }}</p>{% endif %}
 <article id="record-{{ card.id }}" class="record depth-{{ [card.depth, 6]|min }} {% if not card.is_match %}context{% endif %} {% if card.focused %}focused{% endif %}" tabindex="-1">
+  <p class="subtle"><a href="{{ card.target_url }}">{{ card.target_label }}</a></p>
   <header class="record-heading"><div><span class="kind">{{ card.content.kind }}</span>{% if not card.is_match %}<span class="context-label">Context</span>{% endif %}{% if card.focused %}<span class="context-label">Focused record</span>{% endif %}
   {% if card.content.author %}<strong>{% if card.content.author.url %}<a href="{{ card.content.author.url }}" target="_blank" rel="noopener noreferrer">{{ card.content.author.name or 'Author' }}</a>{% else %}{{ card.content.author.name or 'Author unknown' }}{% endif %}</strong>{% endif %}</div><span class="record-time">{{ card.source_time }}</span></header>
   {% if card.depth %}<p class="subtle">Depth {{ card.depth }}{% if card.parent_url %} · <a href="{{ card.parent_url }}">View parent</a>{% endif %}</p>{% endif %}

@@ -26,6 +26,7 @@ from audre.storage.browse_threads import BrowseThreads, ThreadSelection
 from audre.storage.database import Database
 from audre.storage.materialization import RecordMaterializer
 from audre.storage.tables import RecordRow
+from audre.storage.target_queries import TargetQueries
 
 if TYPE_CHECKING:
     from audre.analytics.contracts import AnalyticsRequest
@@ -65,6 +66,7 @@ class BrowseQueries:
                     schema, self.catalog.entities.get(entity)
                 ),
                 watermark=self.catalog.watermark(session, entity),
+                target_name=TargetQueries.names(session, entity, [row.target]).get(row.target),
             )
 
     def view(
@@ -80,7 +82,17 @@ class BrowseQueries:
                 ),
                 tabs=self.catalog.tabs(session),
                 targets=self.catalog.targets(
-                    session, request.entity, after=target_after, search=target_search
+                    session,
+                    request.entity,
+                    after=target_after,
+                    search=target_search,
+                    selected=request.target,
+                ),
+                target_names=TargetQueries.names(
+                    session,
+                    request.entity,
+                    {item.record.target for item in page.records}
+                    | ({request.target} if request.target else set()),
                 ),
             )
 

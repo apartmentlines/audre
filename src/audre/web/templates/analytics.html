@@ -4,6 +4,7 @@
 <header class="entity-heading"><div><p class="eyebrow">Collection analytics</p><h1>{{ title }}</h1></div></header>
 {% with summary=data.summary, watermark=result.watermark %}{% include "summary.html" %}{% endwith %}
 {% include "filters.html" %}
+{% if entity and origin.target %}<p><a href="{{ url_for('target_detail', entity=entity, target=origin.target) }}">About {{ data.targets.names.get(origin.target, origin.target) }}</a></p>{% endif %}
 <div class="list-heading"><h2>Collected activity</h2><p>{{ result.records }} selected records · {{ result.bucket }} buckets · UTC</p></div>
 <p class="subtle">{{ time_label }} · {{ origin.target or 'All targets' }} · {{ time(origin.since) if origin.since else 'All earlier dates' }} — {{ time(origin.until) if origin.until else 'All later dates' }}</p>
 {% for notice in result.notices %}<p class="notice">{{ notice }}</p>{% endfor %}

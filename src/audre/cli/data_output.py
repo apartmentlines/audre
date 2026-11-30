@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from audre.domain.contracts import JsonObject
+from audre.domain.target_views import TargetInfo
+from audre.cli.target_output import TargetOutput
 
 
 class DataOutput:
@@ -33,8 +35,16 @@ class DataOutput:
         if isinstance(summary, dict):
             yield from cls.summary(summary)
             targets = summary.get("targets")
-            yield "Targets:"
-            if isinstance(targets, list):
+            metadata = data.get("target_metadata")
+            if isinstance(metadata, list):
+                infos = [TargetInfo.model_validate(value) for value in metadata]
+                if summary.get("target") is not None and infos:
+                    yield from TargetOutput.detail(infos[0])
+                else:
+                    yield "Targets:"
+                    yield from TargetOutput.listing(infos)
+            elif isinstance(targets, list):
+                yield "Targets:"
                 for target in targets:
                     yield f"  {target}"
                 if not targets:

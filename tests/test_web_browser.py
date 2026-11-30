@@ -12,8 +12,52 @@ import pytest
 
 from audre.storage.database import Database
 from web_support import ReaderServer, WebShowcase
+from datetime import timedelta
+from test_retrieval_tracking import NOW, TrackingFixture
 
 pytestmark = pytest.mark.browser
+
+
+def test_target_browsing_history_and_mobile_layout(
+    showcase: tuple[WebShowcase, ReaderServer], page: Page, tmp_path: Path
+) -> None:
+    """Follow target names, inspect exact history and navigate to scoped records without JavaScript."""
+    data, server = showcase
+    fixture = TrackingFixture(data.data.database, entity="communities")
+    for hours, count in ((0, 100), (1, None), (2, 110)):
+        collection = fixture.collection(run_start=NOW + timedelta(hours=hours), empty=True)
+        collection.completion.metadata.name = "Neighborhood community"
+        collection.completion.metadata.description = (
+            "A place for neighbors to share ideas.\nEveryone is welcome."
+        )
+        collection.completion.metadata.member_count = count
+        fixture.publish(collection)
+    page.goto(f"{server.origin}/entities/communities/targets")
+    page.get_by_label("Find a target", exact=True).fill("Neighborhood")
+    page.get_by_role("button", name="Find targets", exact=True).click()
+    page.get_by_role("link", name="Neighborhood community", exact=True).click()
+    expect(page.get_by_role("heading", name="Subscribers over time", exact=True)).to_be_visible()
+    expect(page.locator(".chart-series polyline")).to_have_count(2)
+    page.get_by_text("Membership observations", exact=True).click()
+    assert page.locator("tbody td").all_text_contents() == ["110", "Not available", "100"]
+    artifacts = Path(os.environ.get("AUDRE_WEB_ARTIFACT_DIR", str(tmp_path / "screenshots")))
+    artifacts.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(artifacts / "target-desktop.png"), full_page=True)
+    page.set_viewport_size({"width": 375, "height": 900})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.screenshot(path=str(artifacts / "target-mobile.png"), full_page=True)
+    page.get_by_role("link", name="View records", exact=True).click()
+    expect(
+        page.get_by_role("link", name="About Neighborhood community", exact=True)
+    ).to_be_visible()
+    expect(page.get_by_role("combobox", name="Target", exact=True)).to_have_value(
+        fixture.scope.target
+    )
+    page.get_by_role("navigation", name="Entity sections").get_by_role(
+        "link", name="Targets", exact=True
+    ).click()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.screenshot(path=str(artifacts / "targets-mobile.png"), full_page=True)
 
 
 @pytest.fixture

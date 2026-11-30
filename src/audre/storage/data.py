@@ -6,13 +6,15 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 
-from sqlalchemy import Select, delete, func, select, union, update
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from audre.domain.contracts import Contract, Outcome
 from audre.domain.errors import ConfigurationError
+from audre.domain.target_views import TargetInfo
 from audre.storage.database import Database
 from audre.storage.locks import Ownership, OwnershipUnavailable
+from audre.storage.target_queries import TargetQueries
 from audre.storage.tables import (
     EntityRow,
     FeedTrackingRow,
@@ -50,11 +52,27 @@ class DataSummary(Contract):
     last_collection_at: datetime | None
 
 
+class DataInspection(Contract):
+    """Add descriptive target inspection without expanding deletion previews."""
+
+    data_summary: DataSummary
+    target_metadata: list[TargetInfo]
+
+
 class DataService:
     """Keep inspection and transactional cleanup independent of CLI presentation."""
 
     def __init__(self, database: Database) -> None:
         self.database = database
+
+    def inspect(self, entity: str, target: str | None = None) -> DataInspection:
+        """Read scope counts and current target metadata in the same snapshot."""
+        with self.database.read() as session:
+            summary = self._summary(session, entity, target)
+            return DataInspection(
+                data_summary=summary,
+                target_metadata=TargetQueries.details(session, entity, summary.targets),
+            )
 
     def list(self) -> list[dict[str, str | int]]:
         """List stored namespaces and current record counts, including empty entities."""
@@ -70,16 +88,7 @@ class DataService:
     @staticmethod
     def targets(entity: str) -> Select[str]:
         """Select distinct canonical targets from stored records and collection evidence."""
-        statements = [
-            select(TargetRow.canonical_target.label("target")).where(TargetRow.entity == entity),
-            select(RecordRow.target.label("target")).where(RecordRow.entity == entity),
-            select(FeedTrackingRow.target.label("target")).where(FeedTrackingRow.entity == entity),
-            select(TargetResolutionRow.resolved.label("target")).where(
-                TargetResolutionRow.entity == entity
-            ),
-        ]
-        values = union(*statements).subquery()
-        return select(values.c.target).order_by(values.c.target)
+        return TargetQueries.identifiers(entity).order_by("target")
 
     @staticmethod
     def records(entity: str, target: str | None) -> Select[int]:

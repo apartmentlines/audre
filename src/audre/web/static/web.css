@@ -95,3 +95,9 @@ thead th { background: var(--soft); font-weight: 600; }
 .structured-list li + li { margin-top: 8px; }
 .empty-value { color: var(--muted); font-style: italic; }
 @media (max-width: 600px) { .collected-values { grid-template-columns: 1fr; gap: 4px; }.collected-values dd { margin-bottom: 12px; }.masthead { flex-wrap: wrap; }.masthead .eyebrow { display: none; } }
+
+.target-identifier { display: block; overflow-wrap: anywhere; font-size: .85rem; color: var(--muted); font-weight: normal; }
+.target-table th { max-width: 34rem; overflow-wrap: anywhere; }
+.table-scroll .membership-table { min-width: 0; }
+.target-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.target-actions { flex-wrap: wrap; }

@@ -354,7 +354,7 @@ def test_hidden_password_confirmation_and_declined_deletion(
     supplied = iter(
         ["private-password", "different-password", "private-password", "private-password"]
     )
-    monkeypatch.setattr("audre.cli.shell.getpass.getpass", lambda prompt: next(supplied))
+    monkeypatch.setattr(commands.shell, "read_secret", lambda prompt: next(supplied))
     assert commands.command("users add alice")["status"] == "configuration"
     users = UserService(commands.runner.database, commands.runner.setup.paths.config_dir)
     assert users.list() == []

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import logging
 import shlex
@@ -467,7 +466,8 @@ class AudreShell(Cmd):
                 },
             )
             self.stdout.flush()
-            service.run()
+            with EventLogging.bind(None):
+                service.run()
 
     @with_argparser(web_parser)
     def do_web(self, args: argparse.Namespace) -> None:
@@ -665,8 +665,8 @@ class AudreShell(Cmd):
             raise ConfigurationError(
                 "Password input requires an interactive terminal or --password-stdin"
             )
-        password = getpass.getpass("Password: ")
-        if password != getpass.getpass("Confirm password: "):
+        password = self.read_secret("Password: ")
+        if password != self.read_secret("Confirm password: "):
             raise ConfigurationError("Passwords do not match")
         return password
 

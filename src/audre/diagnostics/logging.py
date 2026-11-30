@@ -27,8 +27,8 @@ class EventLogging:
 
     @classmethod
     @contextmanager
-    def bind(cls, sink: EventSink) -> Iterator[None]:
-        """Restore the caller's logging destination even when execution fails."""
+    def bind(cls, sink: EventSink | None) -> Iterator[None]:
+        """Select event recording or console fallback, restoring the caller on exit."""
         token = cls.sink.set(sink)
         try:
             yield

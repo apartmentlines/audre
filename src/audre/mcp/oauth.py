@@ -173,6 +173,9 @@ class OAuthApplication:
                 request.form.get("username", ""), request.form.get("password", "")
             )
             if principal is None:
+                logging.getLogger(__name__).warning(
+                    "OAuth sign-in failed: invalid credentials or inactive account"
+                )
                 return self.form(grant.request.client, "Unable to sign in with those credentials.")
             session.clear()
             return cast(

@@ -166,7 +166,7 @@ class OAuthFlow:
             .decode(),
         }
 
-    def authorize(self, username: str, password: str) -> str:
+    def submit(self, username: str, password: str) -> httpx.Response:
         """Submit the real consent form with its signed session and CSRF token."""
         parameters = self.parameters()
         page = self.http.get("/authorize", params=parameters)
@@ -186,6 +186,11 @@ class OAuthFlow:
                 "decision": "allow",
             },
         )
+        return response
+
+    def authorize(self, username: str, password: str) -> str:
+        """Require successful consent and return its authorization code."""
+        response = self.submit(username, password)
         assert response.status_code == 302, response.text
         result = parse_qs(urlsplit(response.headers["location"]).query)
         assert result["state"] == ["fixture-state"]
@@ -280,7 +285,8 @@ def test_browser_oauth_form_submission(
     setup.settings.mcp.public_base_url = "https://audre.example"
     setup.settings.mcp.port = listener.port
     users = UserService(database, setup.paths.config_dir)
-    users.add("alice", "private-browser-password")
+    password = " pasted-!@#$%^&*()_+-=[]{};:'\",.<>/?`~\\é用户 "
+    users.add("alice", password)
     listener.start(MCPService(setup, database).application())
     caplog.set_level(logging.DEBUG, logger="audre.mcp.transport")
     with httpx.Client(
@@ -292,7 +298,7 @@ def test_browser_oauth_form_submission(
         page.route("**/*", ingress.route)
         page.goto("https://audre.example/authorize?" + urlencode(flow.parameters()))
         page.get_by_label("Username", exact=True).fill("alice")
-        page.get_by_label("Password", exact=True).fill("private-browser-password")
+        page.get_by_label("Password", exact=True).fill(password)
         page.get_by_role("button", name="Sign in and allow read access").click()
         page.wait_for_url(
             "https://client.example/callback?**", wait_until="domcontentloaded", timeout=10000
@@ -315,7 +321,7 @@ def test_browser_oauth_form_submission(
         service_messages = "\n".join(
             record.getMessage() for record in caplog.records if record.name.startswith("audre.mcp")
         )
-        for secret in ("private-browser-password", "fixture-state", callback["code"][0]):
+        for secret in (password, "fixture-state", callback["code"][0]):
             assert secret not in service_messages
 
 
@@ -406,6 +412,52 @@ class MCPFixtureData:
                 message="hidden-unscoped-message",
             )
         )
+
+
+@pytest.mark.parametrize("failure", ["wrong_password", "unknown_user", "inactive_user"])
+def test_oauth_login_failure_warns_without_credentials(
+    listener: HTTPServer, database: Database, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """Report failed sign-ins privately while preserving the form and allowing a retry."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    setup.settings.mcp.public_base_url = "https://audre.example"
+    setup.settings.mcp.port = listener.port
+    users = UserService(database, setup.paths.config_dir)
+    username = "private-reader@example.com"
+    password = " exact-!@#$%^&*()_+-=[]{};:'\",.<>/?`~\\é用户 "
+    user = users.add(username, password)
+    if failure == "inactive_user":
+        with database.transaction() as session:
+            row = session.get(UserRow, str(user.id))
+            assert row is not None
+            row.active = False
+    listener.start(MCPService(setup, database).application())
+    with httpx.Client(
+        base_url=f"http://127.0.0.1:{listener.port}", headers={"Host": "audre.example"}
+    ) as http:
+        flow = OAuthFlow(http)
+        rejected = flow.submit(
+            "unknown-reader@example.com" if failure == "unknown_user" else username,
+            "wrong-private-password" if failure == "wrong_password" else password,
+        )
+        assert rejected.status_code == 200
+        assert "Unable to sign in with those credentials." in rejected.text
+        assert "location" not in rejected.headers
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "audre.mcp.oauth" and record.levelno == logging.WARNING
+        ]
+        assert warnings == ["OAuth sign-in failed: invalid credentials or inactive account"]
+        for secret in (username, password, "unknown-reader@example.com", "wrong-private-password"):
+            assert secret not in caplog.text
+            assert secret not in rejected.text
+        with database.transaction() as session:
+            row = session.get(UserRow, str(user.id))
+            assert row is not None
+            row.active = True
+        assert flow.exchange(flow.authorize(username, password)).status_code == 200
 
 
 @pytest.mark.parametrize("method", ["client_secret_basic", "client_secret_post"])
@@ -721,7 +773,10 @@ def test_oauth_rejects_invalid_consent_and_expired_credentials(
 
 
 @pytest.mark.parametrize("no_auth", [True, False])
-def test_real_mcp_cli_process(listener: HTTPServer, tmp_path: Path, no_auth: bool) -> None:
+@pytest.mark.parametrize("debug", [False, True])
+def test_real_mcp_cli_process(
+    listener: HTTPServer, tmp_path: Path, no_auth: bool, debug: bool
+) -> None:
     """Start each CLI serving mode and prove grants work before the first collection."""
     config_dir = tmp_path / "custom-config"
     initialized = subprocess.run(
@@ -788,7 +843,7 @@ def test_real_mcp_cli_process(listener: HTTPServer, tmp_path: Path, no_auth: boo
                 "mcp",
                 "serve",
                 *(["--no-auth"] if no_auth else []),
-                "--debug",
+                *(["--debug"] if debug else []),
                 "--non-interactive",
                 "--config-dir",
                 str(setup.paths.config_dir),
@@ -821,6 +876,10 @@ def test_real_mcp_cli_process(listener: HTTPServer, tmp_path: Path, no_auth: boo
                 client = MCPClient(http)
                 if not no_auth:
                     flow = OAuthFlow(http)
+                    rejected = flow.submit("alice", "wrong-private-password")
+                    assert "Unable to sign in with those credentials." in rejected.text
+                    assert "WARNING audre.mcp.oauth: OAuth sign-in failed" in output.read_text()
+                    assert "wrong-private-password" not in output.read_text()
                     token = flow.exchange(
                         flow.authorize("alice", "private-fixture-password")
                     ).json()
@@ -840,7 +899,9 @@ def test_real_mcp_cli_process(listener: HTTPServer, tmp_path: Path, no_auth: boo
                     assert "https://audre.example/mcp" in output.read_text()
                     assert "facebook_groups" not in schemas
                 assert "private-fixture-key" not in output.read_text()
-                assert "DEBUG audre.mcp.transport: MCP HTTP POST /mcp -> 200" in output.read_text()
+                assert (
+                    "DEBUG audre.mcp.transport: MCP HTTP POST /mcp -> 200" in output.read_text()
+                ) == debug
         finally:
             process.terminate()
             process.wait(timeout=10)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import bz2
+import json
 import os
 import select
 import signal
@@ -10,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 from datetime import UTC, datetime
+
+import pytest
 
 from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
@@ -20,6 +24,7 @@ from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import Event
 from audre.domain.event_queries import LocalEventQuery
 from audre.storage.database import Database
+from audre.users.service import UserService
 
 
 class TerminalSession:
@@ -67,6 +72,35 @@ class TerminalSession:
                 self.process.kill()
                 self.process.wait(timeout=5)
             os.close(self.master)
+
+
+@pytest.mark.parametrize("bracketed", [False, True])
+def test_repl_pasted_password_preserves_characters(bracketed: bool) -> None:
+    """Authenticate the exact pasted secret after real terminal enrollment and confirmation."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    database = Database(setup.paths.database_url(setup.settings))
+    password = " pasted-!@#$%^&*()_+-=[]{};:'\",.<>/?`~\\é用户 "
+    pasted = f"\x1b[200~{password}\x1b[201~" if bracketed else password
+    terminal = TerminalSession()
+    try:
+        terminal.until("audre>")
+        terminal.send("users add reader@example.com\n")
+        terminal.until("Password:")
+        terminal.send(pasted + "\n")
+        terminal.until("Confirm password:")
+        terminal.send(pasted + "\n")
+        terminal.until("created with no grants")
+        service = UserService(database, setup.paths.config_dir)
+        assert service.authenticate("reader@example.com", password) is not None
+        assert password.encode() not in terminal.captured
+        terminal.send("exit\n")
+        assert terminal.process.wait(timeout=10) == 0
+        history = bz2.decompress((setup.paths.state_dir / "shell-history.dat").read_bytes())
+        assert password not in str(json.loads(history))
+    finally:
+        terminal.close()
+        database.close()
 
 
 def test_repl_stream_preserves_partial_input_and_supports_controls() -> None:

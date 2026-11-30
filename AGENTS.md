@@ -24,15 +24,22 @@ Treat documentation as a task-oriented guide for humans and AI agents using AUDR
 * Use `docs/` as the user manual. Organize pages around tasks such as configuring collection, scheduling runs, browsing results, connecting clients, and troubleshooting. Maintain `docs/README.md` as the task index.
 * Give every paragraph a user purpose: help the reader perform a task, choose a setting, interpret a result, or recover from a problem. Retain technical details when they directly support one of those purposes.
 * Give each topic one authoritative home and link to it from related guides. Prefer updating an existing guide and removing redundant prose when behavior changes.
-* Keep examples minimal and executable. State prerequisites, identify placeholders, show where configuration belongs, and explain the expected result. Verify commands, defaults, and settings against CLI help, generated configuration, and current behavior.
+* Keep examples minimal and executable. State prerequisites, identify placeholders, show where configuration belongs, and explain the expected result. CLI help owns complete option inventories; guides show the commands and options needed for the named task.
 * Describe the current user experience. Keep implementation mechanics in source code and tests; record development evidence, investigation history, and progress in the development workflow. Create separate project reports only when requested.
-* Match documentation changes to the user-visible impact of a code change. Finish by checking local links and reviewing the text for relevance, duplication, and brevity.
+* Match documentation changes to the user-visible impact of a code change. Implementation completeness does not determine documentation scope; include only what the reader needs for the named task.
+* Before finishing, review the actual documentation diff. For each added paragraph, identify the necessary reader action, decision, interpretation, or recovery it supports. Remove paragraphs without a specific purpose, repetition, and unnecessary detail already available in CLI help or an authoritative guide. Only after this scope-and-brevity review, verify commands, defaults, and settings against CLI help, generated configuration, and current behavior, and check local links. Announcing a review or passing technical checks does not satisfy this requirement.
 
 ## Skill maintenance
 
 Before making ANY changes to any files in the `.agents/skills` directory of this repository, ALWAYS review this, mention that you've reviewed it, then name the agent's task and the minimum skill change needed to support it, using the guidelines in this section BEFORE you make the change. I'm tired of you managing skills incorrectly, the guidance below is your true north for changes to skills, fucking use it!
 
-After each code or documentation change, assess whether it affects the workflows or guidance in `.agents/skills/audre-operate/` or `.agents/skills/audre-repair/`. Review affected skills and make only the adjustments needed to keep their instructions, examples, and references accurate. Keep guidance concise and link to authoritative documentation for details. Leave skills unchanged when their guidance remains accurate; the impact check is required, an edit is conditional.
+After each code or documentation change, assess whether it affects the workflows, instructions, examples, or references in `.agents/skills/audre-operate/` or `.agents/skills/audre-repair/`. Review affected skills. Leave them unchanged when their guidance remains accurate; the impact check is mandatory, an edit is conditional.
+
+* Keep each skill focused on the agent's operational decisions: when to act, what authorization is required, how to choose the next step, and how to verify the result.
+* Give each instruction a concrete purpose in that workflow. Implementation completeness does not determine skill scope.
+* Keep detailed command usage and product behavior in authoritative documentation and link to it. Include examples only when needed to carry out the agent's task.
+* Update existing guidance where it belongs. Remove superseded or redundant instructions instead of accumulating caveats. Share common guidance through references; repeat critical authorization boundaries where either skill must enforce them independently.
+* Before finishing, review the actual skill diff. For each addition, identify the agent action, decision, authorization boundary, or verification it supports. Remove additions without a specific purpose, duplication, and unnecessary detail. Then verify instructions and examples against current behavior, check references, and check both skills for contradictions. Announcing a review or checking links alone does not satisfy this requirement.
 
 ## Testing
 

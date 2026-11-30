@@ -110,7 +110,7 @@ class MCPClient:
             json={"jsonrpc": "2.0", "id": self.counter, "method": method, "params": params or {}},
         )
 
-    def initialize(self) -> None:
+    def initialize(self) -> dict[str, Any]:
         """Negotiate with the SDK before inspecting its read tools."""
         response = self.request(
             "initialize",
@@ -122,6 +122,7 @@ class MCPClient:
         )
         assert response.status_code == 200, response.text
         self.client.headers["MCP-Protocol-Version"] = response.json()["result"]["protocolVersion"]
+        return response.json()["result"]
 
     def call(self, name: str, arguments: dict[str, object]) -> dict[str, Any]:
         """Invoke a tool and expose its actual structured JSON-RPC response."""
@@ -541,9 +542,37 @@ def test_real_oauth_consent_pkce_refresh_and_current_grants(
         assert "reddit_subreddits" in str(schemas) and "facebook_groups" not in str(schemas)
         denied_schema = client.call("schemas", {"entities": ["facebook_groups"]})
         assert denied_schema.get("isError") and "Entity access denied" in str(denied_schema)
+        inventory = client.call("entities", {"query": {"include_summary": True}})[
+            "structuredContent"
+        ]
+        assert {item["entity"] for item in inventory["entities"]} == {"reddit_subreddits"}
+        metrics = client.call("analytics", {"query": {"entity": "reddit_subreddits"}})[
+            "structuredContent"
+        ]
+        assert metrics["records"] == 2 and "facebook_groups" not in str(metrics)
+        assert metrics["posts"] == 1 and metrics["comments"] == 1
+        assert metrics["discussion"]["mean"] == 1
         all_records = client.call("records", {"query": {"profile": "shared"}})["structuredContent"]
         assert all_records["total_matches"] == 2
         assert "facebook_groups" not in str(all_records)
+        targets = client.call("targets", {"query": {"entity": "reddit_subreddits"}})[
+            "structuredContent"
+        ]["targets"]
+        assert len(targets) == 1
+        selection = {"entity": "reddit_subreddits", "target": targets[0]["target"]}
+        assert all_records["target_metadata"] == targets
+        assert not client.call("target_history", {"query": selection}).get("isError")
+        for name, arguments in (
+            ("entities", {"entity": "facebook_groups"}),
+            ("analytics", {"entity": "facebook_groups"}),
+            ("targets", {"entity": "facebook_groups"}),
+            ("target_history", selection | {"entity": "facebook_groups"}),
+            ("records", {"targets": [selection | {"entity": "facebook_groups"}]}),
+            ("events", {"targets": [selection | {"entity": "facebook_groups"}]}),
+            ("status", {"targets": [selection | {"entity": "facebook_groups"}]}),
+        ):
+            denied = client.call(name, {"query": arguments})
+            assert denied.get("isError") and "Entity access denied" in str(denied)
         context = client.call(
             "records",
             {
@@ -570,7 +599,7 @@ def test_real_oauth_consent_pkce_refresh_and_current_grants(
                 "hidden-shared-detail",
             )
         )
-        summaries = client.call("status", {"query": {}})["structuredContent"]["result"]
+        summaries = client.call("status", {"query": {}})["structuredContent"]["runs"]
         assert len(summaries) == 1
         assert summaries[0]["attempt_count"] == 1
         assert summaries[0]["warning_count"] == 1 and summaries[0]["error_count"] == 0
@@ -584,6 +613,11 @@ def test_real_oauth_consent_pkce_refresh_and_current_grants(
         http.headers["Authorization"] = f'Bearer {issued["access_token"]}'
         users.revoke("alice", "reddit_subreddits")
         assert "reddit_subreddits" not in str(client.call("schemas", {"entities": []}))
+        assert client.call("targets", {"query": {"entity": "reddit_subreddits"}}).get("isError")
+        assert client.call("target_history", {"query": selection}).get("isError")
+        assert client.call("status", {"query": {}})["structuredContent"]["runs"] == []
+        assert client.call("entities", {"query": {}})["structuredContent"]["entities"] == []
+        assert client.call("analytics", {"query": selection}).get("isError")
         with database.transaction() as session:
             persisted = session.get(OAuthTokenRow, OAuthStore.digest(issued["access_token"]))
             assert persisted is not None
@@ -957,7 +991,17 @@ def test_real_local_mcp_reads_and_rejects_mutations(
         client = MCPClient(http)
         client.initialize()
         listing = client.request("tools/list").json()["result"]["tools"]
-        assert {tool["name"] for tool in listing} == {"records", "schemas", "events", "status"}
+        assert {tool["name"] for tool in listing} == {
+            "records",
+            "schemas",
+            "events",
+            "status",
+            "targets",
+            "target_history",
+            "entities",
+            "analytics",
+            "evidence",
+        }
         assert all(tool["annotations"]["readOnlyHint"] for tool in listing)
         schemas = client.call("schemas", {"entities": []})
         assert not schemas.get("isError"), schemas

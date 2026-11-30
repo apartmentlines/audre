@@ -5,16 +5,22 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import Select, and_, exists, func, select
+from sqlalchemy import ColumnElement, Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from audre.domain.contracts import JsonObject, StoredRecord
+from audre.domain.browse import BrowseRequest
+from audre.storage.browse_threads import BrowseThreads
+from audre.storage.chronology import Chronology
 from audre.domain.errors import AudreError, ConfigurationError
 from audre.domain.queries import MatchObservation, QueryRecord, RecordPage, RecordQuery
+from audre.domain.target_views import TargetInfo
 from audre.storage.cursors import Cursor, CursorCodec
 from audre.storage.database import Database
+from audre.storage.observation_scope import ObservationScope
 from audre.storage.tables import PublicationRow, RecordObservationRow, RecordRow
 from audre.storage.materialization import RecordMaterializer
+from audre.storage.target_queries import TargetQueries
 
 
 class RecordQueries:
@@ -24,35 +30,96 @@ class RecordQueries:
         self.database = database
 
     def query(
-        self, request: RecordQuery, *, allowed_entities: frozenset[str] | None = None
+        self,
+        request: RecordQuery,
+        *,
+        allowed_entities: frozenset[str] | None = None,
+        principal: str = "trusted-local",
     ) -> RecordPage:
         """Return matches plus full current ancestors without storing client read progress."""
-        filters = request.model_dump(
-            mode="json",
-            exclude={"cursor", "page_size", "max_response_records", "max_response_bytes"},
-        )
-        filters["database"] = self.database.cursor_identity()
-        fingerprint = CursorCodec.fingerprint(filters, allowed_entities)
+        requested_entities = set(request.entities) | {target.entity for target in request.targets}
+        if request.thread is not None:
+            requested_entities.add(request.thread.entity)
+        scope = ObservationScope(self.database, allowed_entities, principal)
+        scope.require(requested_entities)
         with self.database.read() as session:
-            maximum = session.scalar(select(func.max(PublicationRow.id))) or 0
-            cursor = (
-                CursorCodec.decode(request.cursor, "records", fingerprint, maximum)
-                if request.cursor
-                else Cursor(kind="records", fingerprint=fingerprint, horizon=maximum, last=0)
+            cursor = scope.boundary(
+                session,
+                request,
+                "records",
+                request.cursor,
+                controls={"cursor", "page_size", "max_response_records", "max_response_bytes"},
             )
             if request.after_publication > cursor.horizon:
                 raise ConfigurationError(
                     "after_publication exceeds this database's publication boundary"
                 )
             statement = self._matches(request, cursor.horizon, allowed_entities)
-            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-            matches = list(
-                session.execute(
-                    statement.where(RecordRow.id > cursor.last)
-                    .order_by(RecordRow.id)
-                    .limit(request.page_size + 1)
+            if request.targets:
+                statement = statement.where(
+                    or_(
+                        *(
+                            and_(
+                                RecordRow.entity == target.entity,
+                                RecordRow.target == target.target,
+                            )
+                            for target in scope.targets(session, request.targets)
+                        )
+                    )
                 )
-            )
+            unavailable_root = None
+            if request.thread is not None:
+                thread = request.thread
+                target = (
+                    TargetQueries.resolve(session, thread.entity, thread.target)
+                    if thread.target is not None
+                    else None
+                )
+                selection = BrowseThreads.resolve(
+                    session,
+                    BrowseRequest(
+                        entity=thread.entity,
+                        target=target,
+                        view="thread",
+                        thread_id=thread.record_id,
+                    ),
+                    request.max_response_records,
+                )
+                unavailable_root = selection.unavailable_root
+                statement = statement.where(RecordRow.id.in_(select(selection.members.c.id)))
+            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            page = statement
+            if request.order == "id":
+                page = page.where(RecordRow.id > cursor.last).order_by(RecordRow.id)
+            else:
+                timestamp = self.timestamp(request)
+                descending = request.order == "desc"
+                if request.cursor is not None:
+                    try:
+                        position = (
+                            datetime.fromisoformat(cursor.position)
+                            if cursor.position is not None
+                            else None
+                        )
+                    except ValueError as exc:
+                        raise ConfigurationError("Invalid chronological cursor") from exc
+                    if position is not None and position.tzinfo is None:
+                        raise ConfigurationError("Invalid chronological cursor")
+                    page = page.where(
+                        Chronology.after(
+                            timestamp,
+                            RecordRow.id.__clause_element__(),
+                            position,
+                            cursor.last,
+                            descending,
+                        )
+                    )
+                page = page.order_by(
+                    timestamp.is_(None),
+                    timestamp.desc() if descending else timestamp.asc(),
+                    RecordRow.id.desc() if descending else RecordRow.id.asc(),
+                )
+            matches = list(session.execute(page.limit(request.page_size + 1)))
             has_more = len(matches) > request.page_size
             matches = matches[: request.page_size]
             observations = {row.id: self._observation(observation) for row, observation in matches}
@@ -63,7 +130,11 @@ class RecordQueries:
                 raise AudreError(
                     "Response exceeds record limit; reduce page_size or increase max_response_records"
                 )
-            ordered = self._ordered(rows)
+            ordered = (
+                [row for row, observation in matches]
+                if request.order != "id" and request.mode == "new_only"
+                else self._ordered(rows)
+            )
             values = [
                 QueryRecord(
                     record=self._record(session, row),
@@ -77,9 +148,10 @@ class RecordQueries:
                 CursorCodec.encode(
                     Cursor(
                         kind="records",
-                        fingerprint=fingerprint,
+                        fingerprint=cursor.fingerprint,
                         horizon=cursor.horizon,
                         last=matches[-1][0].id,
+                        position=self.position(matches[-1][1], request),
                     )
                 )
                 if has_more
@@ -87,17 +159,36 @@ class RecordQueries:
             )
             result = RecordPage(
                 records=values,
+                thread_root_unavailable=unavailable_root,
                 schemas=schemas,
+                target_metadata=self._targets(session, ordered),
                 total_matches=total,
                 snapshot_publication=cursor.horizon,
                 next_cursor=following,
-                next_after_publication=None if has_more else cursor.horizon,
+                next_after_publication=(
+                    None if has_more or request.thread is not None else cursor.horizon
+                ),
             )
-            if len(result.model_dump_json().encode()) > request.max_response_bytes:
-                raise AudreError(
-                    "Complete response exceeds byte limit; reduce page_size or increase max_response_bytes"
-                )
-            return result
+            return scope.bounded(result, request.max_response_bytes)
+
+    @staticmethod
+    def timestamp(request: RecordQuery) -> ColumnElement[datetime | None]:
+        """Select historical observation timestamps so pagination survives recollection."""
+        return {
+            "source_posted": RecordObservationRow.source_posted_at,
+            "first_published": RecordObservationRow.first_published_at,
+            "content_changed": RecordObservationRow.content_changed_at,
+        }[request.time_field].__clause_element__()
+
+    @staticmethod
+    def position(observation: RecordObservationRow, request: RecordQuery) -> str | None:
+        """Retain the selected observed timestamp as the keyset tie-break boundary."""
+        value = {
+            "source_posted": observation.source_posted_at,
+            "first_published": observation.first_published_at,
+            "content_changed": observation.content_changed_at,
+        }[request.time_field]
+        return value.isoformat() if request.order != "id" and value is not None else None
 
     def _matches(
         self, request: RecordQuery, horizon: int, allowed: frozenset[str] | None
@@ -129,11 +220,7 @@ class RecordQueries:
             statement = statement.where(RecordRow.entity.in_(request.entities))
         if request.record_ids:
             statement = statement.where(RecordRow.id.in_(request.record_ids))
-        timestamp = {
-            "source_posted": RecordObservationRow.source_posted_at,
-            "first_published": RecordObservationRow.first_published_at,
-            "content_changed": RecordObservationRow.content_changed_at,
-        }[request.time_field]
+        timestamp = self.timestamp(request)
         if request.since is not None:
             statement = statement.where(timestamp >= request.since)
         if request.until is not None:
@@ -180,8 +267,14 @@ class RecordQueries:
                 if current.parent_id in visited:
                     raise AudreError("Corrupt record ancestry: cycle")
                 visited.add(current.parent_id)
-                parent = rows.get(current.parent_id) or session.get(RecordRow, current.parent_id)
-                if parent is None or parent.entity != match.entity:
+                parent = rows.get(current.parent_id) or session.scalar(
+                    select(RecordRow).where(
+                        RecordRow.id == current.parent_id,
+                        RecordRow.entity == match.entity,
+                        RecordRow.target == match.target,
+                    )
+                )
+                if parent is None or parent.entity != match.entity or parent.target != match.target:
                     raise AudreError("Corrupt record ancestry: missing or cross-entity parent")
                 if allowed is not None and parent.entity not in allowed:
                     raise AudreError("Ancestor access denied")
@@ -233,6 +326,18 @@ class RecordQueries:
         if publication is None:
             raise AudreError("Record publication provenance is missing")
         return RecordMaterializer.record(row, publication)
+
+    @staticmethod
+    def _targets(session: Session, rows: list[RecordRow]) -> list[TargetInfo]:
+        """Read current metadata once for each returned entity/target, including context."""
+        grouped: dict[str, set[str]] = defaultdict(set)
+        for row in rows:
+            grouped[row.entity].add(row.target)
+        return [
+            info
+            for entity, targets in sorted(grouped.items())
+            for info in TargetQueries.details(session, entity, sorted(targets))
+        ]
 
     @staticmethod
     def _schemas(session: Session, rows: list[RecordRow]) -> list[JsonObject]:

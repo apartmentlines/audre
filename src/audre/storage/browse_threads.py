@@ -28,12 +28,13 @@ class BrowseThreads:
     @staticmethod
     def resolve(session: Session, request: BrowseRequest, limit: int) -> ThreadSelection:
         """Find an accessible root and include explicit-root fragments and generic descendants."""
-        entry = session.get(RecordRow, request.thread_id)
-        if (
-            entry is None
-            or entry.entity != request.entity
-            or (request.target is not None and entry.target != request.target)
-        ):
+        statement = select(RecordRow).where(
+            RecordRow.id == request.thread_id, RecordRow.entity == request.entity
+        )
+        if request.target is not None:
+            statement = statement.where(RecordRow.target == request.target)
+        entry = session.scalar(statement)
+        if entry is None:
             raise BrowseError("Thread not found in this entity or target.", "missing")
         ancestors = BrowseAncestry.expand(session, [entry], limit)
         top = ancestors[BrowseAncestry.roots(ancestors)[entry.id]]

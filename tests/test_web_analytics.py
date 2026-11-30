@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -65,7 +66,10 @@ def test_analytics_route_labels_and_navigation(data: BrowseFixture) -> None:
     records = client.get(record_url, base_url="http://127.0.0.1:8001")
     links = Links(records.get_data(as_text=True))
     analytics = next(
-        value for value in links.links if value.startswith("/analytics?entity=discussion&")
+        value
+        for value in links.links
+        if urlsplit(value).path == "/analytics"
+        and parse_qs(urlsplit(value).query).get("entity") == ["discussion"]
     )
     assert "target=one" in analytics and "page_size=" not in analytics and "order=" not in analytics
     first = client.get(

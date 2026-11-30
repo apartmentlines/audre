@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Select, exists, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from audre.diagnostics.reader import EventReader
@@ -14,6 +15,7 @@ from audre.domain.contracts import JsonObject
 from audre.domain.errors import ConfigurationError
 from audre.domain.event_queries import EventBatch, EventQuery, StatusQuery
 from audre.storage.database import Database
+from audre.storage.target_queries import TargetQueries
 from audre.storage.tables import AttemptEntityRow, AttemptRow, EventRow, PublicationRow, RunRow
 
 
@@ -43,13 +45,29 @@ class DiagnosticQueries:
         )
         if allowed is not None:
             statement = statement.where(exists(scopes.where(AttemptEntityRow.entity.in_(allowed))))
-            if request.plans or request.profiles or request.outcomes:
+            if request.plans or request.profiles or request.outcomes or request.targets:
                 statement = statement.where(
                     ~exists(scopes.where(AttemptEntityRow.entity.not_in(allowed)))
                 )
         if request.entities:
             statement = statement.where(
                 exists(scopes.where(AttemptEntityRow.entity.in_(request.entities)))
+            )
+        if request.targets:
+            statement = statement.where(
+                or_(
+                    *(
+                        and_(
+                            exists(scopes.where(AttemptEntityRow.entity == identity.entity)),
+                            TargetQueries.predicate(
+                                AttemptRow.target.__clause_element__(),
+                                identity.entity,
+                                identity.target,
+                            ),
+                        )
+                        for identity in request.targets
+                    )
+                )
             )
         if request.attempt_id is not None:
             statement = statement.where(AttemptRow.id == str(request.attempt_id))
@@ -72,12 +90,30 @@ class DiagnosticQueries:
     ) -> list[JsonObject]:
         """Read current states even when events are suppressed; time bounds select run start."""
         request = StatusQuery.model_validate(request.model_dump())
-        if allowed_entities is not None and set(request.entities) - allowed_entities:
+        if (
+            allowed_entities is not None
+            and (set(request.entities) | {item.entity for item in request.targets})
+            - allowed_entities
+        ):
             raise ConfigurationError("Entity access denied")
         allowed = allowed_entities
         if allowed is not None and request.entities:
             allowed &= frozenset(request.entities)
         attempts = self.attempts(request, allowed)
+        runs = self.runs(request, allowed, attempts)
+        with self.database.read() as session:
+            return [
+                self.run(session, row, request, allowed, attempts)
+                for row in session.scalars(
+                    runs.order_by(RunRow.started_at.desc(), RunRow.id).limit(request.page_size)
+                )
+            ]
+
+    @staticmethod
+    def runs(
+        request: StatusQuery, allowed: frozenset[str] | None, attempts: Select[AttemptRow]
+    ) -> Select[RunRow]:
+        """Select runs only through visible attempts when an execution scope is supplied."""
         runs = select(RunRow)
         if request.run_id is not None:
             runs = runs.where(RunRow.id == str(request.run_id))
@@ -88,20 +124,18 @@ class DiagnosticQueries:
         if request.until is not None:
             runs = runs.where(RunRow.started_at < request.until)
         scoped = allowed is not None or bool(
-            request.entities or request.plans or request.sites or request.attempt_id
+            request.entities
+            or request.targets
+            or request.plans
+            or request.sites
+            or request.attempt_id
         )
         matching = RunRow.id.in_(attempts.with_only_columns(AttemptRow.run_id))
         if scoped:
             runs = runs.where(matching)
         elif request.outcomes:
             runs = runs.where(or_(matching, RunRow.outcome.in_(request.outcomes)))
-        with self.database.read() as session:
-            return [
-                self.run(session, row, request, allowed, attempts)
-                for row in session.scalars(
-                    runs.order_by(RunRow.started_at.desc(), RunRow.id).limit(request.page_size)
-                )
-            ]
+        return runs
 
     def run(
         self,
@@ -110,12 +144,16 @@ class DiagnosticQueries:
         request: StatusQuery,
         allowed: frozenset[str] | None,
         attempts: Select[AttemptRow],
+        *,
+        attempt_limit: int | None = None,
+        attempt_after: tuple[datetime, str] | None = None,
     ) -> JsonObject:
         """Aggregate retained evidence in SQL, with no unbounded event list in memory."""
         evidence_request = EventQuery(
             run_id=UUID(run.id),
             attempt_id=request.attempt_id,
             entities=request.entities,
+            targets=request.targets,
             plans=request.plans,
             sites=request.sites,
             severity="debug",
@@ -132,13 +170,34 @@ class DiagnosticQueries:
                 )
             ).all()
         )
-        summaries = [
-            self.attempt(session, row, request, allowed)
-            for row in session.scalars(
-                attempts.where(AttemptRow.run_id == run.id).order_by(
-                    AttemptRow.started_at, AttemptRow.id
+        selected_attempts = attempts.where(AttemptRow.run_id == run.id)
+        attempt_count = (
+            session.scalar(select(func.count()).select_from(selected_attempts.subquery())) or 0
+        )
+        if attempt_after is not None:
+            at, identifier = attempt_after
+            selected_attempts = selected_attempts.where(
+                or_(
+                    AttemptRow.started_at > at,
+                    and_(AttemptRow.started_at == at, AttemptRow.id > identifier),
                 )
             )
+        selected_attempts = selected_attempts.order_by(AttemptRow.started_at, AttemptRow.id)
+        if attempt_limit is not None:
+            selected_attempts = selected_attempts.limit(attempt_limit + 1)
+        rows = list(session.scalars(selected_attempts))
+        more = attempt_limit is not None and len(rows) > attempt_limit
+        if attempt_limit is not None:
+            rows = rows[:attempt_limit]
+        summaries = [
+            self.attempt(
+                session,
+                row,
+                request,
+                allowed,
+                publication_limit=200 if attempt_limit is not None else None,
+            )
+            for row in rows
         ]
         notices = self.reader.recording_notices(session, [], evidence_request, allowed)
         notices.extend(
@@ -155,11 +214,13 @@ class DiagnosticQueries:
             ),
             "outcome": run.outcome if allowed is None else "scoped",
             "attempts": [item for item in summaries],
-            "attempt_count": len(summaries),
+            "attempt_count": attempt_count,
             "warning_count": counts.get("warning", 0),
             "error_count": counts.get("error", 0),
             "notices": [notice.model_dump(mode="json") for notice in notices],
         }
+        if attempt_limit is not None:
+            result["has_more_attempts"] = more
         if request.run_id or request.attempt_id:
             result.update(self.recorded_activity(session, evidence, allowed))
         return result
@@ -170,6 +231,8 @@ class DiagnosticQueries:
         row: AttemptRow,
         request: StatusQuery,
         allowed: frozenset[str] | None,
+        *,
+        publication_limit: int | None = None,
     ) -> JsonObject:
         """Report current scoped state, never substitute a historical outcome for it."""
         entities = set(
@@ -185,6 +248,7 @@ class DiagnosticQueries:
             EventQuery(
                 attempt_id=UUID(row.id),
                 entities=request.entities,
+                targets=request.targets,
                 sites=request.sites,
                 severity="debug",
             ),
@@ -210,21 +274,31 @@ class DiagnosticQueries:
             ),
         }
         if not partial:
-            publications = list(
-                session.scalars(
-                    select(PublicationRow).where(
-                        or_(
-                            PublicationRow.attempt_id == row.id,
-                            PublicationRow.parent_attempt_id == row.id,
-                        )
-                    )
+            publication_scope = select(PublicationRow).where(
+                or_(
+                    PublicationRow.attempt_id == row.id,
+                    PublicationRow.parent_attempt_id == row.id,
                 )
             )
-            counts: JsonObject = {"publications": len(publications)}
-            for name in ("inserted", "updated", "unchanged", "skipped"):
-                counts[name] = sum(getattr(item, name) for item in publications)
-            result["publication_counts"] = counts
-            result["publication_ids"] = [item.id for item in publications]
+            counts = session.execute(
+                publication_scope.with_only_columns(
+                    func.count(PublicationRow.id),
+                    func.coalesce(func.sum(PublicationRow.inserted), 0),
+                    func.coalesce(func.sum(PublicationRow.updated), 0),
+                    func.coalesce(func.sum(PublicationRow.unchanged), 0),
+                    func.coalesce(func.sum(PublicationRow.skipped), 0),
+                )
+            ).one()
+            result["publication_counts"] = dict(
+                zip(("publications", "inserted", "updated", "unchanged", "skipped"), counts)
+            )
+            identifiers = publication_scope.with_only_columns(PublicationRow.id).order_by(
+                PublicationRow.id
+            )
+            if publication_limit is not None:
+                identifiers = identifiers.limit(publication_limit)
+                result["publication_ids_truncated"] = counts[0] > publication_limit
+            result["publication_ids"] = list(session.scalars(identifiers))
         if request.run_id or request.attempt_id:
             result.update(self.recorded_activity(session, evidence, allowed))
         return result

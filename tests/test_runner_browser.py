@@ -20,7 +20,7 @@ from audre.diagnostics.events import EventWriter
 from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import Outcome
 from audre.domain.queries import RecordQuery
-from audre.domain.event_queries import EventQuery, StatusQuery
+from audre.domain.event_queries import EventQuery, StatusPageQuery
 from audre.mcp.observations import ObservationTools
 from audre.plans.runner import RunService
 from audre.sites.traversal import CollectionAttempt
@@ -267,7 +267,7 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
             details = event["details"]
             assert isinstance(details, dict) and details["commit_outcome"] == "staged"
             assert "previous_checkpoint" in details and "proposed_checkpoint" in details
-        summaries = tools.status(StatusQuery())
+        summaries = tools.status(StatusPageQuery()).runs
         assert len(summaries) == 3 and all(summary["attempt_count"] == 2 for summary in summaries)
         outcomes: set[str] = set()
         for summary in summaries:

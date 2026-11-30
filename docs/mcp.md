@@ -1,8 +1,8 @@
 # Connect MCP clients
 
-MCP provides read-only access to collected records, schemas, logs, and execution
-status. It runs independently of collection and cannot start jobs or change
-configuration. Choose local development access or authenticated remote access.
+MCP provides read-only access to collected data, analytics, and diagnostics. It
+runs independently of collection and cannot start jobs or change configuration.
+Choose local development access or authenticated remote access.
 
 ## Connect locally
 
@@ -69,59 +69,13 @@ For automation, `add` and `passwd` accept `--password-stdin` to read one line fr
 redirected input; `delete --yes` confirms deletion. Passwords are supplied through
 hidden prompts or stdin, never command arguments.
 
-## Query records and status
+## Ask about collected data
 
-The client discovers four tools:
-
-| Tool | Use |
-| --- | --- |
-| `records` | Filter and page through records, optionally with ancestors |
-| `schemas` | Understand the fields of permitted entities |
-| `events` | Read recorded logs and catch up later |
-| `status` | Inspect current runs, plan outcomes, and scheduled retries |
-
-For a conversational client, ask “Show recent Reddit comments with their parent
-posts” or “Explain why the latest collection failed.” For direct tool calls, use
-the discovered schema. These are example `records` arguments:
-
-```json
-{"query":{"entities":["reddit_subreddits"],"mode":"new_in_context","time_field":"source_posted","since":"2026-11-28T00:00:00Z","until":"2026-11-29T00:00:00Z","page_size":50}}
-```
-
-Replace the dates with the interval you want. `since` is inclusive; `until` is
-exclusive. `time_field` accepts `source_posted`, `first_published` (default), or
-`content_changed`. `new_only` returns matches; `new_in_context` also includes
-available ancestors, which are marked as context and can repeat between pages.
-
-Pass `next_cursor` as `cursor` with the same selection until it is null. Pages fix which
-observations match but return current stored values. For incremental reading,
-save the completed sweep's `next_after_publication` and supply it as
-`after_publication` on the next sweep. Use `content_changed` to include updates,
-or `first_published` for newly collected records. Responses contain complete
-payloads and schemas; overly large responses fail explicitly. Reduce `page_size`
-or increase the response bounds exposed by the tool schema.
-
-## Read logs through a client
-
-These are `events` arguments, followed by a `status` example:
-
-```json
-{"query":{"entities":["reddit_subreddits"],"severity":"warning","tail":50}}
-```
-
-```json
-{"query":{"entities":["reddit_subreddits"],"outcomes":["retrying","awaiting_login"],"page_size":20}}
-```
-
-Events are bounded history, not a live stream. Pass `next_cursor` as `cursor`
-to finish pages, then use `resume_cursor` as `resume` to catch up later with the
-same filters. Supply only one of `tail`, `cursor`, or `resume` per request.
-`tail: 0` starts a position without returning history. Use the local
-[log follower](diagnostics.md#follow-and-filter-logs) for live monitoring.
-
-Permissions are checked on every request. Users see only their granted entities;
-partially visible runs can report a scoped or unknown outcome. Local-only events
-stay local. Permission changes can invalidate cursors; start a new query then.
+Ask your client to find a community by name, read a full discussion, compare
+recorded membership or discussion activity over time, check collection coverage,
+or inspect captured evidence of a failure. Results cover the entities granted to
+your account; a shared run may show a partial or unknown outcome when other
+entities are inaccessible.
 
 ## Troubleshoot a connection
 

@@ -21,6 +21,7 @@ class Cursor(Contract):
     fingerprint: str
     horizon: int = Field(ge=0)
     last: int = Field(ge=0)
+    position: str | None = Field(default=None, max_length=4096)
 
 
 class CursorCodec:
@@ -44,7 +45,7 @@ class CursorCodec:
     def decode(value: str, kind: str, fingerprint: str, maximum: int | None) -> Cursor:
         """Reject malformed, stale-scope or impossible cursors without trusting their contents."""
         try:
-            if len(value) > 4096:
+            if len(value) > 32768:
                 raise ValueError("oversized cursor")
             decoded = base64.b64decode(value, altchars=b"-_", validate=True)
             cursor = Cursor.model_validate_json(decoded)

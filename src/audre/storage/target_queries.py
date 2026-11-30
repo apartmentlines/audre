@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from datetime import datetime
 
-from sqlalchemy import Select, and_, func, or_, select, true, union
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, true, union
 from sqlalchemy.orm import Session
 
 from audre.domain.browse import BrowseError, TargetPage
@@ -38,6 +38,22 @@ class TargetQueries:
         """Allow configured empty entities and stored-only namespaces."""
         if entity not in self.configured and session.get(EntityRow, entity) is None:
             raise BrowseError("Entity not found.", "missing")
+
+    @staticmethod
+    def predicate(
+        column: ColumnElement[str | None], entity: str, target: str
+    ) -> ColumnElement[bool]:
+        """Match canonical and stored requested aliases using entity-scoped SQL evidence."""
+        canonical = func.coalesce(
+            select(TargetResolutionRow.resolved)
+            .where(TargetResolutionRow.entity == entity, TargetResolutionRow.requested == target)
+            .scalar_subquery(),
+            target,
+        )
+        aliases = select(TargetResolutionRow.requested).where(
+            TargetResolutionRow.entity == entity, TargetResolutionRow.resolved == canonical
+        )
+        return or_(column == canonical, column.in_(aliases))
 
     @staticmethod
     def identifiers(entity: str | None) -> Select[str]:
@@ -194,12 +210,7 @@ class TargetQueries:
         self.require_entity(session, entity)
         if not target or len(target) > 4096:
             raise BrowseError("Choose a valid stored target.")
-        resolved = session.scalar(
-            select(TargetResolutionRow.resolved).where(
-                TargetResolutionRow.entity == entity, TargetResolutionRow.requested == target
-            )
-        )
-        target = resolved if resolved is not None else target
+        target = self.resolve(session, entity, target)
         identifiers = self.identifiers(entity).subquery()
         if (
             session.scalar(select(identifiers.c.target).where(identifiers.c.target == target))
@@ -209,8 +220,25 @@ class TargetQueries:
         return self.details(session, entity, [target])[0]
 
     @staticmethod
+    def resolve(session: Session, entity: str, target: str) -> str:
+        """Resolve only aliases stored within the selected entity."""
+        resolved = session.scalar(
+            select(TargetResolutionRow.resolved).where(
+                TargetResolutionRow.entity == entity, TargetResolutionRow.requested == target
+            )
+        )
+        return resolved if resolved is not None else target
+
+    @staticmethod
     def history(
-        session: Session, info: TargetInfo, *, before: str | None = None, limit: int = 100
+        session: Session,
+        info: TargetInfo,
+        *,
+        before: str | None = None,
+        limit: int = 100,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        horizon: int | None = None,
     ) -> MembershipPage:
         """Return exact observations ordered by time, using publication only to break ties."""
         if not 1 <= limit <= 200:
@@ -220,6 +248,12 @@ class TargetQueries:
             .join(TargetRow)
             .where(TargetRow.entity == info.entity, TargetRow.canonical_target == info.target)
         )
+        if since is not None:
+            statement = statement.where(TargetMetricRow.observed_at >= since)
+        if until is not None:
+            statement = statement.where(TargetMetricRow.observed_at < until)
+        if horizon is not None:
+            statement = statement.where(TargetMetricRow.publication_id <= horizon)
         if before is not None:
             try:
                 raw_time, raw_id = before.rsplit("|", 1)

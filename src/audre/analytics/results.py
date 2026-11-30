@@ -48,9 +48,15 @@ class FeedEvidence(Contract):
     site: str
     target: str
     feed: str
-    last_completed_run: AwareDatetime
-    newest_source_time: AwareDatetime | None
-    published_at: AwareDatetime
+    last_completed_run: AwareDatetime = Field(
+        description="Successful collection's run-start boundary; not its finish time or proof of continuous coverage."
+    )
+    newest_source_time: AwareDatetime | None = Field(
+        description="Newest source timestamp seen in this feed; null when no dated source item was observed."
+    )
+    published_at: AwareDatetime = Field(
+        description="Time AUDRE committed this retained feed boundary."
+    )
 
 
 class AnalyticsDashboard(Contract):
@@ -70,9 +76,19 @@ class AnalyticsDashboard(Contract):
     bucket: Literal["day", "week", "month"]
     series: list[TimeBucket] = Field(default_factory=list, max_length=1000)
     discussion: DiscussionSummary | None = None
-    latest_publication: AwareDatetime | None = None
-    feeds: list[FeedEvidence] = Field(default_factory=list, max_length=100)
-    next_feed_cursor: str | None = None
+    latest_publication: AwareDatetime | None = Field(
+        default=None,
+        description="Latest successful record or verified-empty feed publication in this entity/target, independent of selected date bounds.",
+    )
+    feeds: list[FeedEvidence] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Up to 100 retained target/feed boundaries; empty feeds count as collection evidence, not source activity.",
+    )
+    next_feed_cursor: str | None = Field(
+        default=None,
+        description="Pass as feed_cursor with unchanged selection for remaining feed coverage; null when complete. Restart if data or permissions changed.",
+    )
     provider: ProviderResults = Field(default_factory=ProviderResults)
     notices: list[str] = Field(default_factory=list)
 

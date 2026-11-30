@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, Field, StrictInt, field_validator, model_val
 from audre.domain.contracts import Contract, JsonObject, Name, Outcome
 from audre.domain.errors import ErrorCategory
 from audre.domain.severity import SeverityName
+from audre.domain.target_queries import TargetIdentity
 
 
 class ExecutionFilter(Contract):
@@ -19,6 +20,11 @@ class ExecutionFilter(Contract):
     run_id: UUID | None = None
     attempt_id: UUID | None = None
     entities: list[Name] = Field(default_factory=list)
+    targets: list[TargetIdentity] = Field(
+        default_factory=list,
+        max_length=200,
+        description="Entity/target pairs, OR within this list and AND with other filters. Only explicitly attributed stored evidence matches; messages are never searched for ownership.",
+    )
     profiles: list[Name] = Field(default_factory=list)
     plans: list[Name] = Field(default_factory=list)
     sites: list[Name] = Field(default_factory=list)
@@ -51,9 +57,50 @@ class StatusQuery(ExecutionFilter):
     """Read current execution summaries; time bounds select run start times."""
 
 
+class StatusPageQuery(StatusQuery):
+    """Page current run summaries and independently drain each run's attempts."""
+
+    cursor: str | None = Field(
+        default=None, description="Previous next_cursor with unchanged selection for more runs."
+    )
+    attempt_cursor: str | None = Field(
+        default=None,
+        description="A run's next_attempt_cursor with the original unchanged query filters; returns only that run's next attempts. Cannot combine with cursor.",
+    )
+    attempt_page_size: int = Field(default=50, ge=1, le=200)
+    max_response_bytes: int = Field(default=4_000_000, ge=1024, le=32_000_000)
+
+    @model_validator(mode="after")
+    def continuation(self) -> Self:
+        """Keep independent run and attempt continuation explicit."""
+        if self.cursor is not None and self.attempt_cursor is not None:
+            raise ValueError("cursor and attempt_cursor are mutually exclusive")
+        return self
+
+
+class StatusPage(Contract):
+    """Bounded current states at a fixed run-start boundary, with mutable outcome filters."""
+
+    runs: list[JsonObject] = Field(
+        description="Each run includes bounded attempts, full scoped attempt_count, warning/error counts and next_attempt_cursor. Drain that cursor independently with the original filters. Attempts include full publication_counts and up to 200 publication_ids; publication_ids_truncated marks omitted IDs. Mixed-entity attempts have unknown outcome and omit shared publication details."
+    )
+    next_cursor: str | None = None
+    consistency: Literal["current_states_start_boundary"] = Field(
+        default="current_states_start_boundary",
+        description="Runs/attempts started after the initial request are excluded. States and counts are current; state filters may change membership between pages. Drain each run's next_attempt_cursor independently with the same filters.",
+    )
+    notices: list[str] = Field(default_factory=list)
+
+
 class EventQuery(ExecutionFilter):
     """Read a bounded event snapshot or catch up after an opaque resume cursor."""
 
+    max_response_bytes: int = Field(
+        default=4_000_000,
+        ge=1024,
+        le=32_000_000,
+        description="Complete JSON response bound; reduce page_size or increase this bound on a size error.",
+    )
     steps: list[Name] = Field(default_factory=list)
     operations: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(
         default_factory=list
@@ -61,11 +108,18 @@ class EventQuery(ExecutionFilter):
     categories: list[ErrorCategory] = Field(default_factory=list)
     severity: SeverityName = Field(default="info", description="Minimum event severity")
     tail: Annotated[StrictInt, Field(ge=0)] | Literal["all"] | None = Field(
-        default=None, description="Initial latest-N selection; all selects all retained matches"
+        default=None,
+        description="Initial latest-N selection; all selects all retained matches, zero initializes a resume position without events. Default is latest 50, or all when date bounds are supplied. Cannot combine with cursor or resume.",
     )
-    cursor: str | None = Field(default=None, max_length=4096, description="Next snapshot page")
+    cursor: str | None = Field(
+        default=None,
+        max_length=4096,
+        description="Previous next_cursor to drain the fixed snapshot with identical filters; cannot combine with tail or resume.",
+    )
     resume: str | None = Field(
-        default=None, max_length=4096, description="Read events committed after this position"
+        default=None,
+        max_length=4096,
+        description="Previous resume_cursor to catch up with later committed events using identical filters; cannot combine with tail or cursor.",
     )
 
     @field_validator("steps", "operations", "categories", mode="after")
@@ -90,7 +144,9 @@ class EventQuery(ExecutionFilter):
 
     def filters(self) -> JsonObject:
         """Return only semantic filters for scope-bound continuation."""
-        return self.model_dump(mode="json", exclude={"page_size", "tail", "cursor", "resume"})
+        return self.model_dump(
+            mode="json", exclude={"page_size", "tail", "cursor", "resume", "max_response_bytes"}
+        )
 
 
 class LocalEventQuery(EventQuery):
@@ -122,7 +178,7 @@ class LocalEventQuery(EventQuery):
 class EventNotice(Contract):
     """Describe scoped evidence limitations without exposing unselected data."""
 
-    code: Literal["retention_gap", "recording_level"]
+    code: Literal["retention_gap", "recording_level", "target_attribution"]
     message: str
     details: JsonObject = Field(default_factory=dict)
 
@@ -132,9 +188,18 @@ class EventBatch(Contract):
 
     schema_version: Literal[1] = 1
     events: list[JsonObject]
-    next_cursor: str | None = None
-    resume_cursor: str | None = None
-    notices: list[EventNotice] = Field(default_factory=list)
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass as cursor with unchanged filters until null to finish this fixed snapshot.",
+    )
+    resume_cursor: str | None = Field(
+        default=None,
+        description="After draining the snapshot, retain this token and supply as resume for a later catch-up request; this never waits or subscribes.",
+    )
+    notices: list[EventNotice] = Field(
+        default_factory=list,
+        description="Evidence limitations such as retention gaps or recording thresholds; absence of events does not establish absence of activity.",
+    )
 
 
 class EventPosition(Contract):

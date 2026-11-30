@@ -10,6 +10,7 @@ from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from audre.domain.contracts import Contract, Outcome
+from audre.domain.collection_views import CollectionSummary, DataCounts
 from audre.domain.errors import ConfigurationError
 from audre.domain.target_views import TargetInfo
 from audre.storage.database import Database
@@ -26,18 +27,6 @@ from audre.storage.tables import (
     TargetRow,
     TargetMetricRow,
 )
-
-
-class DataCounts(Contract):
-    """Count the stored objects removed by one clear operation."""
-
-    records: int
-    revisions: int
-    observations: int
-    feed_checkpoints: int
-    target_aliases: int
-    targets: int
-    target_metrics: int
 
 
 class DataSummary(Contract):
@@ -144,6 +133,14 @@ class DataService:
             if target not in targets:
                 raise ConfigurationError(f"Unknown stored target for entity {entity}: {target}")
             targets = [target]
+        measured = self.measure(session, entity, target)
+        return DataSummary(
+            targets=targets,
+            **measured.model_dump(exclude={"latest_publication"}),
+        )
+
+    def measure(self, session: Session, entity: str, target: str | None) -> CollectionSummary:
+        """Count a validated scope without enumerating targets or loading record payloads."""
         records = self.records(entity, target)
         feeds = self.feeds(entity, target)
         aliases = self.aliases(entity, target)
@@ -155,10 +152,9 @@ class DataService:
                 func.max(RecordRow.retrieved_at),
             )
         ).one()
-        return DataSummary(
+        return CollectionSummary(
             entity=entity,
             target=target,
-            targets=targets,
             counts=DataCounts(
                 targets=session.scalar(select(func.count()).select_from(target_rows.subquery()))
                 or 0,

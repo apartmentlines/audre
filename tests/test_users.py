@@ -15,7 +15,7 @@ from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import AttemptId, CollectedRecord, Event, RunId
 from audre.domain.errors import ConfigurationError
 from audre.domain.queries import RecordQuery
-from audre.domain.event_queries import EventQuery, StatusQuery
+from audre.domain.event_queries import EventQuery, StatusPageQuery
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
 from audre.storage.tables import (
@@ -378,7 +378,7 @@ def test_remote_diagnostic_counts_derive_only_from_permitted_entities(
             entities=["reddit_subreddits"],
         )
     )
-    summary = accounts.observation.status(accounts.alice, StatusQuery())[0]
+    summary = accounts.observation.status(accounts.alice, StatusPageQuery()).runs[0]
     assert (
         summary["attempt_count"] == 1
         and summary["warning_count"] == 1
@@ -389,4 +389,4 @@ def test_remote_diagnostic_counts_derive_only_from_permitted_entities(
     assert all(event["entities"] for event in events.events)
     denied = Principal(user_id=uuid4(), credential_version=1)
     with pytest.raises(AuthorizationDenied):
-        accounts.observation.status(denied, StatusQuery())
+        accounts.observation.status(denied, StatusPageQuery())

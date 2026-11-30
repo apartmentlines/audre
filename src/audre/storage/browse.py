@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, Select, and_, case, func, or_, select
+from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.orm import Session
 
 from audre.domain.browse import (
@@ -24,6 +24,7 @@ from audre.storage.browse_ancestry import BrowseAncestry, TreePosition
 from audre.storage.browse_cursors import BrowseCursor, BrowseCursorCodec
 from audre.storage.browse_threads import BrowseThreads, ThreadSelection
 from audre.storage.database import Database
+from audre.storage.chronology import Chronology
 from audre.storage.materialization import RecordMaterializer
 from audre.storage.tables import RecordRow
 from audre.storage.target_queries import TargetQueries
@@ -133,23 +134,17 @@ class BrowseQueries:
         inclusive: bool = False,
     ) -> Select[RecordRow]:
         """Continue inside or after the dated bucket without dropping unknown timestamps."""
-        timestamp = self.timestamp(request)
-        after_id = (
-            RecordRow.id > cursor.record_id
-            if request.order == "asc"
-            else RecordRow.id < cursor.record_id
-        )
-        if inclusive:
-            after_id = or_(after_id, RecordRow.id == cursor.record_id)
-        if cursor.null_bucket == 1:
-            return statement.where(timestamp.is_(None), after_id)
-        if cursor.timestamp is None:
+        if cursor.null_bucket != 1 and cursor.timestamp is None:
             raise BrowseError("Invalid dated cursor.")
-        after_time = (
-            timestamp > cursor.timestamp if request.order == "asc" else timestamp < cursor.timestamp
-        )
         return statement.where(
-            or_(timestamp.is_(None), after_time, and_(timestamp == cursor.timestamp, after_id))
+            Chronology.after(
+                self.timestamp(request),
+                RecordRow.id.__clause_element__(),
+                None if cursor.null_bucket == 1 else cursor.timestamp,
+                cursor.record_id,
+                request.order == "desc",
+                inclusive=inclusive,
+            )
         )
 
     @staticmethod

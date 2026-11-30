@@ -17,6 +17,8 @@ from audre.domain.event_queries import EventBatch, EventNotice, EventQuery, Loca
 from audre.domain.severity import Severity
 from audre.storage.cursors import CursorCodec
 from audre.storage.database import Database
+from audre.storage.target_queries import TargetQueries
+from audre.storage.observation_scope import ObservationScope
 from audre.storage.tables import (
     AttemptEntityRow,
     AttemptRow,
@@ -72,7 +74,11 @@ class EventReader:
     ) -> EventScan:
         """Return page and local control boundary from the same database snapshot."""
         request = type(request).model_validate(request.model_dump())
-        if allowed_entities is not None and set(request.entities) - allowed_entities:
+        if (
+            allowed_entities is not None
+            and (set(request.entities) | {item.entity for item in request.targets})
+            - allowed_entities
+        ):
             raise ConfigurationError("Entity access denied")
         visible = allowed_entities
         if visible is not None and request.entities:
@@ -100,12 +106,20 @@ class EventReader:
             scanned = rows[-1].id if more else horizon
             notices = self.gap_notices(session, last, scanned, request, visible)
             notices.extend(self.recording_notices(session, rows, request, visible))
+            if request.targets:
+                notices.append(
+                    EventNotice(
+                        code="target_attribution",
+                        message="Events without explicit stored target attribution are omitted; broaden the query to inspect historical unassigned evidence.",
+                    )
+                )
             batch = EventBatch(
                 events=[self.projection.event(session, row, visible) for row in rows],
                 next_cursor=codec.encode(scanned, horizon) if more else None,
                 resume_cursor=None if more else codec.encode(scanned),
                 notices=notices,
             )
+            ObservationScope.bounded(batch, request.max_response_bytes)
             run_outcome = None
             if request.run_id is not None and allowed_entities is None:
                 run = session.get(RunRow, str(request.run_id))
@@ -174,9 +188,11 @@ class EventReader:
         """Apply authorization before content filters, including mixed-context protection."""
         statement = select(EventRow)
         mixed = exists(
-            select(EventEntityRow.event_id).where(
+            select(EventEntityRow.event_id)
+            .where(
                 EventEntityRow.event_id == EventRow.id, EventEntityRow.entity.not_in(allowed or ())
             )
+            .correlate(EventRow)
         )
         if allowed is not None:
             statement = statement.where(
@@ -195,6 +211,44 @@ class EventReader:
                     )
                 )
             )
+        if request.targets:
+            selections = []
+            for identity in request.targets:
+                specific = TargetQueries.predicate(
+                    EventEntityRow.details["target"].as_string(), identity.entity, identity.target
+                )
+                shared = TargetQueries.predicate(
+                    EventRow.details["target"].as_string(), identity.entity, identity.target
+                )
+                attempt = exists(
+                    select(AttemptRow.id)
+                    .where(
+                        AttemptRow.id == EventRow.attempt_id,
+                        TargetQueries.predicate(
+                            AttemptRow.target.__clause_element__(), identity.entity, identity.target
+                        ),
+                        exists(
+                            select(AttemptEntityRow.attempt_id).where(
+                                AttemptEntityRow.attempt_id == AttemptRow.id,
+                                AttemptEntityRow.entity == identity.entity,
+                            )
+                        ),
+                    )
+                    .correlate(EventRow)
+                )
+                shared = or_(shared, attempt)
+                if allowed is not None:
+                    shared = and_(~mixed, shared)
+                selections.append(
+                    exists(
+                        select(EventEntityRow.event_id).where(
+                            EventEntityRow.event_id == EventRow.id,
+                            EventEntityRow.entity == identity.entity,
+                            or_(specific, shared),
+                        )
+                    )
+                )
+            statement = statement.where(or_(*selections))
         for column, values in (
             (EventRow.profile, request.profiles),
             (EventRow.plan, request.plans),

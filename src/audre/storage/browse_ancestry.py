@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from audre.domain.browse import BrowseError
@@ -53,7 +53,14 @@ class BrowseAncestry:
             selected = missing[: cls.BATCH_SIZE]
             ancestors = list(
                 session.scalars(
-                    select(RecordRow).where(RecordRow.id.in_(selected)).limit(limit - len(rows) + 1)
+                    select(RecordRow)
+                    .where(RecordRow.id.in_(selected))
+                    .limit(limit - len(rows) + 1)
+                    .where(
+                        tuple_(RecordRow.entity, RecordRow.target).in_(
+                            {(row.entity, row.target) for row in matches}
+                        )
+                    )
                 )
             )
             if len(ancestors) + len(rows) > limit:

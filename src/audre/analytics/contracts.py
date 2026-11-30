@@ -30,15 +30,30 @@ class AnalyticsProvider(Protocol):
         ...
 
 
-class AnalyticsRequest(Contract):
+class AnalyticsWindow(Contract):
     """Select current collected records independently of browser pagination state."""
 
-    entity: Name | None = None
-    target: str | None = Field(default=None, min_length=1, max_length=4096)
-    time_field: Literal["source_posted", "first_published", "content_changed"] = "source_posted"
-    since: AwareDatetime | None = None
-    until: AwareDatetime | None = None
-    bucket: Literal["day", "week", "month"] | None = None
+    target: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description="Optional canonical target or stored alias within the selected entity.",
+    )
+    time_field: Literal["source_posted", "first_published", "content_changed"] = Field(
+        default="source_posted",
+        description="Time axis: source posting, first AUDRE publication, or latest stored content change. Freshness and feed coverage remain all-time.",
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        description="Inclusive aware bound on time_field; records with unknown dates are excluded when bounds are supplied.",
+    )
+    until: AwareDatetime | None = Field(
+        default=None, description="Exclusive aware bound on time_field, later than since."
+    )
+    bucket: Literal["day", "week", "month"] | None = Field(
+        default=None,
+        description="UTC calendar bucket; omit for automatic selection. Series are bounded to 1000 buckets; choose a coarser bucket or narrower interval if rejected.",
+    )
 
     @field_validator("since", "until")
     @classmethod
@@ -52,6 +67,12 @@ class AnalyticsRequest(Contract):
         if self.since is not None and self.until is not None and self.since >= self.until:
             raise ValueError("since must precede until")
         return self
+
+
+class AnalyticsRequest(AnalyticsWindow):
+    """Select a local all-entity or entity-specific analytics scope."""
+
+    entity: Name | None = None
 
     def selection(self) -> BrowseRequest:
         """Build a storage selection without carrying cursors, focus or thread limits."""

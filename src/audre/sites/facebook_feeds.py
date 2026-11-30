@@ -109,7 +109,9 @@ class FacebookFeedData:
                 self.edge(path[3], data)
             elif len(path) == 2 and "page_info" in data:
                 self.finish(FacebookData.object(data["page_info"]))
-            elif self.attachment_metadata(path):
+            elif self.attachment_metadata(path) or self.video_entity_metadata(
+                path, result.get("label")
+            ):
                 return
             else:
                 raise AudreError("Facebook group-feed continuation shape was not recognized")
@@ -137,6 +139,24 @@ class FacebookFeedData:
                 self.edge(index, FacebookData.object(edge))
             if "page_info" in feed:
                 self.finish(FacebookData.object(feed["page_info"]))
+
+    @staticmethod
+    def video_entity_metadata(path: list[JsonValue], label: JsonValue) -> bool:
+        """Recognize deferred player metadata for a video referenced in story text."""
+        return (
+            label == "VideoPlayerRelay_video$defer$InstreamVideoAdBreaksPlayer_video"
+            and len(path) >= 9
+            and path[2] == "edges"
+            and isinstance(path[3], int)
+            and not isinstance(path[3], bool)
+            and 0 <= path[3] <= 200_000
+            and path[4] == "node"
+            and path[-4:-2] == ["message", "ranges"]
+            and isinstance(path[-2], int)
+            and not isinstance(path[-2], bool)
+            and 0 <= path[-2] <= 200_000
+            and path[-1] == "entity"
+        )
 
     @staticmethod
     def attachment_metadata(path: list[JsonValue]) -> bool:

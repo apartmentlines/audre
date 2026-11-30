@@ -55,6 +55,35 @@ class FacebookFeedPackets:
             "data": {"page_info": {"end_cursor": cursor, "has_next_page": has_next}},
         }
 
+    @staticmethod
+    def video_entity() -> JsonObject:
+        """Defer player configuration for a video entity referenced by the story text."""
+        return {
+            "path": [
+                "node",
+                "group_feed",
+                "edges",
+                1,
+                "node",
+                "comet_sections",
+                "content",
+                "story",
+                "comet_sections",
+                "message",
+                "story",
+                "message",
+                "ranges",
+                0,
+                "entity",
+            ],
+            "label": "VideoPlayerRelay_video$defer$InstreamVideoAdBreaksPlayer_video",
+            "data": {
+                "id": "video:999",
+                "instream_extra_config": {"instream_halo_delay_time_seconds": 19},
+                "instream_video_ad_breaks_comet": None,
+            },
+        }
+
 
 def test_facebook_feed_accepts_configured_vanity_links_after_group_resolution() -> None:
     """Numeric group metadata and configured vanity permalinks describe the same feed."""
@@ -105,6 +134,7 @@ def test_facebook_feed_preserves_indexed_order_and_ignores_unrelated_pagination(
             for packet in [
                 packets.edge(2, packets.story("20", 1795850000)),
                 packets.edge(1, packets.story("10")),
+                packets.video_entity(),
                 {"data": {"node": {"profiles": {"page_info": {"has_next_page": False}}}}},
                 {
                     "path": ["node", "group_feed", "edges", 2, "node", "attachments", 0, "media"],
@@ -131,6 +161,7 @@ def test_facebook_feed_preserves_indexed_order_and_ignores_unrelated_pagination(
                     "data": {"comet_bf_affiliate_link_data": None},
                 },
                 packets.info(),
+                packets.video_entity(),
                 {
                     "path": [
                         "node",
@@ -234,6 +265,10 @@ def test_facebook_feed_preserves_indexed_order_and_ignores_unrelated_pagination(
         ("cursor", "source cursor"),
         ("unknown-fragment", "continuation shape"),
         ("invalid-media-position", "continuation shape"),
+        ("invalid-entity-position", "continuation shape"),
+        ("invalid-entity-edge", "continuation shape"),
+        ("unknown-entity-defer", "continuation shape"),
+        ("unscoped-entity", "verified group scope"),
     ],
 )
 def test_facebook_feed_refuses_ambiguous_scope_sort_order_and_pagination(
@@ -243,6 +278,8 @@ def test_facebook_feed_refuses_ambiguous_scope_sort_order_and_pagination(
     packets = FacebookFeedPackets()
     feed = FacebookFeedData(FacebookTarget("https://www.facebook.com/groups/123/"), "CHRONOLOGICAL")
     with pytest.raises(AudreError, match=message):
+        if case == "unscoped-entity":
+            feed.ingest(json.dumps(packets.video_entity()))
         if case == "unscoped":
             feed.ingest(json.dumps(packets.edge(0, packets.story("10"))))
         feed.ingest(
@@ -263,6 +300,17 @@ def test_facebook_feed_refuses_ambiguous_scope_sort_order_and_pagination(
             feed.ingest(json.dumps(packets.edge(1, packets.story("20"))))
         if case == "unknown-fragment":
             feed.ingest(json.dumps({"path": ["node", "group_feed", "unknown"], "data": {}}))
+        if case in {"invalid-entity-position", "invalid-entity-edge", "unknown-entity-defer"}:
+            entity = packets.video_entity()
+            path = entity["path"]
+            assert isinstance(path, list)
+            if case == "invalid-entity-position":
+                path[-2] = True
+            elif case == "invalid-entity-edge":
+                path[3] = -1
+            else:
+                entity["label"] = "UnknownDeferredEntity"
+            feed.ingest(json.dumps(entity))
         if case == "invalid-media-position":
             feed.ingest(
                 json.dumps(

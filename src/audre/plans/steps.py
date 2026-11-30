@@ -46,7 +46,7 @@ class CollectionRequest(Contract):
 
 
 class CollectedRecords(Contract):
-    """Temporary complete records suitable for later whole-plan validation/publication."""
+    """Temporary records requiring final target pipeline validation before publication."""
 
     records: list[CollectedRecord] = Field(default_factory=list)
     targets: list[TargetResolution] = Field(default_factory=list)

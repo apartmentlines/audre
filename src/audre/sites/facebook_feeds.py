@@ -94,8 +94,7 @@ class FacebookFeedData:
 
     def apply(self, result: JsonObject) -> None:
         """Apply only group-feed connections and explicitly scoped stream/defer paths."""
-        if result.get("errors"):
-            raise AudreError("Facebook feed response reported an error")
+        self.data.check_errors(result)
         data = FacebookData.object(result.get("data"))
         path = result.get("path")
         if isinstance(path, list) and len(path) >= 2 and path[1] == "group_feed":

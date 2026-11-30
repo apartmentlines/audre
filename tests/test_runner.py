@@ -308,10 +308,20 @@ def test_sequential_publication_tracking_aliases_and_fresh_replays(runner: Runne
     first = runner.service.run("default")
     assert first.run.outcome == Outcome.SUCCEEDED
     assert [item.attempt.plan for item in first.attempts] == ["collect_facebook", "collect_reddit"]
-    assert [item.publication.inserted for item in first.attempts if item.publication] == [1, 1]
+    assert [
+        target.publication.inserted
+        for item in first.attempts
+        for target in item.targets
+        if target.publication
+    ] == [1, 1]
     second = runner.service.run("default")
     assert first.run.id != second.run.id
-    assert [item.publication.unchanged for item in second.attempts if item.publication] == [1, 1]
+    assert [
+        target.publication.unchanged
+        for item in second.attempts
+        for target in item.targets
+        if target.publication
+    ] == [1, 1]
     assert runner.count(RecordRow) == 2 and runner.count(TargetResolutionRow) == 2
     for site in runner.sites.values():
         assert (
@@ -347,7 +357,7 @@ def test_parallel_plans_have_distinct_worker_owners_and_independent_commits(
         ("exhaust", ErrorCategory.EXHAUSTED),
     ],
 )
-def test_failure_discards_whole_plan_and_continues_unrelated_plan(
+def test_failed_target_discards_its_work_and_continues_unrelated_plan(
     runner: RunnerFixture, mode: str, category: ErrorCategory
 ) -> None:
     runner.sites["facebook"].mode = mode
@@ -538,9 +548,9 @@ def test_unverified_interactive_login_defers_without_false_success(
     assert runner.count(RecordRow) == 1
 
 
-def test_browser_cleanup_failure_prevents_publication(runner: RunnerFixture) -> None:
+def test_browser_cleanup_failure_retains_committed_targets(runner: RunnerFixture) -> None:
     class FailedCleanup(MemoryWorker):
-        """Represent cleanup failure after collection but before publication."""
+        """Represent failure closing the shared browser after target publication."""
 
         def __exit__(self, *args: object) -> None:
             super().__exit__(*args)
@@ -551,7 +561,8 @@ def test_browser_cleanup_failure_prevents_publication(runner: RunnerFixture) -> 
     result = runner.service.run("default")
     assert runner.sites["facebook"].records
     assert result.run.outcome == Outcome.FAILED
-    assert runner.count(PublicationRow) == 0
+    assert runner.count(PublicationRow) == 1
+    assert result.attempts[0].targets[0].publication is not None
 
 
 def test_no_tracking_transaction_survives_into_collection(

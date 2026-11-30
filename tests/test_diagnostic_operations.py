@@ -62,7 +62,7 @@ def test_private_export_contains_run_logs_versions_and_explicit_evidence_availab
             "evidence.json",
         } <= set(bundle.namelist())
         summary = json.loads(bundle.read("summary.json"))
-        assert summary["outcome"] == "succeeded" and summary["attempt_count"] == 2
+        assert summary["outcome"] == "succeeded" and summary["attempt_count"] == 4
         events = [json.loads(line) for line in bundle.read("events.jsonl").splitlines()]
         assert any(event["operation"] == "run.configuration" for event in events)
         versions = json.loads(bundle.read("runtime.json"))["dependencies"]

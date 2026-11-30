@@ -159,7 +159,16 @@ class AuditLifecycle:
         return run
 
     def start_attempt(
-        self, run: ProfileRun, plan: str, entities: list[str], now: datetime
+        self,
+        run: ProfileRun,
+        plan: str,
+        entities: list[str],
+        now: datetime,
+        *,
+        parent_attempt_id: AttemptId | None = None,
+        target: str | None = None,
+        target_count: int = 0,
+        outcome: Outcome = Outcome.RUNNING,
     ) -> PlanAttempt:
         """Create one attempt and its explicit entity authorization scope."""
         attempt = PlanAttempt(
@@ -168,7 +177,10 @@ class AuditLifecycle:
             plan=plan,
             entities=entities,
             started_at=now,
-            outcome=Outcome.RUNNING,
+            outcome=outcome,
+            parent_attempt_id=parent_attempt_id,
+            target=target,
+            target_count=target_count,
         )
         with self.writer.database.transaction() as session:
             session.add(
@@ -176,6 +188,9 @@ class AuditLifecycle:
                     id=str(attempt.id.value),
                     run_id=str(run.id.value),
                     plan=plan,
+                    parent_attempt_id=(str(parent_attempt_id.value) if parent_attempt_id else None),
+                    target=target,
+                    target_count=target_count,
                     started_at=now,
                     outcome=attempt.outcome,
                 )
@@ -197,6 +212,7 @@ class AuditLifecycle:
                     plan=plan,
                     entities=entities,
                     outcome=attempt.outcome,
+                    details={"target": target, "target_count": target_count},
                 ),
             )
         return attempt

@@ -37,11 +37,12 @@ class PreparedPlan:
 
     plan: Plan
     steps: tuple[PreparedStep, ...]
+    target_executions: tuple[PreparedPlan, ...] = ()
 
 
 @dataclass(frozen=True)
 class PipelineResult:
-    """Temporary step outputs; only a later successful whole-plan publisher may persist records."""
+    """Temporary step outputs requiring successful execution before publication."""
 
     outputs: dict[str, BaseModel]
     skipped: tuple[str, ...]

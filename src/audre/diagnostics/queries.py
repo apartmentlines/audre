@@ -14,7 +14,7 @@ from audre.domain.contracts import JsonObject
 from audre.domain.errors import ConfigurationError
 from audre.domain.event_queries import EventBatch, EventQuery, StatusQuery
 from audre.storage.database import Database
-from audre.storage.tables import AttemptEntityRow, AttemptRow, EventRow, RunRow
+from audre.storage.tables import AttemptEntityRow, AttemptRow, EventRow, PublicationRow, RunRow
 
 
 class DiagnosticQueries:
@@ -194,6 +194,9 @@ class DiagnosticQueries:
         latest = session.scalar(evidence.order_by(EventRow.id.desc()).limit(1))
         result: JsonObject = {
             "id": row.id,
+            "parent_attempt_id": None if partial else row.parent_attempt_id,
+            "target": None if partial else row.target,
+            "target_count": None if partial else row.target_count,
             "plan": None if partial else row.plan,
             "entities": [name for name in sorted(visible)],
             "outcome": "unknown" if partial else row.outcome,
@@ -206,6 +209,22 @@ class DiagnosticQueries:
                 else None
             ),
         }
+        if not partial:
+            publications = list(
+                session.scalars(
+                    select(PublicationRow).where(
+                        or_(
+                            PublicationRow.attempt_id == row.id,
+                            PublicationRow.parent_attempt_id == row.id,
+                        )
+                    )
+                )
+            )
+            counts: JsonObject = {"publications": len(publications)}
+            for name in ("inserted", "updated", "unchanged", "skipped"):
+                counts[name] = sum(getattr(item, name) for item in publications)
+            result["publication_counts"] = counts
+            result["publication_ids"] = [item.id for item in publications]
         if request.run_id or request.attempt_id:
             result.update(self.recorded_activity(session, evidence, allowed))
         return result

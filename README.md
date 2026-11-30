@@ -67,8 +67,7 @@ and graphical display: complete login in the browser, then close its window.
 AUDRE verifies and saves the session. Validation checks configuration; the run
 prints its ID, progress, and final outcome.
 
-The default collection window is three days. A plan publishes only after all
-its targets complete; site throttling can extend the run. See
+The default collection window is three days; site throttling can extend the run. See
 [collection coverage](docs/collection.md) and [running AUDRE](docs/runs.md).
 
 ## Inspect results

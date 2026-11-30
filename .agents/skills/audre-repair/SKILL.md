@@ -64,9 +64,9 @@ Prefer an isolated fixture reproducing the observed failure, with an assertion
 about extracted records or explicit failure behavior. Demonstrate that it fails
 before the fix, then patch the smallest responsible boundary and rerun it.
 Preserve complete required-pass checks, stable source identities, parent links,
-deduplication, and all-or-nothing plan publication. Collection success should
-follow correct extraction; suppressed errors or skipped required passes do not
-establish recovery.
+deduplication, and [target publication and retry behavior](../../../docs/runs.md).
+Collection success should follow correct extraction; suppressed errors or skipped
+required passes do not establish recovery.
 
 If evidence is insufficient, read
 [recording and retention](../../../docs/diagnostics.md#configure-recording-and-retention)

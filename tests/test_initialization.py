@@ -30,7 +30,7 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
     assert result.database_initialized
     assert result.database_update is not None
     assert result.database_update.previous_revisions == []
-    assert result.database_update.current_revisions == ["0007"]
+    assert result.database_update.current_revisions == ["0008"]
     assert [migration.revision for migration in result.database_update.migrations] == [
         "0001",
         "0002",
@@ -39,6 +39,7 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
         "0005",
         "0006",
         "0007",
+        "0008",
     ]
     assert result.next_steps
     loader = ConfigurationLoader(config)
@@ -89,8 +90,8 @@ def test_repeated_init_preserves_edits_data_and_saved_paths(tmp_path: Path) -> N
         assert not repeated.created and len(repeated.preserved) == 7
         assert repeated.paths == initial.paths
         assert repeated.database_update is not None
-        assert repeated.database_update.previous_revisions == ["0007"]
-        assert repeated.database_update.current_revisions == ["0007"]
+        assert repeated.database_update.previous_revisions == ["0008"]
+        assert repeated.database_update.current_revisions == ["0008"]
         assert repeated.database_update.migrations == []
         assert repeated.next_steps == []
         with database.read() as session:
@@ -125,10 +126,10 @@ def test_direct_command_flags_json_help_and_errors(tmp_path: Path) -> None:
     assert envelope["status"] == "success" and envelope["schema_version"] == 1
     assert envelope["data"]["database_initialized"]
     assert envelope["data"]["database_update"]["previous_revisions"] == []
-    assert envelope["data"]["database_update"]["current_revisions"] == ["0007"]
+    assert envelope["data"]["database_update"]["current_revisions"] == ["0008"]
     assert envelope["data"]["database_update"]["migrations"][-1] == {
-        "revision": "0007",
-        "description": "Create durable event positions, cursor secrets and scoped retention intervals.",
+        "revision": "0008",
+        "description": "Record independent target executions and permanent target publication provenance.",
     }
     error = subprocess.run(
         [*command, "init", "--invalid", "--json"],
@@ -177,7 +178,7 @@ def test_shell_reuses_commands_without_leaking_options(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("revision", "restore_file"),
-    [("0006", False), ("0007", False), ("0006", True), ("0007", True)],
+    [("0007", False), ("0008", False), ("0007", True), ("0008", True)],
 )
 def test_init_reports_only_the_work_performed(
     tmp_path: Path, revision: str, restore_file: bool
@@ -189,7 +190,7 @@ def test_init_reports_only_the_work_performed(
     setup = PathResolver().resolve(overrides)
     database = Database(setup.paths.database_url(setup.settings))
     try:
-        if revision == "0006":
+        if revision == "0007":
             with database.engine.begin() as connection:
                 migration_config = database.migration_config()
                 migration_config.attributes["connection"] = connection
@@ -209,17 +210,17 @@ def test_init_reports_only_the_work_performed(
         assert "Initialization complete" not in text
         assert "Next steps" not in text
         assert "Configure targets" not in text
-        if revision == "0006":
-            assert "Database upgraded from schema revision 0006 to 0007." in text
+        if revision == "0007":
+            assert "Database upgraded from schema revision 0007 to 0008." in text
             assert "Applied database migrations:" in text
             assert (
-                "0007: Create durable event positions, cursor secrets and scoped retention intervals."
+                "0008: Record independent target executions and permanent target publication provenance."
                 in text
             )
             assert "Database initialized" not in text
         else:
             assert (
-                "Database schema already up to date (revision 0007); no migrations applied." in text
+                "Database schema already up to date (revision 0008); no migrations applied." in text
             )
             assert "Applied database migrations" not in text
         if restore_file:
@@ -229,7 +230,7 @@ def test_init_reports_only_the_work_performed(
         else:
             assert "Configuration: no files needed to be created." in text
             assert "Preserved 7 existing configuration files." in text
-        assert ("Nothing to do." in text) == (revision == "0007" and not restore_file)
+        assert ("Nothing to do." in text) == (revision == "0008" and not restore_file)
         assert (config / "audre.toml").read_bytes() == original
         with database.read() as session:
             assert session.get(EntityRow, "retained") is not None
@@ -237,7 +238,7 @@ def test_init_reports_only_the_work_performed(
                 session.connection()
                 .exec_driver_sql("SELECT version_num FROM alembic_version")
                 .scalar()
-                == "0007"
+                == "0008"
             )
     finally:
         database.close()
@@ -255,7 +256,7 @@ def test_fresh_init_reports_configuration_database_and_next_steps(tmp_path: Path
     assert shell.command_status == 0
     text = output.getvalue()
     assert "Created 7 missing configuration files:" in text
-    assert "Database initialized at schema revision 0007." in text
+    assert "Database initialized at schema revision 0008." in text
     assert "Applied database migrations:" in text
     assert "Next steps:" in text
     assert "Nothing to do" not in text

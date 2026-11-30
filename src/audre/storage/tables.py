@@ -85,6 +85,12 @@ class PublicationRow(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str] = mapped_column(String(36), index=True)
     attempt_id: Mapped[str] = mapped_column(String(36), unique=True)
+    parent_attempt_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    target: Mapped[str | None] = mapped_column(Text)
+    inserted: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    unchanged: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    skipped: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     profile: Mapped[str] = mapped_column(String(100), index=True)
     plan: Mapped[str] = mapped_column(String(100))
     published_at: Mapped[datetime] = mapped_column(UTCDateTime())
@@ -212,12 +218,15 @@ class RunRow(Base):
 
 
 class AttemptRow(Base):
-    """One plan's audit status inside a profile run."""
+    """Plan or target audit status, without resumable collection state."""
 
     __tablename__ = "attempts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
     plan: Mapped[str] = mapped_column(String(100))
+    parent_attempt_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    target: Mapped[str | None] = mapped_column(Text)
+    target_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     started_at: Mapped[datetime] = mapped_column(UTCDateTime())
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     outcome: Mapped[str] = mapped_column(String(30))

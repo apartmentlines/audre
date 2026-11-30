@@ -212,12 +212,15 @@ class ProfileRun(Contract):
 
 
 class PlanAttempt(Contract):
-    """One atomic publication boundary within a profile run."""
+    """A plan execution or one independently committed target within that plan."""
 
     id: AttemptId
     run_id: RunId
     plan: Name
     entities: list[Name]
+    parent_attempt_id: AttemptId | None = None
+    target: Nonempty | None = None
+    target_count: int = Field(default=0, ge=0)
     started_at: AwareDatetime
     finished_at: AwareDatetime | None = None
     outcome: Outcome = Outcome.PENDING

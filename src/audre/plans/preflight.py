@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from audre.config.entities import EntityLoader, IdentityResolver, PayloadValidator
 from audre.config.loader import ConfigurationLoader
@@ -88,9 +88,40 @@ class Preflight:
                     "A publishing plan must finish with the collected_records contract"
                 )
             self.collection_entities(prepared, entities)
+            prepared = self.target_executions(prepared)
             plans.append(prepared)
         self.schemas(entities)
         return PreparedProfile(profile, tuple(plans), entities)
+
+    def target_executions(self, prepared: PreparedPlan) -> PreparedPlan:
+        """Validate each complete target pipeline before opening any source browser."""
+        collectors = [
+            operation
+            for step in prepared.steps
+            for operation in [
+                step.registration.implementation,
+                *[
+                    self.pipeline.library.tools.resolve(name).implementation
+                    for name in step.definition.tools
+                ],
+            ]
+            if isinstance(operation, CollectSiteStep)
+        ]
+        if not collectors:
+            return prepared
+        if not prepared.plan.targets:
+            raise ConfigurationError("A collection plan requires at least one target")
+        executions: list[PreparedPlan] = []
+        for target in prepared.plan.targets:
+            scoped = prepared.plan.model_copy(deep=True, update={"targets": [target]})
+            try:
+                executions.append(self.pipeline.prepare(scoped, self.models))
+            except ConfigurationError as exc:
+                raise ConfigurationError(
+                    f"Plan {prepared.plan.name}: each target must execute independently; "
+                    f"use $plan.targets for collection inputs. {exc}"
+                ) from exc
+        return replace(prepared, target_executions=tuple(executions))
 
     def collection_entities(self, prepared: PreparedPlan, entities: dict[str, Entity]) -> None:
         """Validate source collection identity contracts before opening browser profiles."""

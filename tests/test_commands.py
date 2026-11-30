@@ -95,7 +95,7 @@ def test_run_validate_status_logs_export_share_real_library_outcomes(
     assert commands.runner.service.validate("default").profile.execution_mode == "sequential"
     status = commands.command("status")
     run = status["data"]["runs"][0]
-    assert run["attempt_count"] == 2
+    assert run["attempt_count"] == 4
     run_id = run["id"]
     logs = commands.events(f"logs --run {run_id} --limit 2")
     assert sum(record["type"] == "event" for record in logs) > 2
@@ -452,7 +452,14 @@ def test_completion_retains_historical_names_and_scopes_execution_ids(
     commands.command("run default --non-interactive")
     run = commands.command("status")["data"]["runs"][0]
     run_id = run["id"]
-    reddit = next(attempt for attempt in run["attempts"] if attempt["plan"] == "collect_reddit")
+    reddit = next(
+        attempt
+        for attempt in run["attempts"]
+        if attempt["plan"] == "collect_reddit" and attempt["target"]
+    )
+    reddit_ids = {
+        attempt["id"] for attempt in run["attempts"] if attempt["plan"] == "collect_reddit"
+    }
     root = commands.runner.setup.paths.config_dir
     (root / "profiles" / "default.toml").unlink()
     (root / "plans" / "collect_reddit.toml").unlink()
@@ -462,8 +469,9 @@ def test_completion_retains_historical_names_and_scopes_execution_ids(
     for prefix in ("status", "logs"):
         assert run_id in commands.complete(f"{prefix} --run ")
         assert "collect_reddit" in commands.complete(f"{prefix} --run {run_id} --plan ")
-        assert commands.complete(f"{prefix} --run {run_id} --plan collect_reddit --attempt ") == (
-            reddit["id"],
+        assert (
+            set(commands.complete(f"{prefix} --run {run_id} --plan collect_reddit --attempt "))
+            == reddit_ids
         )
         assert commands.complete(f"{prefix} --profile nonexistent --run ") == ()
     assert run_id in commands.complete("diagnostics export ")

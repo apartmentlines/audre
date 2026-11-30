@@ -1,4 +1,4 @@
-"""Bound safe whole-plan replay without multiplying SDK retries or violating server waits."""
+"""Bound safe execution replay without multiplying SDK retries or violating server waits."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ class RetryPolicy:
             raise error
         if attempt >= self.settings.max_attempts:
             raise AudreError(
-                "Plan exhausted its transient retry attempts", ErrorCategory.EXHAUSTED
+                "Execution exhausted its transient retry attempts", ErrorCategory.EXHAUSTED
             ) from error
         delay = min(
             self.settings.max_backoff_seconds,
@@ -48,6 +48,6 @@ class RetryPolicy:
         delay = max(delay, error.retry_after or 0)
         if not math.isfinite(delay) or waited + delay > self.settings.max_retry_wait_seconds:
             raise AudreError(
-                "Plan exhausted its retry wait budget", ErrorCategory.EXHAUSTED
+                "Execution exhausted its retry wait budget", ErrorCategory.EXHAUSTED
             ) from error
         return delay

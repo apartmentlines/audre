@@ -32,6 +32,95 @@ from test_reddit_retrieval import RedditRetrievalFixture
 
 
 @pytest.mark.browser
+def test_two_targets_share_browser_and_cooldown_without_losing_empty_commits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Empty complete targets commit separately while the second target owns cooldown recovery."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    setup.settings.rate_limits.sites["reddit"] = RateLimitOverride(
+        initial_cooldown_seconds=0.1,
+        max_cooldown_seconds=0.2,
+        jitter_fraction=0,
+        server_margin_seconds=0,
+    )
+    fixture = RedditRetrievalFixture()
+    fixture.mode = "empty"
+    targets = [fixture.target, "https://www.reddit.com/r/second/"]
+    plan = setup.paths.config_dir / "plans" / "collect_reddit.toml"
+    plan.write_text(plan.read_text().replace("targets = []", f"targets = {json.dumps(targets)}"))
+    profile = setup.paths.config_dir / "profiles" / "default.toml"
+    profile.write_text(
+        profile.read_text()
+        .replace('["collect_facebook", "collect_reddit"]', '["collect_reddit"]')
+        .replace('pacing = "human"', 'pacing = "fast"')
+    )
+    launches: list[BrowserSession] = []
+    throttled = False
+    launch = BrowserSession._launch
+
+    def route_source(route: Route) -> None:
+        nonlocal throttled
+        if "/r/second/new/" in route.request.url and not throttled:
+            throttled = True
+            route.fulfill(status=429, body="")
+            return
+        if "/r/second/new/" in route.request.url:
+            route.fulfill(
+                content_type="text/html",
+                body=(
+                    '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+                    '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/new/?name=second">'
+                    '<p class="noresults">No posts</p></shreddit-feed>'
+                ),
+            )
+            return
+        fixture.route(route)
+
+    def routed_launch(browser: BrowserSession) -> None:
+        launch(browser)
+        launches.append(browser)
+        browser._owned_page().context.route("**/*", route_source)
+
+    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    database = Database(setup.paths.database_url(setup.settings))
+    try:
+        writer = EventWriter(database, SecretRedactor())
+        result = RunService(setup, Credentials({}), writer).run("default")
+        assert result.run.outcome == Outcome.SUCCEEDED, result
+        assert len(launches) == 1 and throttled
+        assert result.attempts[0].publication_counts == {
+            "publications": 2,
+            "inserted": 0,
+            "updated": 0,
+            "unchanged": 0,
+            "skipped": 0,
+        }
+        with database.read() as session:
+            assert len(list(session.scalars(select(PublicationRow)))) == 2
+            tracking = list(session.scalars(select(FeedTrackingRow)))
+            assert len(tracking) == 4
+            assert {row.target for row in tracking} == set(targets)
+            assert len({row.last_completed_run for row in tracking}) == 1
+        from audre.diagnostics.queries import DiagnosticQueries
+
+        events = DiagnosticQueries(database).events(
+            EventQuery(
+                run_id=result.run.id.value,
+                operations=["rate_limit.wait"],
+                tail="all",
+            )
+        )
+        assert events.events
+        assert all(
+            event["attempt_id"] == str(result.attempts[0].targets[1].attempt.id.value)
+            for event in events.events
+        )
+    finally:
+        database.close()
+
+
+@pytest.mark.browser
 def test_starter_plans_publish_real_headless_fixture_extraction_twice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -119,7 +208,9 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         second = service.run("default")
         assert second.run.outcome == Outcome.SUCCEEDED, second
         assert all(
-            result.publication and result.publication.inserted == 0 for result in second.attempts
+            target.publication and target.publication.inserted == 0
+            for result in second.attempts
+            for target in result.targets
         )
         assert all(len(threads) == 2 for threads in owners.values())
         with database.read() as session:
@@ -177,7 +268,7 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
             assert isinstance(details, dict) and details["commit_outcome"] == "staged"
             assert "previous_checkpoint" in details and "proposed_checkpoint" in details
         summaries = tools.status(StatusQuery())
-        assert len(summaries) == 3 and all(summary["attempt_count"] == 1 for summary in summaries)
+        assert len(summaries) == 3 and all(summary["attempt_count"] == 2 for summary in summaries)
         outcomes: set[str] = set()
         for summary in summaries:
             attempts = summary["attempts"]

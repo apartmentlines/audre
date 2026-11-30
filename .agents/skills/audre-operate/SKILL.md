@@ -97,11 +97,12 @@ audre status --run RUN_ID --config-dir /path/to/config --json
 audre records --run RUN_ID --limit 10 --config-dir /path/to/config --json
 ```
 
-Check every selected plan's final outcome and the run result's publication counts.
-Successful plans can publish even when another plan fails; failed, deferred, and
-cancelled plans publish no partial results. Query success means the read worked,
-not that collection succeeded. Zero inserts can reflect unchanged records or a
-quiet source; compare counts and representative records with the requested scope.
+Check every selected plan and target's final outcome and publication counts.
+Use [status and logs](../../../docs/diagnostics.md#start-with-the-affected-run)
+to interpret totals and investigate the failing target. Query success means the
+read worked, not that collection succeeded. Zero inserts can reflect unchanged
+records or a quiet source; compare counts and representative records with the
+requested scope.
 
 Inspect source identities, targets, content, timestamps, and parent relationships
 as relevant. `records --run` selects records observed in that run's publications

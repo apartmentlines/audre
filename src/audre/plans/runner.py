@@ -16,7 +16,8 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 
 from playwright.sync_api import TimeoutError as BrowserTimeout
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, computed_field
+from sqlalchemy.exc import SQLAlchemyError
 
 from audre.browser.login import LoginAssistance
 from audre.browser.pacing import PacingPolicy
@@ -74,8 +75,22 @@ class AttemptResult(Contract):
 
     attempt: PlanAttempt
     publication: PublicationResult | None = None
+    targets: list[AttemptResult] = Field(default_factory=list)
+    stop_plan: bool = Field(default=False, exclude=True)
     category: ErrorCategory | None = None
     message: str
+
+    @computed_field
+    @property
+    def publication_counts(self) -> dict[str, int]:
+        """Report committed work even when another target makes the plan fail."""
+        publications = [item.publication for item in self.targets if item.publication]
+        if self.publication is not None:
+            publications.append(self.publication)
+        return {"publications": len(publications)} | {
+            name: sum(getattr(item, name) for item in publications)
+            for name in ("inserted", "updated", "unchanged", "skipped")
+        }
 
 
 class RunResult(Contract):
@@ -243,6 +258,7 @@ class AttemptExecutor:
         plan: PreparedPlan,
         run: ProfileRun,
         control: RunControl,
+        parent: PlanAttempt | None = None,
     ) -> None:
         self.service = service
         self.profile = profile
@@ -254,12 +270,21 @@ class AttemptExecutor:
             name: profile.entities[name].model_copy(deep=True) for name in self.plan.entities
         }
         self.attempt = service.audit.start_attempt(
-            run, self.plan.name, self.plan.entities, datetime.now(UTC)
+            run,
+            self.plan.name,
+            self.plan.entities,
+            datetime.now(UTC),
+            parent_attempt_id=parent.id if parent else None,
+            target=self.plan.targets[0] if parent else None,
+            target_count=len(plan.target_executions),
+            outcome=Outcome.PENDING if parent else Outcome.RUNNING,
         )
         self.retry = RetryPolicy(service.setup.settings.execution, service.library)
         self.login = LoginAssistance()
         self.auth_recoveries = 0
-        self.collection_attempt = CollectionAttempt(self.attempt.started_at)
+        self.collection_attempt = CollectionAttempt(
+            parent.started_at if parent else self.attempt.started_at
+        )
         self.tracking: dict[tuple[str, str, str], dict[str, FeedTracking]] = {}
 
     def transition(
@@ -303,19 +328,20 @@ class AttemptExecutor:
         self.attempt.outcome = outcome
         self.attempt.finished_at = now if outcome.terminal else None
 
-    def run(self) -> AttemptResult:
-        """Close temporary and browser resources before committing any complete result."""
+    def run(self, browsers: dict[str, BrowserSession] | None = None) -> AttemptResult:
+        """Execute a complete target pipeline and commit only validated final output."""
+        if self.prepared.target_executions:
+            return self.run_targets()
         try:
             self.check()
+            if self.attempt.outcome == Outcome.PENDING:
+                self.transition(Outcome.RUNNING, "target.started", "Target execution started")
             self.tracking = TrackingReader(self.service.database).read(self.prepared)
-            with self.service.worker_factory() as worker:
-                browsers = self.browsers(worker)
-                try:
-                    collection = self.execute(browsers)
-                finally:
-                    BrowserDiagnostics(self.service.setup, self.service.writer).finish(
-                        browsers, self.service.sites, self.profile_run, self.attempt
-                    )
+            if browsers is None:
+                with self.service.worker_factory() as worker:
+                    collection = self.collect(self.browsers(worker))
+            else:
+                collection = self.collect(browsers)
             self.check()
             if collection is None:
                 self.transition(
@@ -343,7 +369,7 @@ class AttemptExecutor:
                     occurred_at=datetime.now(UTC),
                     severity="debug",
                     operation="publication.validation",
-                    message="Whole-plan collection and checkpoint evidence validated",
+                    message="Execution collection and checkpoint evidence validated",
                     details={
                         "records": len(collection.records),
                         "targets": len(collection.targets),
@@ -359,6 +385,8 @@ class AttemptExecutor:
                     attempt_id=self.attempt.id,
                     profile=self.profile_run.profile,
                     plan=self.plan.name,
+                    parent_attempt_id=self.attempt.parent_attempt_id,
+                    target=self.attempt.target,
                 ),
                 datetime.now(UTC),
                 cancellation=self.control.cancellation,
@@ -367,10 +395,12 @@ class AttemptExecutor:
             )
         except (Exception, KeyboardInterrupt) as exc:
             return self.failed(exc)
+        finally:
+            self.collection_attempt.begin_replay()
         self.transition(
             Outcome.SUCCEEDED,
             "attempt.completed",
-            "Whole plan published successfully",
+            "Execution published successfully",
             details={
                 "publication_id": publication.publication_id,
                 "inserted": publication.inserted,
@@ -380,8 +410,89 @@ class AttemptExecutor:
             },
         )
         return AttemptResult(
-            attempt=self.attempt, publication=publication, message="Plan completed"
+            attempt=self.attempt, publication=publication, message="Execution completed"
         )
+
+    def collect(self, browsers: dict[str, BrowserSession]) -> CollectedRecords | None:
+        """Capture diagnostics for this execution while retaining the owning browser session."""
+        try:
+            return self.execute(browsers)
+        finally:
+            BrowserDiagnostics(self.service.setup, self.service.writer).finish(
+                browsers, self.service.sites, self.profile_run, self.attempt
+            )
+
+    def run_targets(self) -> AttemptResult:
+        """Commit targets in order, retaining successful work across independent failures."""
+        children: list[AttemptExecutor] = []
+        results: list[AttemptResult] = []
+        try:
+            for prepared in self.prepared.target_executions:
+                children.append(
+                    AttemptExecutor(
+                        self.service,
+                        self.profile,
+                        prepared,
+                        self.profile_run,
+                        self.control,
+                        parent=self.attempt,
+                    )
+                )
+            self.check()
+            with self.service.worker_factory() as worker:
+                browsers = self.browsers(worker)
+                for child in children:
+                    for site, browser in browsers.items():
+                        if browser.traffic is not None:
+                            scoped_traffic = child.traffic(site)
+                            browser.traffic.pause = scoped_traffic.pause
+                            browser.traffic.emit = scoped_traffic.emit
+                    context = EventContext(
+                        run_id=self.profile_run.id,
+                        attempt_id=child.attempt.id,
+                        profile=self.profile_run.profile,
+                        plan=self.plan.name,
+                        entities=tuple(child.plan.entities),
+                    )
+                    with EventLogging.bind(self.service.writer.bind(context)):
+                        result = child.run(browsers)
+                    results.append(result)
+                    if result.stop_plan:
+                        self.check()
+                        raise AudreError(
+                            "Shared execution infrastructure failed; inspect diagnostics"
+                        )
+            outcome = self.service.outcome(results)
+            first_failure = next(
+                (
+                    item
+                    for item in results
+                    if item.attempt.outcome == outcome and item.category is not None
+                ),
+                None,
+            )
+            self.transition(
+                outcome,
+                "attempt.completed",
+                "Plan target executions finished",
+                category=first_failure.category if first_failure else None,
+                details={
+                    "targets": len(results),
+                    "published_targets": sum(item.publication is not None for item in results),
+                },
+            )
+            return AttemptResult(
+                attempt=self.attempt,
+                targets=results,
+                category=first_failure.category if first_failure else None,
+                message="Plan target executions finished",
+            )
+        except (Exception, KeyboardInterrupt) as exc:
+            for child in children[len(results) :]:
+                results.append(child.failed(exc))
+            result = self.failed(exc)
+            result.targets = results
+            return result
 
     def browsers(self, worker: BrowserWorker) -> dict[str, BrowserSession]:
         """Open each declared site on this worker with independent visibility and pacing."""
@@ -483,7 +594,9 @@ class AttemptExecutor:
                         self.check()
                         browser.relaunch(headless=self.profile.profile.headless)
                 self.transition(
-                    Outcome.RUNNING, "attempt.restarted", "Retrying safe plan from its beginning"
+                    Outcome.RUNNING,
+                    "attempt.restarted",
+                    "Retrying safe execution from its beginning",
                 )
             except Exception as exc:
                 for browser in browsers.values():
@@ -674,6 +787,26 @@ class AttemptExecutor:
         cancelled = error.category == ErrorCategory.CANCELLATION
         if cancelled:
             self.control.cancellation.set()
+        if not self.prepared.target_executions:
+            committed = Publisher(self.service.database, self.service.identities).committed(
+                self.attempt.id
+            )
+            if committed is not None:
+                self.transition(
+                    Outcome.SUCCEEDED,
+                    "attempt.reconciled",
+                    "Publication committed before execution reporting was interrupted",
+                    details={
+                        "publication_id": committed.publication_id,
+                        "reporting_failure": type(exception).__name__,
+                    },
+                )
+                return AttemptResult(
+                    attempt=self.attempt,
+                    publication=committed,
+                    stop_plan=True,
+                    message="Publication committed; execution reporting was interrupted",
+                )
         stack: list[JsonValue] = [
             {"file": frame.filename, "line": frame.lineno, "function": frame.name}
             for frame in traceback.extract_tb(exception.__traceback__)
@@ -685,4 +818,9 @@ class AttemptExecutor:
             category=error.category,
             details={"exception_type": type(exception).__name__, "traceback": stack},
         )
-        return AttemptResult(attempt=self.attempt, category=error.category, message=str(error))
+        return AttemptResult(
+            attempt=self.attempt,
+            category=error.category,
+            message=str(error),
+            stop_plan=isinstance(exception, (SQLAlchemyError, OSError)),
+        )

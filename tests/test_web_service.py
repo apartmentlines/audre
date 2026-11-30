@@ -161,7 +161,7 @@ def test_stale_database_requires_explicit_upgrade(installation: Setup) -> None:
         with pytest.raises(ConfigurationError) as error:
             WebService(installation, database)
         assert str(error.value) == (
-            "Database upgrade required (current revision: 0006; required: 0007). "
+            "Database upgrade required (current revision: 0006; required: 0008). "
             "Run audre init with the same directory flags to apply pending database migrations"
         )
         with database.read() as session:
@@ -204,7 +204,7 @@ def test_unrecognized_database_revision_is_not_reported_as_an_upgrade(installati
         with pytest.raises(ConfigurationError) as error:
             WebService(installation, database)
         assert str(error.value) == (
-            "Database revision 9999 is not recognized by this Audre version (required: 0007). "
+            "Database revision 9999 is not recognized by this Audre version (required: 0008). "
             "Use an Audre version that supports this database"
         )
         with database.read() as session:

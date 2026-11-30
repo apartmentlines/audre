@@ -71,8 +71,8 @@ def test_expired_session_deferral_native_recovery_and_unattended_reuse(
         assert fixture.count(RecordRow) == 1
         resumed = service.run("default", interactive=False)
         assert resumed.run.outcome == Outcome.SUCCEEDED
-        assert resumed.attempts[0].publication is not None
-        assert resumed.attempts[0].publication.unchanged == 1
+        assert resumed.attempts[0].targets[0].publication is not None
+        assert resumed.attempts[0].targets[0].publication.unchanged == 1
         assert len(native_headless) == native_calls and site.credentials_attempted == 2
         assert (tmp_path / "fixture.png").is_file()
         warnings = [

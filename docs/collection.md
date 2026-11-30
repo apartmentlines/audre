@@ -1,9 +1,9 @@
 # Understand collected data
 
 The starter plans collect accessible Facebook group and Reddit subreddit
-discussions. A plan succeeds only when every target completes its required
-passes. Results become visible together after success; progress counts during
-collection describe observations awaiting publication.
+discussions. Progress counts describe observations awaiting publication. See
+[run outcomes](runs.md#run-a-profile) for when results become visible and how
+failures affect other targets.
 
 ## Inspect published records
 
@@ -16,9 +16,10 @@ audre records --run RUN_ID --limit 10 --json
 
 Replace `RUN_ID` with an ID from `audre status`. A run filter selects records
 observed in that run's successful publications, including unchanged records;
-returned values reflect their current stored content. Failed plans contribute
-no partial records. Check plan outcomes and publication counts alongside the
-records when verifying collection. An empty result can be valid for a quiet source.
+returned values reflect their current stored content. Check individual target
+outcomes and publication counts alongside the records, including for failed plans.
+An empty result can be valid; check the target outcome to distinguish a quiet
+source from a collection failure.
 
 Each response contains one page under `data`, with records, schemas,
 `total_matches`, and `next_cursor`. Continue with `--cursor CURSOR` and the same
@@ -63,7 +64,8 @@ Login assistance and site cooldown time are excluded from active deadlines.
 On the first collection, each chronological feed reads back to the historical
 backstop. On later runs it starts from the later of the backstop or its last
 successful timestamp minus the overlap. The end boundary stays fixed for the
-attempt; records exactly on a boundary are included.
+plan execution, including all its targets and retries; records exactly on a
+boundary are included.
 
 For example, with a three-day backstop and 24-hour overlap, a feed whose last
 successful timestamp is an hour ago rereads roughly 25 hours. After a week
@@ -86,8 +88,8 @@ do not require fetching every old comment: the comments pass discovers recent
 comments separately. Discussions fetched for missing context include all
 accessible comments and replies, including older ones.
 
-An unavailable required feed or incomplete discussion fails the plan. Images,
-media transcripts, and external linked articles are outside collection coverage.
+Images, media transcripts, and external linked articles are outside collection
+coverage.
 
 ## Facebook coverage
 

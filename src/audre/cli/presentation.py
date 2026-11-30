@@ -27,7 +27,9 @@ class HumanOutput:
             if not isinstance(attempt, dict):
                 continue
             text = f"  {attempt.get('plan')}: {attempt.get('outcome')}"
-            publication = item.get("publication")
+            if attempt.get("target"):
+                text += f"; target {attempt['target']}"
+            publication = item.get("publication_counts", item.get("publication"))
             if isinstance(publication, dict):
                 text += (
                     " ("
@@ -42,6 +44,7 @@ class HumanOutput:
             if item.get("category"):
                 text += f"; {item.get('message')}"
             yield text
+            yield from cls.plans(item.get("targets"))
 
     @classmethod
     def lines(
@@ -64,6 +67,22 @@ class HumanOutput:
                     for attempt in cls.objects(run.get("attempts")):
                         yield f"  {attempt.get('plan')}: {attempt.get('outcome')}"
                         yield f"    Attempt: {attempt.get('id')}"
+                        if attempt.get("target"):
+                            yield f"    Target: {attempt['target']}"
+                        if attempt.get("parent_attempt_id"):
+                            yield f"    Plan attempt: {attempt['parent_attempt_id']}"
+                        counts = attempt.get("publication_counts")
+                        if isinstance(counts, dict):
+                            yield "    Published: " + ", ".join(
+                                f"{counts.get(name, 0)} {name}"
+                                for name in (
+                                    "publications",
+                                    "inserted",
+                                    "updated",
+                                    "unchanged",
+                                    "skipped",
+                                )
+                            )
                         entities = attempt.get("entities")
                         yield f"    Entities: {', '.join(str(name) for name in entities) if isinstance(entities, list) else 'unknown'}"
                         yield from cls.execution_details(attempt, "    ")

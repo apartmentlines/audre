@@ -89,11 +89,18 @@ Model calls incur provider charges, and retries can repeat them.
 
 Steps run in file order. A plan publishing entities must finish with
 `collected_records`; outputs from earlier steps are not automatically combined.
+Collection plans run the whole sequence separately for each target. Use
+`$plan.targets` in collection inputs; a step cannot collect another target or
+read its outputs. Loops and AI conversations also start anew for each target.
+Every required step must succeed before that target publishes; see
+[run outcomes](runs.md#run-a-profile). Workflows without collectors run once.
+
 Use these references as complete input values:
 
 | Reference | Value |
 | --- | --- |
-| `$plan.targets`, `$plan.name`, `$plan.sites`, `$plan.entities` | Declared plan values |
+| `$plan.targets` | Current target as a one-item list for collection; declared targets for other workflows |
+| `$plan.name`, `$plan.sites`, `$plan.entities` | Declared plan values |
 | `$steps.STEP_ID` or `$steps.STEP_ID.field` | An earlier step's output or field |
 | `$loop.iteration` | Current iteration, starting at 1 |
 | `$loop.previous` | Previous output, initially null |

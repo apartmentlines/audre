@@ -14,9 +14,15 @@ audre logs --run RUN_ID --severity warning
 audre logs --run RUN_ID --severity debug --tail all
 ```
 
-Detailed status shows plan attempts, outcomes, retries, and recent activity. An
-old error can remain visible after recovery; use the current outcome to judge
-whether the run is still failing. `--attempt ATTEMPT_ID` narrows either command.
+Detailed status shows outcomes, publication counts, retries, and recent activity
+for each plan and target. Plan counts already include their targets; do not add
+both totals together. An old error can remain visible after recovery; use the
+current outcome to judge whether execution is still failing.
+
+Copy the failing target's attempt ID from status and pass it as
+`--attempt ATTEMPT_ID` to either command. In logs, a plan attempt ID selects only
+the plan's own events; use `--run RUN_ID` with `--plan PLAN_NAME` to include its targets.
+Replace `PLAN_NAME` with the plan name shown in status.
 
 | Symptom | Next action |
 | --- | --- |
@@ -27,7 +33,7 @@ whether the run is still failing. `--attempt ATTEMPT_ID` narrows either command.
 | Profile or browser is busy | Wait for its active owner to finish; check for another run or login window |
 | Run is retrying after throttling | Check the next eligible time in status/logs and allow the site cooldown to finish |
 | Collection is incomplete or times out | Inspect the failing target/pass; check account access and source availability, then review the [window and deadline](collection.md) |
-| Collection produced no visible records | Check each plan's final outcome and selected installation; partial failed work is unpublished |
+| Collection produced no visible records | Check the selected installation and [compare records with target outcomes](collection.md#inspect-published-records) |
 | Web or MCP startup fails | Check the configured address and port; see [web](web.md) or [MCP](mcp.md) setup |
 
 ## Follow and filter logs

@@ -187,7 +187,7 @@ targets = "$plan.targets"
                 price = 1500
             result = service.run(profile)
             assert result.run.outcome == Outcome.SUCCEEDED, result
-            publication = result.attempts[0].publication
+            publication = result.attempts[0].targets[0].publication
             assert publication is not None
             assert (publication.inserted, publication.updated, publication.unchanged) == counts
         page = RecordQueries(database).query(RecordQuery(entities=["products"]))

@@ -1,4 +1,4 @@
-"""Publish complete plan results atomically after obtaining exclusive ownership."""
+"""Publish complete execution results atomically after obtaining exclusive ownership."""
 
 from __future__ import annotations
 
@@ -41,16 +41,18 @@ from audre.storage.tables import (
 
 
 class PublicationContext(Contract):
-    """Permanent provenance for a whole-plan commit, independent of audit retention."""
+    """Permanent execution provenance, independent of audit retention."""
 
     run_id: RunId
     attempt_id: AttemptId
     profile: Name
     plan: Name
+    parent_attempt_id: AttemptId | None = None
+    target: str | None = None
 
 
 class PublicationResult(Contract):
-    """Summarize changes made by one successfully committed plan."""
+    """Summarize changes made by one independently committed execution."""
 
     publication_id: int
     inserted: int = 0
@@ -78,6 +80,29 @@ class Publisher:
         self.ownership = Ownership(database)
         self.identities = identities or IdentityResolver()
 
+    def committed(self, attempt_id: AttemptId) -> PublicationResult | None:
+        """Recover the committed receipt when subsequent diagnostic work raises an error."""
+        with self.database.read() as session:
+            row = session.scalar(
+                select(PublicationRow).where(PublicationRow.attempt_id == str(attempt_id.value))
+            )
+            if row is None:
+                return None
+            return PublicationResult(
+                publication_id=row.id,
+                inserted=row.inserted,
+                updated=row.updated,
+                unchanged=row.unchanged,
+                skipped=row.skipped,
+                record_ids=list(
+                    session.scalars(
+                        select(RecordObservationRow.record_id)
+                        .where(RecordObservationRow.publication_id == row.id)
+                        .order_by(RecordObservationRow.record_id)
+                    )
+                ),
+            )
+
     def publish(
         self,
         records: Sequence[CollectedRecord],
@@ -100,6 +125,17 @@ class Publisher:
         completions = [
             CollectionCompletion.model_validate(item.model_dump()) for item in collections
         ]
+        if context.target is not None:
+            if any(item.requested_target != context.target for item in completions):
+                raise ConfigurationError("Publication completion exceeds target execution scope")
+            permitted = {(item.scope.entity, item.scope.target) for item in completions}
+            if any((record.entity, record.target) not in permitted for record in observed):
+                raise ConfigurationError("Publication records lack target completion evidence")
+            if any(
+                item.requested != context.target or (item.entity, item.resolved) not in permitted
+                for item in targets
+            ):
+                raise ConfigurationError("Publication alias exceeds target execution scope")
         if any(name != entity.name for name, entity in definitions.items()):
             raise ConfigurationError("Entity mapping keys must match their declared names")
         if any(record.entity not in definitions for record in observed):
@@ -128,7 +164,7 @@ class Publisher:
             context,
             definitions,
             "publication.started",
-            "Publishing validated whole-plan observations",
+            "Publishing validated execution observations",
             {"records": len(observed), "lock_timeout_seconds": lock_timeout},
         )
         with self.ownership.publication(sorted(definitions), lock_timeout, cancellation):
@@ -141,6 +177,10 @@ class Publisher:
                     attempt_id=str(context.attempt_id.value),
                     profile=context.profile,
                     plan=context.plan,
+                    parent_attempt_id=(
+                        str(context.parent_attempt_id.value) if context.parent_attempt_id else None
+                    ),
+                    target=context.target,
                     published_at=now,
                 )
                 session.add(publication)
@@ -168,12 +208,16 @@ class Publisher:
                 CollectionTracking(self.database).reconcile(
                     session, completions, result.publication_id
                 )
+                publication.inserted = result.inserted
+                publication.updated = result.updated
+                publication.unchanged = result.unchanged
+                publication.skipped = result.skipped
                 self._check_cancelled(cancellation)
         self.event(
             context,
             definitions,
             "publication.completed",
-            "Whole-plan publication committed",
+            "Execution publication committed",
             {
                 "publication_id": result.publication_id,
                 "inserted": result.inserted,

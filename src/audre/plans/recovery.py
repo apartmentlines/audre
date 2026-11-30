@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import select
@@ -10,6 +11,39 @@ from sqlalchemy import select
 from audre.diagnostics.events import AuditLifecycle, EventWriter
 from audre.domain.contracts import AttemptId, Event, Outcome, RunId
 from audre.storage.tables import RunRow, AttemptRow, AttemptEntityRow, PublicationRow
+
+
+@dataclass
+class ExecutionSnapshot:
+    """Detach retained audit facts from the database before emitting reconciliation events."""
+
+    id: str
+    plan: str
+    outcome: Outcome
+    entities: list[str]
+    committed: bool
+    parent_attempt_id: str | None
+    target_count: int
+
+    def resolved(self, attempts: list[ExecutionSnapshot]) -> Outcome:
+        """Require every planned target before confirming a parent plan's success."""
+        if self.outcome.terminal:
+            return self.outcome
+        if self.target_count:
+            children = [item for item in attempts if item.parent_attempt_id == self.id]
+            if len(children) != self.target_count:
+                return Outcome.INTERRUPTED
+            states = {child.resolved(attempts) for child in children}
+            for outcome in (
+                Outcome.FAILED,
+                Outcome.CANCELLED,
+                Outcome.INTERRUPTED,
+                Outcome.DEFERRED,
+            ):
+                if outcome in states:
+                    return outcome
+            return Outcome.SUCCEEDED
+        return Outcome.SUCCEEDED if self.committed else Outcome.INTERRUPTED
 
 
 class CrashRecovery:
@@ -50,29 +84,40 @@ class CrashRecovery:
                         )
                         is not None
                     )
-                    values.append((attempt.id, attempt.plan, attempt.outcome, entities, committed))
+                    values.append(
+                        ExecutionSnapshot(
+                            attempt.id,
+                            attempt.plan,
+                            Outcome(attempt.outcome),
+                            entities,
+                            committed,
+                            attempt.parent_attempt_id,
+                            attempt.target_count,
+                        )
+                    )
                 snapshots.append((run.id, run.profile, values))
         for identifier, profile, attempts in snapshots:
             run_id = RunId(value=UUID(identifier))
-            for attempt_id, plan, outcome, entities, committed in attempts:
-                if Outcome(outcome).terminal:
+            for attempt in sorted(attempts, key=lambda item: item.parent_attempt_id is None):
+                if attempt.outcome.terminal:
                     continue
+                outcome = attempt.resolved(attempts)
                 self.audit.transition(
                     Event(
                         occurred_at=now,
-                        severity="info" if committed else "warning",
+                        severity="info" if outcome == Outcome.SUCCEEDED else "warning",
                         operation="attempt.reconciled",
                         message=(
-                            "Publication commit confirmed"
-                            if committed
-                            else "Previous execution interrupted"
+                            "Execution completion confirmed"
+                            if outcome == Outcome.SUCCEEDED
+                            else "Previous execution did not complete successfully"
                         ),
                         run_id=run_id,
-                        attempt_id=AttemptId(value=UUID(attempt_id)),
+                        attempt_id=AttemptId(value=UUID(attempt.id)),
                         profile=profile,
-                        plan=plan,
-                        entities=entities,
-                        outcome=Outcome.SUCCEEDED if committed else Outcome.INTERRUPTED,
+                        plan=attempt.plan,
+                        entities=attempt.entities,
+                        outcome=outcome,
                     )
                 )
             self.audit.transition(

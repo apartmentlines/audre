@@ -99,7 +99,7 @@ class TargetReadContext:
                     occurred_at=datetime.now(UTC),
                     severity="debug",
                     operation="collection.coverage.staged",
-                    message="Coupled source coverage awaits whole-plan publication",
+                    message="Coupled source coverage awaits target pipeline validation and publication",
                     site=scope.site,
                     entities=[scope.entity],
                     details=details,

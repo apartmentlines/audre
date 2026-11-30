@@ -125,8 +125,8 @@ class FacebookData:
 
     def consume(self, packet: JsonValue) -> None:
         """Resolve target scope before accepting post content or comment relationships."""
-        if isinstance(packet, dict) and packet.get("errors"):
-            raise AudreError("Facebook source response reported an error")
+        if isinstance(packet, dict):
+            self.check_errors(packet)
         nodes = list(self.objects(packet))
         for node in nodes:
             if node.get("__typename") == "Group" and isinstance(node.get("url"), str):
@@ -149,6 +149,55 @@ class FacebookData:
             if identifier in self.posts:
                 self._story(identifier, node)
         self._comments(packet)
+
+    @classmethod
+    def check_errors(cls, packet: JsonObject) -> None:
+        """Reject partial responses unless every failure is an unused, explicitly null comment share."""
+        errors = packet.get("errors")
+        if errors and (
+            not isinstance(errors, list)
+            or not all(cls.unused_comment_attachment(packet, error) for error in errors)
+        ):
+            raise AudreError("Facebook source response reported an error")
+
+    @staticmethod
+    def unused_comment_attachment(packet: JsonObject, error: JsonValue) -> bool:
+        """Resolve relative or absolute error paths without accepting null-bubbled ancestors.
+
+        Comment shares are excluded from both object traversal and comment extraction.
+        Post shares, comment text, ancestry, and feed completion evidence remain required.
+        """
+        if not isinstance(error, dict):
+            return False
+        path = error.get("path")
+        if not isinstance(path, list) or not path or path[-1] != "attached_story":
+            return False
+        prefix = packet.get("path")
+        if isinstance(prefix, list) and prefix and path[: len(prefix)] == prefix:
+            path = path[len(prefix) :]
+        node = packet.get("data")
+        for key in path[:-1]:
+            if isinstance(node, dict) and isinstance(key, str) and key in node:
+                node = node[key]
+            elif (
+                isinstance(node, list)
+                and isinstance(key, int)
+                and not isinstance(key, bool)
+                and 0 <= key < len(node)
+            ):
+                node = node[key]
+            else:
+                return False
+        return (
+            isinstance(node, dict)
+            and isinstance(node.get("id"), str)
+            and bool(node["id"])
+            and isinstance(node.get("legacy_fbid"), str)
+            and str(node["legacy_fbid"]).isdecimal()
+            and {"body", "created_time", "comment_direct_parent", "attached_story"} <= node.keys()
+            and node["attached_story"] is None
+            and "post_id" not in node
+        )
 
     def _story(self, identifier: str, node: JsonObject) -> None:
         """Merge explicitly available post fragments without overwriting omitted values."""

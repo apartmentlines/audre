@@ -24,9 +24,9 @@ audre validate default
 audre run default
 ```
 
-The run prints its ID and progress, then each plan's outcome and publication
-counts. One run contains the selected plans; an attempt is one execution of a
-plan. Use the run ID with [status and logs](diagnostics.md).
+The run prints its ID, progress, and outcomes for each selected plan and target.
+Use the run ID with [status and logs](diagnostics.md) to investigate failures
+and check publication counts.
 
 | One-run override | Effect |
 | --- | --- |
@@ -37,9 +37,12 @@ plan. Use the run ID with [status and logs](diagnostics.md).
 | `audre run default --non-interactive` | Defer work needing human assistance |
 
 Overrides leave the profile file unchanged. A second run of the same profile is
-declined while it is active. Plans publish only after all required targets and
-passes succeed. Failed, deferred, or cancelled plans publish no partial results;
-successful plans in the same run retain their results.
+declined while it is active. Targets execute in their configured order. Each
+publishes after all required passes and its complete pipeline succeed. A failed
+or deferred target publishes nothing, and remaining targets are still attempted.
+Cancellation or a shared database or browser failure can stop further work.
+Previously committed targets retain their results in every case. A plan succeeds
+only when all its targets succeed.
 
 ## Schedule unattended runs
 
@@ -65,18 +68,20 @@ deferred logins and failures; a scheduler cannot complete browser challenges.
 
 ## Retries and rate limits
 
-Ordinary transient failures can restart a safe plan from the beginning. Model
-calls may be charged again. The `[execution]` table in `audre.toml` controls:
+Ordinary transient failures can retry the affected target from the beginning
+when its steps are safe to repeat. Completed targets are not repeated by that
+retry. Model calls for the retried target may be charged again. The `[execution]`
+table in `audre.toml` controls:
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `max_workers` | 4 | Maximum concurrent plan workers |
-| `max_attempts` | 3 | Total attempts, including the first |
+| `max_attempts` | 3 | Total executions per target, including the first |
 | `initial_backoff_seconds` | 2 | Initial transient retry delay |
 | `max_backoff_seconds` | 60 | Maximum calculated backoff |
-| `max_retry_wait_seconds` | 300 | Total ordinary retry wait budget |
+| `max_retry_wait_seconds` | 300 | Total ordinary retry wait budget per target |
 | `jitter_fraction` | 0.2 | Variation in calculated backoff |
-| `max_auth_recoveries` | 2 | Login recovery limit per plan attempt |
+| `max_auth_recoveries` | 2 | Login recovery limit per target attempt |
 
 Site throttling uses a separate cooldown. The affected site's traffic pauses;
 the same attempt resumes with completed work retained. Default waits escalate
@@ -111,10 +116,11 @@ Ctrl-C in the foreground run requests cancellation. An in-flight operation can
 take until its timeout to stop. Ctrl-C in a separate log viewer only detaches
 that viewer.
 
-After a crash or cancelled run, invoke `audre run default` again. It starts a new
-run using saved sessions, committed records, and successful feed checkpoints.
-Unpublished work from the previous process is discarded. Records already
-collected are deduplicated according to their entity definition.
+After a crash or cancelled run, invoke `audre run default` again. Saved sessions
+and published results are retained; unfinished targets start over. The new run
+visits every configured target, including those that previously succeeded, using
+the [incremental collection window](collection.md#understand-repeat-runs).
+Recollected records are deduplicated according to their entity definition.
 
 ## Use the interactive shell
 

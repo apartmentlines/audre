@@ -107,10 +107,10 @@ recent_activity_posts = 4
     assert runner.count(FeedTrackingRow) == int(succeeds)
 
 
-def test_later_target_failure_discards_earlier_target_and_checkpoints(
+def test_later_target_failure_retains_earlier_target_and_checkpoints(
     runner: RunnerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A completed first target confers no publication rights when another required target fails."""
+    """A target's committed records and checkpoints survive another target's failed pass."""
     runner.set_profile(["collect_facebook"])
     path = runner.setup.paths.config_dir / "plans" / "collect_facebook.toml"
     path.write_text(
@@ -129,7 +129,7 @@ def test_later_target_failure_discards_earlier_target_and_checkpoints(
         context: StepContext,
     ) -> TargetCollection:
         if target.endswith("/456/"):
-            assert len(context.collection_attempt.receipts) == 1
+            assert not context.collection_attempt.receipts
             raise AudreError("Required Recent Activity feed is unavailable")
         return collect(site, target, entity, settings, context)
 
@@ -137,7 +137,7 @@ def test_later_target_failure_discards_earlier_target_and_checkpoints(
     result = runner.service.run("default")
     assert result.run.outcome == Outcome.FAILED
     assert all(
-        runner.count(table) == 0
+        runner.count(table) == 1
         for table in (RecordRow, PublicationRow, TargetResolutionRow, FeedTrackingRow)
     )
 
@@ -203,7 +203,7 @@ def test_manual_login_excludes_handoff_but_charges_automatic_checks(
     authenticated = ControlledSite.authenticated
 
     def checked(site: ControlledSite, browser: BrowserOperations) -> bool:
-        assert all(deadline.pause_started is None for deadline in attempts[0].deadlines.values())
+        assert all(deadline.pause_started is None for deadline in attempts[-1].deadlines.values())
         clock[0] += 2
         return authenticated(site, browser)
 
@@ -215,7 +215,7 @@ def test_manual_login_excludes_handoff_but_charges_automatic_checks(
 
     def manual(browser: MemoryBrowser, url: str) -> None:
         assert all(
-            deadline.pause_started is not None for deadline in attempts[0].deadlines.values()
+            deadline.pause_started is not None for deadline in attempts[-1].deadlines.values()
         )
         clock[0] += 100
         browser.recovered = True
@@ -225,7 +225,7 @@ def test_manual_login_excludes_handoff_but_charges_automatic_checks(
     monkeypatch.setattr(ControlledSite, "login", login)
     monkeypatch.setattr(MemoryBrowser, "manual_login", manual)
     assert runner.service.run("default", interactive=True).run.outcome == Outcome.SUCCEEDED
-    deadline = next(iter(attempts[0].deadlines.values()))
+    deadline = next(iter(attempts[-1].deadlines.values()))
     assert deadline.excluded == 100 and deadline.elapsed == 11
     assert len(set(runner.sites["facebook"].boundaries)) == 1
 

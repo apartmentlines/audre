@@ -111,32 +111,9 @@ table in `audre.toml` controls:
 | `jitter_fraction` | 0.2 | Variation in calculated backoff |
 | `max_auth_recoveries` | 2 | Login recovery limit per target attempt |
 
-Site throttling uses a separate cooldown. The affected site's traffic pauses;
-the same attempt resumes with completed work retained. Default waits escalate
-from 15 to 30 to 60 minutes, with positive jitter. Longer server delays are
-honored. Cooldown continues until recovery or cancellation and is excluded from
-the active collection deadline.
-
-Edit the existing defaults in `audre.toml`, or add a partial site override:
-
-```toml
-[rate_limits.defaults]
-initial_cooldown_seconds = 900
-multiplier = 2
-max_cooldown_seconds = 3600
-jitter_fraction = 0.1
-server_margin_seconds = 30
-recovery_successes = 5
-recovery_window_seconds = 600
-
-[rate_limits.sites.reddit]
-initial_cooldown_seconds = 1800
-```
-
-The margin extends server-specified waits. Recovery resets escalation only after
-the configured successful navigations span the recovery window. Workers sharing
-the state directory share site cooldowns, which persist across restarts. Leave
-that state intact so restarts respect the next permitted attempt.
+When a site throttles requests, AUDRE pauses traffic to that site, waits through
+a cooldown, and resumes automatically. Check [status and logs](diagnostics.md#start-with-the-affected-run)
+for the next retry time.
 
 ## Stop or restart
 

@@ -3,7 +3,7 @@
 AUDRE collects discussions data, stores the results locally, and provides a web
 reader and read-only MCP access.
 
-The following entities are supported, others could be easily added:
+Supported entities:
 
 * Facebook groups
 * Reddit subreddits
@@ -106,8 +106,7 @@ audre help run
 audre
 ```
 
-`audre` opens the interactive shell; use the same commands without the `audre`
-prefix. Tab completes names and IDs; `exit` leaves the shell.
+`audre` opens the [interactive shell](docs/runs.md#use-the-interactive-shell).
 
 Use the [user manual](docs/README.md) for configuration, scheduling, browsing,
 MCP access, and advanced plans.

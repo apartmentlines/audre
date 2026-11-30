@@ -44,12 +44,7 @@ In your copied plan, change the top-level `entities` to `["research_reddit"]`
 and the collection step's `inputs.entity` to `"research_reddit"`. Validate again.
 The new entity has its own MCP grant; see [accounts](mcp.md#manage-accounts-and-access).
 
-An inherited entity merges field descriptions and mappings by name; supplied
-schema, identity, and presentation definitions replace their inherited blocks.
-Keep the starter schema and identity for built-in collectors. For a custom
-entity definition, `tracking_policy` chooses `skip` (keep existing records),
-`update` (replace changed values), or `version` (also retain revisions). Changed
-schema or field meanings require a new `schema_version`.
+Keep the starter schema and identity for built-in collectors.
 
 ## Choose an AI collection step
 
@@ -85,13 +80,13 @@ iteration; exhausting one fails the step. Tool collection settings belong under
 `tool_settings`, while Python collection uses `[steps.settings]` directly.
 Model calls incur provider charges, and retries can repeat them.
 
-## Connect steps and control repetition
+## Connect steps
 
 Steps run in file order. A plan publishing entities must finish with
 `collected_records`; outputs from earlier steps are not automatically combined.
 Collection plans run the whole sequence separately for each target. Use
 `$plan.targets` in collection inputs; a step cannot collect another target or
-read its outputs. Loops and AI conversations also start anew for each target.
+read its outputs. AI conversations also start anew for each target.
 Every required step must succeed before that target publishes; see
 [run outcomes](runs.md#run-a-profile). Workflows without collectors run once.
 
@@ -102,19 +97,7 @@ Use these references as complete input values:
 | `$plan.targets` | Current target as a one-item list for collection; declared targets for other workflows |
 | `$plan.name`, `$plan.sites`, `$plan.entities` | Declared plan values |
 | `$steps.STEP_ID` or `$steps.STEP_ID.field` | An earlier step's output or field |
-| `$loop.iteration` | Current iteration, starting at 1 |
-| `$loop.previous` | Previous output, initially null |
 | `$$text` | Literal `$text` |
 
 References work inside lists and objects; embedded string interpolation and
-array-index expressions are unsupported. Reading a skipped step's output fails.
-
-For an installed step that returns a `ready` field, a later step can use
-`[steps.condition]` with `step = "EARLIER_STEP_ID"`, `field = "ready"`, and
-`equals = true`. Replace the ID with the preceding step's ID. A mismatch skips
-that later step.
-
-For a step returning `done`, add `[steps.loop]` with `max_iterations = 3`,
-`until_field = "done"`, and `equals = true`. It repeats until the output matches;
-reaching the limit fails the attempt. Use these controls only with steps whose
-outputs provide the named fields, and validate the selected profile after edits.
+array-index expressions are unsupported.

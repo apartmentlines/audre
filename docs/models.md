@@ -46,7 +46,8 @@ variables or `.env`; endpoint URLs exclude credentials and query parameters.
 
 ## Set AI request options
 
-Inside an AI step, add settings such as:
+To limit response length or adjust sampling, add these settings to the AI step
+in your plan file:
 
 ```toml
 [steps.settings.model_settings]
@@ -54,12 +55,8 @@ max_tokens = 4096
 temperature = 0.2
 ```
 
-Additional options include `top_p`, `seed`, `stop_sequences`,
-`parallel_tool_calls`, and `timeout`. A request `timeout` overrides the provider's
-inference timeout. Accepted values and combinations depend on the selected model.
-Provider-specific options are `openai_reasoning_effort`, `anthropic_thinking`,
-`google_thinking_config`, and `openrouter_reasoning`; use only the option belonging
-to your provider, with values accepted by its model.
+Set `timeout` in the same table to override the provider's inference timeout for
+this step. Accepted settings and combinations depend on the selected model.
 
-Model usage and operation counts appear in logs. Prompts, model outputs, and
-intermediate step results are not retained as resumable execution state.
+Check [logs](diagnostics.md#follow-and-filter-logs) for model usage and operation
+counts.

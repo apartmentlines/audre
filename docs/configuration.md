@@ -199,10 +199,10 @@ use the configured installation paths.
 
 ## Other settings
 
-Edit the existing tables in `audre.toml`; TOML rejects duplicate tables and
-unknown settings. These guides own the detailed options:
+Edit the existing tables in `audre.toml`; TOML rejects duplicate tables, and
+AUDRE rejects unknown settings. These guides own the detailed options:
 
-- [Retries and site cooldowns](runs.md#retries-and-rate-limits): `[execution]`, `[rate_limits]`.
+- [Retries](runs.md#retries-and-rate-limits): `[execution]`.
 - [Logging and retention](diagnostics.md#configure-recording-and-retention): `[diagnostics]`.
 - [Local reader](web.md#configure-the-reader): `[web]`.
 - [MCP listener and access](mcp.md): `[mcp]`.

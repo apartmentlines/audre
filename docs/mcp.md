@@ -79,7 +79,8 @@ entities are inaccessible.
 
 ## Troubleshoot a connection
 
-In a second terminal using the same installation:
+To watch a connection attempt, use a second terminal with the same installation;
+see [live-follow requirements](diagnostics.md#follow-and-filter-logs):
 
 ```sh
 audre logs --operation library.log --debug --tail 0 --follow
@@ -93,5 +94,9 @@ audre logs --operation library.log --debug --tail 0 --follow
 | Login succeeds but no records appear | Entity grants, selected installation, and successful collection |
 | Access stops after a password or grant change | Reauthorize or restart the query with current permissions |
 
-Use [diagnostic export](diagnostics.md#export-evidence) when logs alone are
-insufficient.
+After reproducing the failure, save recent logs to `mcp-connection.jsonl` in the
+current directory for diagnosis:
+
+```sh
+audre logs --operation library.log --debug --tail 100 --json > mcp-connection.jsonl
+```

@@ -18,9 +18,18 @@ class SearchQuery(Contract):
     entities: list[Name] = Field(default_factory=list, max_length=200)
     targets: list[TargetIdentity] = Field(default_factory=list, max_length=200)
     kinds: list[Literal["post", "comment", "reply", "record"]] = Field(default_factory=list)
-    time_field: Literal["source_posted", "first_published", "content_changed"] = "first_published"
-    since: AwareDatetime | None = None
-    until: AwareDatetime | None = None
+    time_field: Literal["source_posted", "first_published", "content_changed"] = Field(
+        default="first_published",
+        description="Timestamp for date filters: source posting, first AUDRE publication, or last stored content change.",
+    )
+    since: AwareDatetime | None = Field(
+        default=None,
+        description="Inclusive lower bound on time_field; requires a timezone. Unknown timestamps are excluded when date bounds are supplied.",
+    )
+    until: AwareDatetime | None = Field(
+        default=None,
+        description="Exclusive upper bound on time_field; requires a timezone and must follow since.",
+    )
     offset: int = Field(default=0, ge=0)
     page_size: int = Field(default=20, ge=1, le=100)
     mode: Literal["new_only", "new_in_context"] = Field(

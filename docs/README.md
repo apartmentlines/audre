@@ -4,6 +4,7 @@ Start with the [developer quickstart](../README.md) for installation and a first
 
 | I want to… | Guide |
 | --- | --- |
+| Understand the concepts, data flow, and target lifecycle | [AUDRE in three diagrams](overview.md) |
 | Choose sources, profiles, credentials, or installation paths | [Configure AUDRE](configuration.md) |
 | List sites, profiles, entities, plans, targets, or application settings | [Inspect configuration](configuration.md#inspect-configuration) |
 | Run only selected plans or targets | [Select collection work](runs.md#run-selected-plans-or-targets) |

@@ -1,0 +1,38 @@
+---
+title: AUDRE · Collection and independent readers
+---
+flowchart TB
+    accTitle: AUDRE collection and read access
+    accDescr: A run uses a profile and its plans. Website content flows through site collectors and plan steps, then successful targets publish into the database. CLI queries, the web server, and the read-only MCP server read published data independently of collection. Solid arrows show data direction; the dashed arrow configures execution.
+
+    config("<b>Profile + plans</b><br/>Targets · Sites · Entities")
+    sources("<b>Source websites</b><br/>Facebook · Reddit")
+    collect("<b>Collection run</b><br/>Collectors + plan steps<br/>audre run PROFILE")
+    db[("<b>Database</b><br/>Published records<br/>Metadata + checkpoints")]
+    subgraph readers[" "]
+        cli("<b>CLI queries</b><br/>Published records")
+        web("<b>Web server</b><br/>Discussions + analytics")
+        mcp("<b>MCP server</b><br/>Read-only tools")
+        terminal("<b>Terminal / scripts</b>")
+        browser("<b>Web browser</b>")
+        client("<b>MCP client</b><br/>Assistant or application")
+        cli -->|text / JSON| terminal
+        web -->|pages / charts| browser
+        mcp -->|tool results| client
+    end
+
+    config -. configures .-> collect
+    sources -->|source content| collect
+    collect -->|publish successful targets| db
+    db -->|query results| cli
+    db -->|query results| web
+    db -->|query results| mcp
+
+    classDef primary fill:#18324f,color:#ffffff,stroke:#18324f,stroke-width:1.5px;
+    classDef config fill:#edf3fc,color:#18324f,stroke:#829abd,stroke-width:1.5px;
+    classDef neutral fill:#f6f8fb,color:#34465d,stroke:#a8b4c4,stroke-width:1.5px;
+    classDef data fill:#eaf6f2,color:#185a4b,stroke:#72aa99,stroke-width:1.5px;
+    class collect primary;
+    class config,cli,web,mcp config;
+    class sources,terminal,browser,client neutral;
+    class db data;

@@ -1,0 +1,30 @@
+---
+title: AUDRE · One target at a time
+---
+flowchart TB
+    accTitle: Target execution, retry, and publication
+    accDescr: Run the target's full pipeline and validate its results. Complete successful work publishes in one transaction. Eligible transient failures can wait and restart the target pipeline. Failed or deferred targets publish nothing. Continue to the next target unless cancellation or a shared failure stops work. Previously published targets remain committed.
+
+    start("<b>Select a target</b><br/>From the plan's target list")
+    execute("<b>Run target pipeline</b><br/>Collect · Run steps · Validate")
+    publish("<b>Publish this target</b><br/>Records + checkpoints<br/>One database transaction")
+    retry("<b>Wait, then restart</b><br/>Repeat the target pipeline")
+    unpublished("<b>No publication</b><br/>Target failed or deferred<br/>Discard temporary results")
+    next("<b>Next target, if work can continue</b><br/>Keep all committed results")
+
+    start --> execute
+    execute -->|All required work succeeds| publish
+    execute -->|Transient failure; retry allowed| retry
+    retry --> execute
+    execute -->|Failed or deferred| unpublished
+    publish --> next
+    unpublished --> next
+
+    classDef primary fill:#18324f,color:#ffffff,stroke:#18324f,stroke-width:1.5px;
+    classDef neutral fill:#f6f8fb,color:#34465d,stroke:#a8b4c4,stroke-width:1.5px;
+    classDef data fill:#eaf6f2,color:#185a4b,stroke:#72aa99,stroke-width:1.5px;
+    classDef caution fill:#fff5e5,color:#79551c,stroke:#c5a36b,stroke-width:1.5px;
+    class execute primary;
+    class start,next neutral;
+    class publish data;
+    class retry,unpublished caution;

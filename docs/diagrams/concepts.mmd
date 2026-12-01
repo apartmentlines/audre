@@ -1,0 +1,28 @@
+---
+title: AUDRE · The building blocks
+---
+flowchart TB
+    accTitle: AUDRE concepts and their relationships
+    accDescr: A profile selects plans. Each plan declares sites, targets, ordered steps, and entities. Profiles control execution settings and own website sessions. Entities define record structure, identity, and a separate data namespace.
+
+    profile("<b>Profile</b><br/>Execution settings<br/>and website sessions")
+    plan("<b>Plan</b><br/>A configured workflow")
+    site("<b>Sites</b><br/>Website capabilities<br/>Facebook · Reddit")
+    target("<b>Targets</b><br/>Communities to collect<br/>Group · Subreddit URLs")
+    steps("<b>Steps</b><br/>Ordered operations<br/>Python or AI")
+    entity("<b>Entities</b><br/>Record shape and identity<br/>Separate data namespaces")
+
+    profile -->|selects| plan
+    plan -->|uses| site
+    plan -->|collects from| target
+    plan -->|runs in order| steps
+    plan -->|writes records into| entity
+
+    classDef primary fill:#18324f,color:#ffffff,stroke:#18324f,stroke-width:1.5px;
+    classDef config fill:#edf3fc,color:#18324f,stroke:#829abd,stroke-width:1.5px;
+    classDef source fill:#f6f8fb,color:#34465d,stroke:#a8b4c4,stroke-width:1.5px;
+    classDef data fill:#eaf6f2,color:#185a4b,stroke:#72aa99,stroke-width:1.5px;
+    class profile,plan primary;
+    class steps config;
+    class site,target source;
+    class entity data;

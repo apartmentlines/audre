@@ -239,6 +239,12 @@ class DataService:
     def _delete(self, session: Session, entity: str, target: str | None) -> None:
         """Delete dependents first and detach internal parents before removing records."""
         records = self.records(entity, target)
+        from audre.search.state import SearchState
+
+        SearchState.deleting(
+            session, list(session.scalars(select(RecordRow).where(RecordRow.id.in_(records))))
+        )
+        session.flush()
         record_scope = records.whereclause
         feed_scope = self.feeds(entity, target).whereclause
         alias_scope = self.aliases(entity, target).whereclause

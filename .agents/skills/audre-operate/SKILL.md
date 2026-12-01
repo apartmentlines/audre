@@ -85,6 +85,7 @@ login waits from an operation exceeding its expected deadline.
 | Deferred or unverified login | Hand off `audre login PROFILE SITE --config-dir /path/to/config` to a human with a terminal and display; resume after the saved session is verified. |
 | Ownership unavailable | Identify the active run or login window and wait for its owner; retain ownership files. |
 | Transient retry or site cooldown | Let AUDRE's retry policy proceed. Preserve cooldown state across restarts. |
+| Search unavailable or index coverage incomplete | Verify publication separately; repair the optional index with the requested installation's [search recovery workflow](../../../docs/search.md#check-coverage-and-recover). Do not recollect successfully published data solely to repair search. |
 | Failed target/pass, parser exception, or inconsistent results | Inspect the affected attempt, export evidence, and route a demonstrated code defect to `audre-repair` when repair is in scope. |
 | Confirmed stalled or unwanted owned run | Send Ctrl-C to the retained run session, allow in-flight operation cleanup, then check process exit and final status. |
 | Process ended without a final outcome | Query status for local crash reconciliation, inspect committed results, and start a new run only after resolving the cause. |

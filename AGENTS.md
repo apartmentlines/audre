@@ -16,30 +16,26 @@ Your current Python environment should already contain audre installed as an edi
 
 ## Documentation
 
-Before making ANY changes to README.md or any files in the `docs` directory, ALWAYS review this, mention that you've reviewed it, then name the reader's task and the minimum documentation change needed to support it, using the guidelines in this section BEFORE you make the change. I'm tired of you documenting things incorrectly, the guidance below is your true north for documentation changes, fucking use it!
+Before editing `README.md` or `docs/`, read this section, acknowledge the review, and name the reader's task, the specific information gap, and the smallest change needed.
 
-Treat documentation as a task-oriented guide for humans and AI agents using AUDRE.
-
-* Keep `README.md` a brief developer quickstart: install, configure one source, validate, log in, complete an initial run, inspect results, read logs, and export diagnostics. Lead with copyable commands and link to the manual for detail.
-* Use `docs/` as the user manual. Organize pages around tasks such as configuring collection, scheduling runs, browsing results, connecting clients, and troubleshooting. Maintain `docs/README.md` as the task index.
-* Give every paragraph a user purpose: help the reader perform a task, choose a setting, interpret a result, or recover from a problem. Retain technical details when they directly support one of those purposes.
-* Give each topic one authoritative home and link to it from related guides. Prefer updating an existing guide and removing redundant prose when behavior changes.
-* Keep examples minimal and executable. State prerequisites, identify placeholders, show where configuration belongs, and explain the expected result. CLI help owns complete option inventories; guides show the commands and options needed for the named task.
-* Describe the current user experience. Keep implementation mechanics in source code and tests; record development evidence, investigation history, and progress in the development workflow. Create separate project reports only when requested.
-* Match documentation changes to the user-visible impact of a code change. Implementation completeness does not determine documentation scope; include only what the reader needs for the named task.
-* Before finishing, review the actual documentation diff. For each added paragraph, identify the necessary reader action, decision, interpretation, or recovery it supports. Remove paragraphs without a specific purpose, repetition, and unnecessary detail already available in CLI help or an authoritative guide. Only after this scope-and-brevity review, verify commands, defaults, and settings against CLI help, generated configuration, and current behavior, and check local links. Announcing a review or passing technical checks does not satisfy this requirement.
+* **Require necessity.** Add content only when its absence would materially impair the reader's task, decision, interpretation, or recovery. Accuracy, relevance, possible usefulness, and implementation completeness do not justify inclusion.
+* **Check before explaining.** Inspect the relevant interface, CLI help, output, and existing guides. Omit what they already explain adequately. Give each topic one authoritative home; update it and link from elsewhere. Repeat only to prevent a concrete misunderstanding at that point, identified before editing.
+* Keep `README.md` a brief developer quickstart: install, configure one source, validate, log in, run, inspect results, read logs, and export diagnostics. Lead with copyable commands. Keep task-oriented detail in `docs/` and maintain `docs/README.md` as its index.
+* Keep examples minimal and executable: necessary prerequisites, identified placeholders, configuration location, and expected result. CLI help owns option inventories.
+* Describe the current user experience. Keep implementation mechanics in source/tests and investigation history in the development workflow. Create project reports only when requested.
+* **Verify constraints.** Local configuration, test fixtures, and development versions are not product requirements. Verify what enforces a claimed version, limit, or restriction. Never present an installation-specific value as universal.
+* **Review by deletion.** Compare the actual diff with the named task and existing interface/help/manual. For each addition, ask: “What specific difficulty would removing this create?” Remove it unless the answer shows material impairment; remove duplication. Then verify commands, defaults, settings, and links against current behavior. A stated purpose, review announcement, or passing technical check is not evidence that content belongs.
 
 ## Skill maintenance
 
-Before making ANY changes to any files in the `.agents/skills` directory of this repository, ALWAYS review this, mention that you've reviewed it, then name the agent's task and the minimum skill change needed to support it, using the guidelines in this section BEFORE you make the change. I'm tired of you managing skills incorrectly, the guidance below is your true north for changes to skills, fucking use it!
+After each code or documentation change, assess its impact on `.agents/skills/audre-operate/` and `.agents/skills/audre-repair/`. Review affected skills; leave accurate, sufficient guidance unchanged. The impact check is mandatory; edits are conditional.
 
-After each code or documentation change, assess whether it affects the workflows, instructions, examples, or references in `.agents/skills/audre-operate/` or `.agents/skills/audre-repair/`. Review affected skills. Leave them unchanged when their guidance remains accurate; the impact check is mandatory, an edit is conditional.
+Before editing `.agents/skills/`, read this section, acknowledge the review, and name the agent's task, the changed decision or guidance gap, and the smallest correction needed.
 
-* Keep each skill focused on the agent's operational decisions: when to act, what authorization is required, how to choose the next step, and how to verify the result.
-* Give each instruction a concrete purpose in that workflow. Implementation completeness does not determine skill scope.
-* Keep detailed command usage and product behavior in authoritative documentation and link to it. Include examples only when needed to carry out the agent's task.
-* Update existing guidance where it belongs. Remove superseded or redundant instructions instead of accumulating caveats. Share common guidance through references; repeat critical authorization boundaries where either skill must enforce them independently.
-* Before finishing, review the actual skill diff. For each addition, identify the agent action, decision, authorization boundary, or verification it supports. Remove additions without a specific purpose, duplication, and unnecessary detail. Then verify instructions and examples against current behavior, check references, and check both skills for contradictions. Announcing a review or checking links alone does not satisfy this requirement.
+* **Require operational necessity.** Include only what materially affects when to act, required authorization, the next step, or verification. A new feature or a possibly useful instruction does not justify an addition.
+* Inspect existing skills and authoritative docs first. Link to command usage and product behavior; include examples only when necessary for the agent's task. Keep local settings and test assumptions out of general requirements.
+* Update guidance where it belongs; remove superseded instructions and duplication. Share common guidance through references. Repeat critical authorization boundaries wherever each skill must enforce them independently.
+* **Review by deletion.** For each addition in the actual skill diff, ask: “What specific operational mistake would removing this cause?” Remove it without a concrete answer, or when existing guidance already prevents that mistake. Then verify instructions, examples, and references against current behavior and check both skills for contradictions. Announcing a review or checking links alone does not satisfy this requirement.
 
 ## Testing
 

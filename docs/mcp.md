@@ -71,6 +71,8 @@ hidden prompts or stdin, never command arguments.
 
 ## Ask about collected data
 
+For relevance-ranked content queries, enable [indexed search](search.md).
+
 Ask your client to find a community by name, read a full discussion, compare
 recorded membership or discussion activity over time, check collection coverage,
 or inspect captured evidence of a failure. Results cover the entities granted to

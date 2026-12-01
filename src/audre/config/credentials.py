@@ -42,6 +42,7 @@ class Credentials:
     def redaction_values(self) -> tuple[str, ...]:
         """Return known credential values for the redaction boundary only."""
         names = set(PROVIDER_CREDENTIALS.values())
+        names.add("MEILI_MASTER_KEY")
         for pair in SITE_CREDENTIALS.values():
             names.update(pair)
         return tuple(value for name, value in self._values.items() if name in names and value)

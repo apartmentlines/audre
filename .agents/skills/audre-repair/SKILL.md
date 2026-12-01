@@ -53,6 +53,10 @@ throttling, incomplete traversal, and a configured collection deadline. Resolve
 operational causes through `audre-operate`. For an actual code failure, form a
 specific hypothesis tying recorded evidence to a source boundary.
 
+For missing search results, check [index coverage and recovery](../../../docs/search.md#check-coverage-and-recover)
+before diagnosing collection. Reproduce indexing, authorization or result-link
+defects against an isolated database/index; verify source publication separately.
+
 ## Reproduce and patch
 
 Use the failed operation, traceback, and source adapter to locate code. Useful

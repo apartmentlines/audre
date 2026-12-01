@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Search collected data</h1>
+<form method="get" action="{{ url_for('search') }}" class="filters">
+  <label>Search <input type="search" name="text" maxlength="2000" value="{{ filters.get('text', '') }}"></label>
+  <label>Entity <input name="entity" value="{{ filters.get('entity', '') }}"></label>
+  <label>Target <input name="target" value="{{ filters.get('target', '') }}"></label>
+  <label>Kind <select name="kind">{% for kind in ['', 'post', 'comment', 'reply', 'record'] %}<option value="{{ kind }}" {% if filters.get('kind', '') == kind %}selected{% endif %}>{{ kind or 'All' }}</option>{% endfor %}</select></label>
+  <label>Date field <select name="time_field">{% for field in ['first_published', 'content_changed', 'source_posted'] %}<option value="{{ field }}" {% if filters.get('time_field', 'first_published') == field %}selected{% endif %}>{{ field.replace('_', ' ') }}</option>{% endfor %}</select></label>
+  <label>Since (UTC, inclusive) <input name="since" placeholder="YYYY-MM-DD" value="{{ filters.get('since', '') }}"></label>
+  <label>Until (UTC, exclusive) <input name="until" placeholder="YYYY-MM-DD" value="{{ filters.get('until', '') }}"></label>
+  <label>Page size <input type="number" name="page_size" min="1" max="100" value="{{ page_size }}"></label>
+  <button type="submit">Search</button>
+</form>
+{% if searched %}
+{% for notice in result.notices %}<p class="notice">{{ notice }}</p>{% endfor %}
+{% if result.availability != 'available' %}<p>Search {{ result.availability.replace('_', ' ') }}.</p>
+{% else %}
+{% if result.estimated_total is not none %}<p>Estimated matches: {{ result.estimated_total }} · ordered by relevance</p>{% endif %}
+{% for hit in result.hits %}
+<article class="record">
+  <h2><a href="{{ links[hit.record_id] }}">{{ hit.title or (hit.kind|capitalize ~ ' ' ~ hit.record_id) }}</a></h2>
+  <p>{{ hit.entity }} · {{ hit.target }} · {{ hit.kind }}</p>
+  <p>{{ hit.excerpt }}</p>
+</article>
+{% else %}<p>No current matches on this page. Index coverage may be incomplete.</p>{% endfor %}
+{% if following %}<a href="{{ following }}">Next results</a>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

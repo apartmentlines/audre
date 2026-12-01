@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import gettempdir
 from threading import Event as Cancellation
 from typing import BinaryIO
 
@@ -119,6 +120,22 @@ class Ownership:
             lease.release()
 
     @contextmanager
+    def search(self, namespace: str, timeout: float = 2) -> Iterator[None]:
+        """Serialize index writers independently of short publication transactions."""
+        if self.database.engine.dialect.name == "sqlite":
+            key = hashlib.sha256(namespace.encode()).hexdigest()
+            owner = hashlib.sha256(str(Path.home()).encode()).hexdigest()[:16]
+            lease = FileLease(Path(gettempdir()) / f"audre-search-{owner}" / f"{key}.lock")
+            lease.acquire(timeout)
+            try:
+                yield
+            finally:
+                lease.release()
+        else:
+            with self._server_entities([f"__search__:{namespace}"], timeout, None, ordered=False):
+                yield
+
+    @contextmanager
     def publication(
         self, entities: Sequence[str], timeout: float = 30, cancellation: Cancellation | None = None
     ) -> Iterator[None]:
@@ -145,7 +162,12 @@ class Ownership:
 
     @contextmanager
     def _server_entities(
-        self, names: list[str], timeout: float, cancellation: Cancellation | None
+        self,
+        names: list[str],
+        timeout: float,
+        cancellation: Cancellation | None,
+        *,
+        ordered: bool = True,
     ) -> Iterator[None]:
         """Isolate PostgreSQL/MariaDB advisory SQL pending production-dialect verification."""
         dialect = self.database.engine.dialect.name
@@ -155,7 +177,7 @@ class Ownership:
         deadline = time.monotonic() + timeout
         with self.database.engine.connect() as connection:
             try:
-                for name in ["__publication_order__", *names]:
+                for name in (["__publication_order__", *names] if ordered else names):
                     digest = hashlib.sha256(f"audre:entity:{name}".encode()).digest()
                     key: int | str = (
                         int.from_bytes(digest[:8], signed=True)

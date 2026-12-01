@@ -48,3 +48,7 @@ port = 8001
 page_size = 50
 max_context_records = 2000
 max_response_bytes = 4000000
+[meilisearch]
+enabled = false
+http_address = "http://localhost:7700"
+master_key = "" # Add the key if authentication is required; MEILI_MASTER_KEY overrides this.

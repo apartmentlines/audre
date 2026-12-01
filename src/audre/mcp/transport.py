@@ -162,6 +162,8 @@ class ObservationTransport:
             tools.evidence,
         ):
             self.server.add_tool(operation, annotations=annotations)
+        if tools.search_service.backend.enabled:
+            self.server.add_tool(tools.search, annotations=annotations)
 
     def application(self) -> Starlette:
         """Return a stateless HTTP app whose lifespan owns the SDK session manager."""

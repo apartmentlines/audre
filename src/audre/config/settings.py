@@ -6,7 +6,8 @@ from pathlib import Path
 import platform
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
+from urllib.parse import urlsplit
 
 from audre.domain.contracts import Contract, ModelSelection
 from audre.domain.errors import ConfigurationError
@@ -87,6 +88,39 @@ class WebSettings(Contract):
     max_response_bytes: int = Field(default=4_000_000, ge=65536, le=32_000_000)
 
 
+class MeilisearchSettings(Contract):
+    """Opt into a rebuildable search index without exposing its credential."""
+
+    enabled: bool = False
+    http_address: str = "http://localhost:7700"
+    master_key: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)
+
+    @field_validator("http_address")
+    @classmethod
+    def address(cls, value: str) -> str:
+        """Normalize local addresses and reject embedded credentials or URL parameters."""
+        value = value.strip()
+        if "://" not in value:
+            value = f"http://{value}"
+        try:
+            parts = urlsplit(value)
+            valid = (
+                parts.scheme in {"http", "https"}
+                and parts.hostname
+                and not parts.username
+                and not parts.password
+                and not parts.query
+                and not parts.fragment
+                and parts.path in {"", "/"}
+            )
+            parts.port
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("Use an HTTP(S) server address without credentials or a path")
+        return value.rstrip("/")
+
+
 class ProviderSettings(Contract):
     """Non-secret transport settings; credentials use fixed environment names."""
 
@@ -124,6 +158,7 @@ class ApplicationSettings(Contract):
     diagnostics: DiagnosticsSettings = Field(default_factory=DiagnosticsSettings)
     mcp: MCPSettings = Field(default_factory=MCPSettings)
     web: WebSettings = Field(default_factory=WebSettings)
+    meilisearch: MeilisearchSettings = Field(default_factory=MeilisearchSettings)
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
     rate_limits: RateLimitSettings = Field(default_factory=RateLimitSettings)

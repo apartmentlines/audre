@@ -110,3 +110,5 @@ audre
 
 Use the [user manual](docs/README.md) for configuration, scheduling, browsing,
 MCP access, and advanced plans.
+
+For development, see [running tests](docs/testing.md), including opt-in live tests.

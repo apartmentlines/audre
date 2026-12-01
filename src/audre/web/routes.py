@@ -13,6 +13,7 @@ from audre.web.parameters import WebParameters
 from audre.web.viewmodels import CardBuilder, CardLayout
 from audre.web.charts import Charts
 from audre.web.targets import TargetRoutes
+from audre.web.search import SearchRoutes
 
 if TYPE_CHECKING:
     from audre.web.app import WebApplication
@@ -26,6 +27,7 @@ class WebRoutes:
         self.browse = application.browse
         self.cards = CardBuilder(application.presentation)
         self.targets = TargetRoutes(application)
+        self.search = SearchRoutes(application)
         app = application.app
         app.add_url_rule("/", "index", self.index)
         app.add_url_rule("/entities/<entity>", "entity", self.entity)

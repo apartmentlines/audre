@@ -201,6 +201,31 @@ class RecordRow(Base):
     last_publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
 
 
+class SearchIndexRow(Base):
+    """Persist installation identity and an unfinished remote mutation independently of records."""
+
+    __tablename__ = "search_index"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    uid: Mapped[str] = mapped_column(String(64), unique=True)
+    endpoint: Mapped[str | None] = mapped_column(Text)
+    task_id: Mapped[int | None] = mapped_column(Integer)
+    task_stamp: Mapped[str | None] = mapped_column(String(100))
+    action: Mapped[str | None] = mapped_column(String(20))
+    submitted: Mapped[JsonObject] = mapped_column(JSON, default=dict)
+
+
+class SearchRecordRow(Base):
+    """Retain desired state and deletion tombstones even after source records are removed."""
+
+    __tablename__ = "search_records"
+    record_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    entity: Mapped[str] = mapped_column(String(100), index=True)
+    desired: Mapped[str | None] = mapped_column(String(64))
+    confirmed: Mapped[str | None] = mapped_column(String(64))
+    projection_version: Mapped[int] = mapped_column(Integer)
+    failure: Mapped[str | None] = mapped_column(String(200))
+
+
 class RecordObservationRow(Base):
     """Permanent collection provenance, including recollection by other profiles."""
 

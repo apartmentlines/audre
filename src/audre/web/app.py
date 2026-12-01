@@ -20,6 +20,7 @@ from audre.presentation.service import PresentationService
 from audre.storage.browse import BrowseQueries
 from audre.storage.database import Database
 from audre.web.address import WebAddress
+from audre.search.service import SearchService
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,10 @@ class WebApplication:
         entities: Mapping[str, Entity],
         settings: WebSettings | None = None,
         registry: PresentationRegistry | None = None,
+        search: SearchService | None = None,
     ) -> None:
         self.settings = (settings or WebSettings()).model_copy(deep=True)
+        self.search = search
         self.address = WebAddress.resolve(self.settings)
         self.entities = {name: entity.model_copy(deep=True) for name, entity in entities.items()}
         self.registry = registry if registry is not None else PresentationRegistry.builtins()
@@ -56,6 +59,9 @@ class WebApplication:
         self.app = Flask(__name__)
         self.app.config.update(DEBUG=False, TESTING=False, MAX_CONTENT_LENGTH=65536)
         self.app.extensions["audre"] = self
+        self.app.context_processor(
+            lambda: {"search_enabled": bool(self.search and self.search.backend.enabled)}
+        )
         self.app.before_request(self.request_boundary)
         self.app.after_request(self.response_boundary)
         self.app.register_error_handler(BrowseError, self.browse_error)
@@ -145,6 +151,8 @@ def create_app(
     entities: Mapping[str, Entity],
     settings: WebSettings | None = None,
     registry: PresentationRegistry | None = None,
+    *,
+    search: SearchService | None = None,
 ) -> Flask:
     """Create an injectable local reader without starting a listener or collection services."""
-    return WebApplication(database, entities, settings, registry).app
+    return WebApplication(database, entities, settings, registry, search).app

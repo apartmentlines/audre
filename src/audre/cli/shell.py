@@ -29,6 +29,9 @@ from audre.cli.run_events import RunEventView
 from audre.cli.record_arguments import RecordArguments
 from audre.cli.data_arguments import DataArguments
 from audre.cli.data_output import DataOutput
+from audre.cli.search_arguments import SearchArguments
+from audre.search.service import SearchService
+from audre.search.backend import SearchUnavailable
 from audre.cli.target_completion import TargetCompleter
 from audre.cli.parsers import (
     profile_parser,
@@ -304,7 +307,12 @@ class AudreShell(Cmd):
         credentials = CredentialResolver().resolve(
             setup.paths.config_dir, options.env_file, cwd=self.resolver.cwd
         )
-        self.redactor = SecretRedactor(credentials.redaction_values())
+        self.redactor = SecretRedactor(
+            (
+                *credentials.redaction_values(),
+                setup.settings.meilisearch.master_key.get_secret_value(),
+            )
+        )
         LoggingSetup.configure(options.debug, self.redactor)
         result = Initializer(self.resolver).initialize(options.directories)
         self.present("success", result.model_dump(mode="json"))
@@ -323,7 +331,12 @@ class AudreShell(Cmd):
         credentials = CredentialResolver().resolve(
             setup.paths.config_dir, options.env_file, cwd=self.resolver.cwd
         )
-        self.redactor = SecretRedactor(credentials.redaction_values())
+        self.redactor = SecretRedactor(
+            (
+                *credentials.redaction_values(),
+                setup.settings.meilisearch.master_key.get_secret_value(),
+            )
+        )
         LoggingSetup.configure(options.debug, self.redactor)
         database = Database(setup.paths.database_url(setup.settings))
         try:
@@ -365,7 +378,12 @@ class AudreShell(Cmd):
         credentials = CredentialResolver().resolve(
             setup.paths.config_dir, options.env_file, cwd=self.resolver.cwd
         )
-        self.redactor = SecretRedactor(credentials.redaction_values())
+        self.redactor = SecretRedactor(
+            (
+                *credentials.redaction_values(),
+                setup.settings.meilisearch.master_key.get_secret_value(),
+            )
+        )
         LoggingSetup.configure(options.debug, self.redactor)
         database = Database(setup.paths.database_url(setup.settings))
         try:
@@ -454,8 +472,10 @@ class AudreShell(Cmd):
     @with_argparser(mcp_parser)
     def do_mcp(self, args: argparse.Namespace) -> None:
         """Serve read-only MCP in the foreground without selecting or running any profile."""
-        with self.configured(args) as (_, setup, _, writer):
-            service = MCPService(setup, writer.database, no_auth=args.no_auth)
+        with self.configured(args) as (_, setup, credentials, writer):
+            service = MCPService(
+                setup, writer.database, no_auth=args.no_auth, credentials=credentials
+            )
             mode = (
                 "LOCAL DEVELOPMENT — authentication disabled" if args.no_auth else "OAuth required"
             )
@@ -474,8 +494,8 @@ class AudreShell(Cmd):
     @with_argparser(web_parser)
     def do_web(self, args: argparse.Namespace) -> None:
         """Serve the local read-only web interface independently of profiles and collectors."""
-        with self.configured(args) as (_, setup, _, writer):
-            service = WebService(setup, writer.database)
+        with self.configured(args) as (_, setup, credentials, writer):
+            service = WebService(setup, writer.database, credentials=credentials)
 
             def starting() -> None:
                 """Publish the actual local connection URL only after the socket binds."""
@@ -574,7 +594,7 @@ class AudreShell(Cmd):
     @with_argparser(DataArguments.parser)
     def do_data(self, args: argparse.Namespace) -> None:
         """Inspect stored scopes or clear them after a preview and explicit confirmation."""
-        with self.configured(args) as (options, _, _, writer):
+        with self.configured(args) as (options, setup, credentials, writer):
             service = DataService(writer.database)
             if args.operation == "list":
                 self.present("success", {"data_entities": [dict(item) for item in service.list()]})
@@ -609,6 +629,7 @@ class AudreShell(Cmd):
                 self.command_status = 130
                 self.present("cancelled", {"message": "Deletion declined"})
             else:
+                SearchService(setup, writer.database, credentials).writer.after_publication()
                 self.present(
                     "success",
                     {
@@ -616,6 +637,40 @@ class AudreShell(Cmd):
                         "cleared_data": removed.model_dump(mode="json"),
                     },
                 )
+
+    @with_argparser(SearchArguments.parser)
+    def do_search(self, args: argparse.Namespace) -> None:
+        """Maintain the optional search index through the same grammar in CLI and REPL."""
+        data: JsonObject
+        with self.configured(args) as (options, setup, credentials, writer):
+            service = SearchService(setup, writer.database, credentials)
+            if args.operation == "clear" and not args.yes:
+                if options.non_interactive or not self.stdin.isatty():
+                    raise ConfigurationError(
+                        "Search clearing requires --yes without an interactive terminal"
+                    )
+                if self.read_input(
+                    "Clear this installation's search index? [y/N] ", history=[]
+                ).strip().lower() not in {"y", "yes"}:
+                    self.command_status = 130
+                    self.present("cancelled", {"message": "Index clearing declined"})
+                    return
+            try:
+                if args.operation == "status":
+                    data = service.status()
+                    self.command_status = 0 if data["availability"] == "available" else 1
+                elif args.operation == "sync":
+                    data = service.writer.sync()
+                    self.command_status = 1 if data["remaining"] else 0
+                else:
+                    data = service.writer.clear()
+            except SearchUnavailable as exc:
+                self.command_status = 1
+                data = {"message": str(exc)}
+            if self.machine_output:
+                self.present("success" if self.command_status == 0 else "unavailable", data)
+            else:
+                self.poutput(json.dumps(data, ensure_ascii=False, indent=2), apply_style=False)
 
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:

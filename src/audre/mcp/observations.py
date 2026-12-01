@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from uuid import UUID
+from asyncio import to_thread
 from collections.abc import Callable
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -12,6 +13,9 @@ from audre.analytics.observations import AnalyticsObservations, AnalyticsQuery
 from audre.analytics.results import AnalyticsDashboard
 
 from audre.config.paths import Setup
+from audre.config.credentials import Credentials
+from audre.search.service import SearchService
+from audre.search.contracts import SearchQuery, SearchResult
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.diagnostics.status import StatusObservations
 from audre.diagnostics.evidence import EvidenceObservations
@@ -40,7 +44,16 @@ from audre.users.service import AuthorizationDenied, Principal, UserService
 class ObservationTools:
     """Choose an explicit local boundary or freshly authorized remote queries."""
 
-    def __init__(self, setup: Setup, database: Database, *, no_auth: bool) -> None:
+    def __init__(
+        self,
+        setup: Setup,
+        database: Database,
+        *,
+        no_auth: bool,
+        credentials: Credentials | None = None,
+    ) -> None:
+        self.search_service = SearchService(setup, database, credentials)
+        self.search_service.backend.available()
         self.authorized = (
             None
             if no_auth
@@ -75,6 +88,18 @@ class ObservationTools:
         if self.authorized is not None:
             return self.invoke(self.authorized.records, self.principal(), query)
         return self.invoke(self.local_records.query, query)
+
+    async def search(self, query: SearchQuery) -> SearchResult:
+        """Search current published content by relevance. Filters combine with AND, arrays with OR. Totals are estimates and offset pages can change during indexing. Use new_in_context for complete available parent chains, marked is_match=false; bounds fail explicitly. Outdated hits are omitted. Unavailable search and incomplete coverage do not mean no source activity. This tool never indexes or collects."""
+        if self.authorized is not None:
+            return await to_thread(
+                self.invoke,
+                self.authorized.search,
+                self.principal(),
+                query,
+                self.search_service.reader,
+            )
+        return await to_thread(self.invoke, self.search_service.reader.query, query)
 
     def entities(self, query: EntityQuery) -> EntityResult:
         """Discover permitted entity names and current record counts, including configured empty entities. Select an exact entity for inspection; include_summary adds all-time collection counts and freshness. Follow next_cursor for inventory. Use schemas for field definitions and targets for community discovery; no configuration contents are exposed."""

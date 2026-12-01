@@ -8,8 +8,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from random import Random
 import subprocess
+import os
+from typing import NoReturn
 
 import pytest
+from meilisearch._httprequests import HttpRequests
 from sqlalchemy import URL
 
 from audre.storage.database import Database
@@ -29,6 +32,18 @@ class ControlledClock:
     def advance(self, seconds: float) -> None:
         """Advance the instant by the requested number of seconds."""
         self.instant += timedelta(seconds=seconds)
+
+
+@pytest.fixture(autouse=True)
+def isolated_search_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Permit real search transport only in explicitly opted-in live tests."""
+    if request.node.get_closest_marker("live") and os.environ.get("AUDRE_TEST_MEILI") == "1":
+        return
+
+    def reject_request(*args: object, **kwargs: object) -> NoReturn:
+        pytest.fail("Mock/stub Meilisearch in tests; live search requires explicit opt-in")
+
+    monkeypatch.setattr(HttpRequests, "send_request", reject_request)
 
 
 @pytest.fixture(autouse=True)

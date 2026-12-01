@@ -13,12 +13,14 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | Inspect a run's published records from the command line | [Inspect published records](collection.md#inspect-published-records) |
 | Inspect entity counts and target metadata, or clear collected data | [Manage stored entity data](collection.md#manage-stored-entity-data) |
 | Read discussions, filter results, or interpret analytics | [Browse results](web.md) |
+| Search collected content or repair index coverage | [Set up and use search](search.md) |
 | Browse targets and membership history | [Inspect targets](web.md#inspect-targets) |
 | Connect an MCP client and manage its access | [Connect clients](mcp.md) |
 | Diagnose a failure, follow logs, or export evidence | [Troubleshoot AUDRE](diagnostics.md) |
 | Customize a workflow | [Configure advanced plans](pipelines.md) |
 | Use an AI step | [Configure models](models.md) |
 | Have an agent operate or repair AUDRE | [Use the agent skills](runs.md#use-an-agent) |
+| Select and run tests, including opt-in live tests | [Run tests](testing.md) |
 
 Commands in these guides use the default installation. For a custom installation,
 append `--config-dir /path/to/config`. In the interactive shell (`audre`), omit

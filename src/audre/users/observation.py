@@ -31,6 +31,8 @@ from audre.storage.collection_observations import CollectionObservations
 from audre.storage.schemas import SchemaQueries
 from audre.storage.target_observations import TargetObservations
 from audre.users.service import AuthorizationDenied, Principal, UserService
+from audre.search.contracts import SearchQuery, SearchResult
+from audre.search.reader import SearchReader
 
 
 class AuthorizedObservation:
@@ -73,6 +75,17 @@ class AuthorizedObservation:
                 + ([request.thread.entity] if request.thread else []),
             ),
             principal=f"{principal.user_id}:{principal.credential_version}",
+        )
+
+    def search(
+        self, principal: Principal, request: SearchQuery, reader: SearchReader
+    ) -> SearchResult:
+        """Apply current grants before relevance counts and reject revocation during backend I/O."""
+        allowed = self._scope(
+            principal, request.entities + [target.entity for target in request.targets]
+        )
+        return reader.query(
+            request, allowed_entities=allowed, reauthorize=lambda: self.users.permissions(principal)
         )
 
     def targets(self, principal: Principal, request: TargetQuery) -> TargetResult:

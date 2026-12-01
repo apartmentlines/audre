@@ -205,6 +205,7 @@ AUDRE rejects unknown settings. These guides own the detailed options:
 - [Retries](runs.md#retries-and-rate-limits): `[execution]`.
 - [Logging and retention](diagnostics.md#configure-recording-and-retention): `[diagnostics]`.
 - [Local reader](web.md#configure-the-reader): `[web]`.
+- [Optional indexed search](search.md): `[meilisearch]` and `MEILI_MASTER_KEY`.
 - [MCP listener and access](mcp.md): `[mcp]`.
 - [Models](models.md): `[models]` and provider settings.
 - [Custom plans and entities](pipelines.md): workflow configuration.

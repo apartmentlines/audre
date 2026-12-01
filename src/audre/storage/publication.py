@@ -32,6 +32,7 @@ from audre.storage.database import Database
 from audre.storage.locks import Ownership
 from audre.storage.tracking import CollectionTracking
 from audre.storage.targets import TargetPublisher
+from audre.search.state import SearchState
 from audre.storage.tables import (
     PublicationRow,
     RecordObservationRow,
@@ -218,6 +219,7 @@ class Publisher:
                 publication.updated = result.updated
                 publication.unchanged = result.unchanged
                 publication.skipped = result.skipped
+                SearchState.entities(session, sorted(definitions))
                 self._check_cancelled(cancellation)
         self.event(
             context,

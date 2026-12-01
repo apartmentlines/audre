@@ -147,6 +147,9 @@ class RunService:
         )
         self.audit = AuditLifecycle(writer)
         self.worker_factory = worker_factory
+        from audre.search.service import SearchService
+
+        self.search = SearchService(setup, self.database, credentials)
 
     def validate(self, profile: str, overrides: RunOverrides | None = None) -> PreparedProfile:
         """Validate only selected operations without browsers or collection writes."""
@@ -164,6 +167,7 @@ class RunService:
     ) -> RunResult:
         """Decline profile overlap immediately and keep every plan's commit independent."""
         path = self.configuration.path("profiles", profile).resolve()
+        self.search.backend.available()
         with Ownership(self.database).profile(path):
             prepared = self.validate(profile, overrides)
             CrashRecovery(self.writer).reconcile(str(path), socket.gethostname(), datetime.now(UTC))
@@ -411,6 +415,8 @@ class AttemptExecutor:
                 "skipped": publication.skipped,
             },
         )
+        if not self.control.cancellation.is_set():
+            self.service.search.writer.after_publication()
         return AttemptResult(
             attempt=self.attempt, publication=publication, message="Execution completed"
         )
@@ -797,6 +803,8 @@ class AttemptExecutor:
                         "reporting_failure": type(exception).__name__,
                     },
                 )
+                if not self.control.cancellation.is_set():
+                    self.service.search.writer.after_publication()
                 return AttemptResult(
                     attempt=self.attempt,
                     publication=committed,

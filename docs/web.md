@@ -16,6 +16,9 @@ For authenticated remote access, use [MCP](mcp.md).
 
 ## Find discussions
 
+For relevance-ranked content queries and links to exact matching records, use
+[optional indexed search](search.md).
+
 Choose an entity tab and, optionally, a target. “Find a target” searches the target
 choices; “More target choices” continues the list.
 

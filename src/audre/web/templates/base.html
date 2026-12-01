@@ -8,7 +8,7 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <header class="masthead"><a class="brand" href="/">audre<span class="brand-dot">.</span></a><nav class="view-tabs" aria-label="Main navigation"><a href="{{ url_for('index') }}">Browse</a><a href="{{ url_for('analytics') }}" {% if is_analytics %}aria-current="page"{% endif %}>Analytics</a>{% if entity %}<a href="{{ url_for('targets', entity=entity) }}" {% if is_targets %}aria-current="page"{% endif %}>Targets</a>{% endif %}</nav><span class="eyebrow">Collected data · Local reader</span></header>
+  <header class="masthead"><a class="brand" href="/">audre<span class="brand-dot">.</span></a><nav class="view-tabs" aria-label="Main navigation"><a href="{{ url_for('index') }}">Browse</a><a href="{{ url_for('analytics') }}" {% if is_analytics %}aria-current="page"{% endif %}>Analytics</a>{% if entity %}<a href="{{ url_for('targets', entity=entity) }}" {% if is_targets %}aria-current="page"{% endif %}>Targets</a>{% endif %}{% if search_enabled %}<a href="{{ url_for('search') }}">Search</a>{% endif %}</nav><span class="eyebrow">Collected data · Local reader</span></header>
   <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
   <footer>Showing collected evidence. Source activity may be incomplete.</footer>
 </body>

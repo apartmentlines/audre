@@ -17,6 +17,8 @@ import uvicorn
 
 from audre.config.entities import EntityLoader
 from audre.config.paths import Setup
+from audre.config.credentials import Credentials
+from audre.search.service import SearchService
 from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
 from audre.web.address import WebAddress
@@ -26,7 +28,9 @@ from audre.web.app import create_app
 class WebService:
     """Start a validated reader without initializing databases or collection resources."""
 
-    def __init__(self, setup: Setup, database: Database) -> None:
+    def __init__(
+        self, setup: Setup, database: Database, *, credentials: Credentials | None = None
+    ) -> None:
         self.setup = setup
         self.database = database
         self.address = WebAddress.resolve(setup.settings.web)
@@ -38,7 +42,9 @@ class WebService:
             path.stem: loader.load(path.stem)
             for path in sorted((setup.paths.config_dir / "entities").glob("*.toml"))
         }
-        self.app = create_app(database, entities, setup.settings.web)
+        search = SearchService(setup, database, credentials)
+        search.backend.available()
+        self.app = create_app(database, entities, setup.settings.web, search=search)
 
     def validate_database(self) -> None:
         """Require a real initialized database at packaged migration head without creating it."""

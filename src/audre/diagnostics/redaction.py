@@ -16,11 +16,11 @@ class SecretRedactor:
     replacement = "[REDACTED]"
     sensitive_key = re.compile(
         r"password|passwd|secret|cookie|authorization|api[-_]?key|access[-_]?token|"
-        r"refresh[-_]?token|id[-_]?token|credentials|^token$",
+        r"refresh[-_]?token|id[-_]?token|credentials|master[-_]?key|^token$",
         re.IGNORECASE,
     )
     assignment = re.compile(
-        r"""(?i)((?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|token)"""
+        r"""(?i)((?:password|passwd|secret|master[_-]?key|api[_-]?key|access[_-]?token|refresh[_-]?token|token)"""
         r"""["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&}\]]+)"""
     )
     authorization = re.compile(r"(?i)\b(?:Bearer|Basic)\s+[^\s\"'<>]+")

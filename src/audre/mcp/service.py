@@ -11,6 +11,7 @@ from starlette.types import ASGIApp
 import uvicorn
 
 from audre.config.paths import Setup
+from audre.config.credentials import Credentials
 from audre.mcp.address import ServiceAddress
 from audre.mcp.oauth import OAuthApplication, OAuthVerifier
 from audre.mcp.observations import ObservationTools
@@ -22,9 +23,17 @@ from audre.users.service import UserService
 class MCPService:
     """Serve independently of profiles, browser sessions, or model providers."""
 
-    def __init__(self, setup: Setup, database: Database, *, no_auth: bool = False) -> None:
+    def __init__(
+        self,
+        setup: Setup,
+        database: Database,
+        *,
+        no_auth: bool = False,
+        credentials: Credentials | None = None,
+    ) -> None:
         self.setup = setup
         self.database = database
+        self.credentials = credentials
         self.address = ServiceAddress.resolve(setup.settings.mcp, no_auth=no_auth)
 
     def application(self) -> Starlette:
@@ -38,7 +47,12 @@ class MCPService:
         )
         transport = ObservationTransport(
             self.address,
-            ObservationTools(self.setup, self.database, no_auth=self.address.no_auth),
+            ObservationTools(
+                self.setup,
+                self.database,
+                no_auth=self.address.no_auth,
+                credentials=self.credentials,
+            ),
             verifier=OAuthVerifier(oauth.store) if oauth else None,
         )
         app = transport.application()

@@ -23,6 +23,7 @@ import pytest
 from playwright.sync_api import Page, Route, sync_playwright
 from sqlalchemy import func, select
 from starlette.applications import Starlette
+from starlette.testclient import TestClient
 import uvicorn
 
 from audre.config.entities import EntityLoader
@@ -37,7 +38,7 @@ from audre.domain.contracts import AttemptId, CollectedRecord, Event as Diagnost
 from audre.domain.errors import ConfigurationError
 from audre.mcp.address import ServiceAddress
 from audre.mcp.observations import ObservationTools
-from audre.mcp.transport import ObservationTransport
+from audre.mcp.transport import ObservationTransport, RequestBoundary
 from audre.mcp.service import MCPService
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
@@ -51,6 +52,53 @@ from audre.storage.tables import (
 )
 from audre.mcp.oauth_store import OAuthStore
 from audre.users.service import UserService
+
+
+@pytest.mark.parametrize("host, status", [("audre.example", 404), ("other.example", 403)])
+@pytest.mark.parametrize(
+    "path, logged_path",
+    [
+        ("/.well-known/openid-configuration", "/.well-known/openid-configuration"),
+        ("/caf%C3%A9/%0A%0D%1B%7F%E2%80%AE", "/café/\\n\\r\\x1b\\x7f\\u202e"),
+        ("/" + "a" * 3000, "/" + "a" * 2033 + "...[truncated]"),
+        ("/" + "%0A" * 1500, "/" + "\\n" * 1016 + "\\...[truncated]"),
+    ],
+)
+def test_request_logs_identify_paths_without_request_secrets(
+    caplog: pytest.LogCaptureFixture, host: str, status: int, path: str, logged_path: str
+) -> None:
+    """Expose unknown and rejected paths while bounding logs and excluding request credentials."""
+    address = ServiceAddress.resolve(
+        MCPSettings(public_base_url="https://audre.example"), no_auth=False
+    )
+    app = Starlette()
+    app.add_middleware(RequestBoundary, address=address)
+    with TestClient(app, base_url="https://audre.example") as client:
+        response = client.post(
+            path + "?code=private-code&state=private-state",
+            headers={
+                "Host": host,
+                "Authorization": "Bearer private-token",
+                "Cookie": "session=private-cookie",
+            },
+            content="private-body",
+        )
+    assert response.status_code == status
+    messages = [
+        record.getMessage() for record in caplog.records if record.name == "audre.mcp.transport"
+    ]
+    assert len(messages) == 1
+    assert f"MCP HTTP POST {logged_path} -> {status}" in messages[0]
+    assert messages[0].isprintable()
+    assert len(messages[0]) < 2200
+    for secret in (
+        "private-code",
+        "private-state",
+        "private-token",
+        "private-cookie",
+        "private-body",
+    ):
+        assert secret not in messages[0]
 
 
 class HTTPServer:

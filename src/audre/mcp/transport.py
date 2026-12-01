@@ -24,31 +24,32 @@ from audre.mcp.observations import ObservationTools
 class RequestBoundary:
     """Reject untrusted authorities and origins before any OAuth or MCP operation."""
 
+    MAX_LOG_PATH_LENGTH = 2048
+
     def __init__(self, app: ASGIApp, *, address: ServiceAddress) -> None:
         self.app = app
         self.address = address
 
+    @classmethod
+    def log_path(cls, path: str) -> str:
+        """Escape nonprinting characters and bound the logged path, including its marker."""
+        escaped = "".join(
+            character if character.isprintable() and character != "\\" else ascii(character)[1:-1]
+            for character in path[: cls.MAX_LOG_PATH_LENGTH]
+        )
+        if len(path) > cls.MAX_LOG_PATH_LENGTH or len(escaped) > cls.MAX_LOG_PATH_LENGTH:
+            marker = "...[truncated]"
+            return escaped[: cls.MAX_LOG_PATH_LENGTH - len(marker)] + marker
+        return escaped
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Check authority and log fixed route labels without request secrets or bodies."""
+        """Check authority and log paths without query strings, headers, or bodies."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         logger = logging.getLogger(__name__)
         path = scope.get("path", "")
-        route = (
-            path
-            if path
-            in {
-                "/authorize",
-                "/register",
-                "/token",
-                "/mcp",
-                "/static/oauth.css",
-                "/.well-known/oauth-authorization-server",
-                "/.well-known/oauth-protected-resource/mcp",
-            }
-            else "<unmatched>"
-        )
+        route = self.log_path(path)
         method = scope.get("method", "")
         method = method if method in {"GET", "POST", "HEAD", "OPTIONS", "DELETE"} else "OTHER"
         headers = Headers(scope=scope)

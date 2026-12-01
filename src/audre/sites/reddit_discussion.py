@@ -58,6 +58,9 @@ class RedditDiscussion:
         self.deadline = deadline
         self.data = RedditData(target)
         self.continuation_urls: set[str] = set()
+        self.context_urls: set[str] = set()
+        self.read_urls: set[str] = set()
+        self.discarded_comments: dict[str, str | None] = {}
         self.dom = DiscussionDOM(
             browser,
             "[...document.querySelectorAll('shreddit-post, shreddit-comment-tree')]",
@@ -152,9 +155,13 @@ class RedditDiscussion:
             and not state.busy
         )
         inclusive = mode.get("inclusive") is True or focused or empty
-        continuations = [*state.continuations, *self.missing_parent_urls()]
+        if inclusive:
+            self.read_urls.add(self.canonical_url(self.browser.url))
+        parents = self.missing_parent_urls()
+        continuations = [*state.continuations, *parents]
         if inclusive:
             self.continuation_urls.update(self.canonical_url(url) for url in continuations)
+            self.context_urls.update(parents)
         return DiscussionSnapshot(
             post_id=self.post_id,
             inclusive=inclusive,
@@ -169,14 +176,22 @@ class RedditDiscussion:
         )
 
     def focused_continuation(self, mode: JsonObject) -> bool:
-        """Verify a source-linked focused subtree reached from established inclusive traversal."""
+        """Verify a source-linked focused subtree or feed context against its established root."""
         location = urlsplit(self.browser.url)
         query = parse_qs(location.query)
         permalink = mode.get("permalink")
         focus = mode.get("focus")
         return (
-            query.get("force-legacy-sct") == ["1"]
-            and self.canonical_url(self.browser.url) in self.continuation_urls
+            (
+                (
+                    query.get("force-legacy-sct") == ["1"]
+                    and self.canonical_url(self.browser.url) in self.continuation_urls
+                )
+                or (
+                    self.canonical_url(self.browser.url) in self.context_urls
+                    and self.post_id in self.data.posts
+                )
+            )
             and mode.get("post") in {None, self.post_id}
             and mode.get("sort_available") is False
             and mode.get("focus_present") is True
@@ -203,7 +218,8 @@ class RedditDiscussion:
             canonical = self.canonical_url(comment.parent_url)
             if urlsplit(canonical).path.rstrip("/").rsplit("/", 1)[-1] != parent[3:]:
                 raise AudreError("Reddit parent permalink contradicts its source identity")
-            links[canonical] = None
+            if canonical not in self.read_urls:
+                links[canonical] = None
         return list(links)
 
     def expand(self, control: DiscussionControl) -> None:
@@ -212,7 +228,8 @@ class RedditDiscussion:
         self.browser.click(control.selector)
 
     def items(self) -> list[SourceItem]:
-        """Require complete observed ancestry before returning temporary source records."""
-        items = self.data.thread(self.post_id)
+        """Exclude unresolved branches after traversal, retaining their diagnostic identities."""
+        self.discarded_comments.clear()
+        items = self.data.thread(self.post_id, discarded=self.discarded_comments)
         observed = datetime.now(UTC)
         return [item.model_copy(update={"observed_at": observed}) for item in items]

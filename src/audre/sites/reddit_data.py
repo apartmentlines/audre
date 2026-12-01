@@ -215,14 +215,15 @@ class RedditData:
             posted_at=self.timestamp(post.posted),
         )
 
-    def thread(self, identifier: str) -> list[SourceItem]:
-        """Return explicit ancestry; complete traversal rejects any unresolved observed item."""
+    def thread(
+        self, identifier: str, *, discarded: dict[str, str | None] | None = None
+    ) -> list[SourceItem]:
+        """Return explicit ancestry, optionally reporting orphan branches after complete traversal."""
         post = self.posts[identifier]
         items = [self.post_item(identifier)]
         emitted: dict[str, SourceReference] = {}
-        self.validate_ancestry(
-            {key: item for key, item in self.comments.items() if item.post == identifier}
-        )
+        comments = {key: item for key, item in self.comments.items() if item.post == identifier}
+        self.validate_ancestry(comments)
         unavailable = {
             key: item
             for key, item in self.comments.items()
@@ -278,6 +279,16 @@ class RedditData:
                 items.append(item)
                 emitted[comment.id] = SourceReference(kind=kind, id=comment.id)
                 del pending[comment.id]
+        if discarded is not None:
+            for key, comment in list(pending.items()):
+                ancestor = comment
+                while ancestor.parent is not None and ancestor.parent in comments:
+                    ancestor = comments[ancestor.parent]
+                if ancestor.parent != identifier and not (
+                    ancestor.parent is None and ancestor.depth == 0
+                ):
+                    discarded[key] = ancestor.parent
+                    del pending[key]
         if pending:
             raise AudreError(
                 "Reddit discussion has unresolved ancestry or unreadable comment content"

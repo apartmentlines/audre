@@ -275,22 +275,73 @@ class RedditPermalinkFixture(RedditRetrievalFixture):
                 + "</shreddit-comment>"
             )
         elif "/comment/hidden/" in location.path:
-            body = self.discussion_comment("hidden", "old", "t1_a", "2026-11-27T13:00:00Z")
+            body = (
+                ""
+                if self.mode == "orphan-context"
+                else self.discussion_comment("hidden", "old", "t1_a", "2026-11-27T13:00:00Z")
+            )
         else:
             body = self.discussion_comment("a", "old", "t3_old", "2026-11-27T12:00:00Z")
             body += self.discussion_comment("c", "old", "t1_a", "2026-11-26T12:00:00Z")
+        focused = (
+            self.mode in {"focused-context", "orphan-context"} and "/comment/" in location.path
+        )
+        focus = location.path.rstrip("/").rsplit("/", 1)[-1]
+        tree = (
+            f'<shreddit-comment-tree thingid="t1_{focus}" permalink="/r/fixture/comments/old/title/">'
+            if focused and body
+            else '<shreddit-comments-sort-dropdown path="/svc/comments?sort=new"></shreddit-comments-sort-dropdown>'
+            '<shreddit-comment-tree post-id="t3_old">'
+        )
         route.fulfill(
             content_type="text/html",
             body=(
                 "<style>shreddit-post,shreddit-comment-tree,shreddit-comment{display:block}</style>"
                 '<shreddit-app user-logged-in="true">Account</shreddit-app>'
                 + self.post("old", "2026-11-01T12:00:00Z")
-                + '<shreddit-comments-sort-dropdown path="/svc/comments?sort=new"></shreddit-comments-sort-dropdown>'
-                + '<shreddit-comment-tree post-id="t3_old">'
+                + tree
                 + body
                 + "</shreddit-comment-tree>"
             ),
         )
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("mode", ["focused-context", "orphan-context"])
+def test_reddit_focused_feed_context_recovers_parent_or_warns_and_discards(
+    tmp_path: Path, mode: str
+) -> None:
+    """Follow source parent links before excluding an orphan from records and checkpoints."""
+    Initializer().initialize()
+    fixture = RedditPermalinkFixture()
+    fixture.mode = mode
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / mode, PacingPolicy("fast")) as browser:
+            browser._owned_page().context.route("**/*", fixture.route)
+            result = fixture.collector(browser).collect()
+    records = {record.payload["id"]: record for record in result.records}
+    assert "t1_a" in records and "t1_c" in records and "t1_d" in records
+    assert "/r/fixture/comments/old/comment/hidden/?sort=new" in fixture.visited
+    warnings = [
+        event for event in fixture.events if event.operation == "collection.individual.discarded"
+    ]
+    comments = next(item for item in result.completion.passes if item.pass_name == "comments")
+    assert isinstance(comments, FeedCompletion)
+    if mode == "focused-context":
+        assert records["t1_b"].source_parent_identity == records["t1_hidden"].source_identity
+        assert not warnings
+    else:
+        assert "t1_b" not in records and "t1_hidden" not in records
+        assert len(warnings) == 1 and warnings[0].severity == "warning"
+        assert warnings[0].details["source_id"] == "t1_b"
+        assert warnings[0].details["parent_id"] == "t1_hidden"
+        assert warnings[0].details["reason"] == "unresolved_parent"
+        assert comments.newest_timestamp == datetime(2026, 11, 27, 12, tzinfo=UTC)
+        assert len(result.completion.exclusions) == 1
+        assert result.completion.exclusions[0].reason == "unresolved_parent"
+        assert result.completion.exclusions[0].source_identity not in {
+            item.source_identity for item in comments.observations
+        }
 
 
 @pytest.mark.browser

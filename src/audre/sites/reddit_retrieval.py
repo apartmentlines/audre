@@ -71,6 +71,7 @@ class RedditRetrieval:
         self.context_fetches = 0
         self.unavailable: dict[str, IndividualUnavailable] = {}
         self.comment_exclusions: dict[str, IndividualExclusion] = {}
+        self.comment_discards: dict[str, IndividualExclusion] = {}
         self.discussion_expansions = 0
         self.progress = CollectionProgress(context.emit, self.scope)
         self.active_pass = "preflight"
@@ -165,6 +166,7 @@ class RedditRetrieval:
             if seed is not None:
                 adapter.data = deepcopy(seed.data)
                 adapter.continuation_urls = set(seed.continuation_urls)
+                adapter.context_urls = {*seed.context_urls, adapter.canonical_url(url)}
             self.context_fetches += 1
             result = DiscussionTraversal(adapter, self.deadline, self.check).collect(url)
             return adapter, result
@@ -186,6 +188,8 @@ class RedditRetrieval:
         body = comment.body if comment.body is not None else source.body
         if body is None and source.unavailable is not None:
             return None
+        if comment.id in adapter.discarded_comments:
+            return None
         parent_id = source.parent or (post_id if source.depth == 0 else None)
         if parent_id is None:
             raise AudreError("Reddit comment permalink lacks its immediate parent")
@@ -206,7 +210,32 @@ class RedditRetrieval:
         )
 
     def record_comment_exclusions(self, adapter: RedditDiscussion) -> None:
-        """Qualify coverage for every explicitly unavailable body, including comments without children."""
+        """Report unavailable bodies and unresolved branches without publishing empty or orphan records."""
+        for identifier, missing in adapter.discarded_comments.items():
+            reference = SourceReference(kind="comment", id=identifier)
+            identity = self.accumulator.identity(reference)
+            if identity in self.comment_discards or reference.key in self.accumulator.items:
+                continue
+            comment = adapter.data.comments[identifier]
+            self.comment_discards[identity] = IndividualExclusion(
+                source_identity=identity, reason="unresolved_parent", verified_at=datetime.now(UTC)
+            )
+            self.event(
+                "collection.individual.discarded",
+                "Discarded comment because its parent could not be resolved",
+                {
+                    "source_id": identifier,
+                    "root_id": comment.post,
+                    "parent_id": comment.parent,
+                    "missing_ancestor_id": missing,
+                    "reason": "unresolved_parent",
+                },
+                warning=True,
+            )
+        for comment in adapter.data.comments.values():
+            reference = SourceReference(kind="comment", id=comment.id)
+            if reference.key in self.accumulator.items:
+                self.comment_discards.pop(self.accumulator.identity(reference), None)
         for comment in adapter.data.comments.values():
             if (
                 comment.post != adapter.post_id
@@ -225,6 +254,7 @@ class RedditRetrieval:
     ) -> None:
         """Record scoped source evidence for an inaccessible individual without inventing a record."""
         identity = self.accumulator.identity(SourceReference(kind="comment", id=identifier))
+        self.comment_discards.pop(identity, None)
         if identity in self.comment_exclusions:
             return
         proof = IndividualExclusion(
@@ -464,7 +494,8 @@ class RedditRetrieval:
             reference = SourceReference(kind=kind, id=entry.source_identity)
             item = self.accumulator.items.get(reference.key)
             if item is None:
-                if self.accumulator.identity(reference) in self.comment_exclusions:
+                identity = self.accumulator.identity(reference)
+                if identity in self.comment_exclusions or identity in self.comment_discards:
                     continue
                 raise AudreError("Feed observation lacks a collected record or verified exclusion")
             if item.posted_at is not None and item.posted_at > traversal.window.run_start:
@@ -548,6 +579,7 @@ class RedditRetrieval:
                 passes=[posts, comments],
                 exclusions=[
                     *self.comment_exclusions.values(),
+                    *self.comment_discards.values(),
                     *[
                         IndividualExclusion(
                             source_identity=self.accumulator.identity(

@@ -200,3 +200,40 @@ def test_complete_reddit_thread_requires_context_and_can_refine_unknown_parent()
     items = data.thread("t3_abc")
     assert len(items) == 3
     assert items[-1].parent is not None and items[-1].parent.id == "t1_parent"
+
+
+def test_reddit_orphan_discard_retains_resolved_siblings_and_reports_missing_ancestor() -> None:
+    """Discard unresolved branches explicitly without hiding cycles or unreadable source bodies."""
+    data = RedditData(RedditTarget("https://www.reddit.com/r/fixture/"))
+    data.consume(
+        {
+            "posts": [post()],
+            "comments": [
+                comment("good"),
+                comment("orphan", "t1_missing", 1),
+                comment("child", "t1_orphan", 2),
+                comment("unknown", None, 2),
+            ],
+            "continuations": [],
+        }
+    )
+    discarded: dict[str, str | None] = {}
+    items = data.thread("t3_abc", discarded=discarded)
+    assert [item.id for item in items] == ["t3_abc", "t1_good"]
+    assert discarded == {"t1_orphan": "t1_missing", "t1_child": "t1_missing", "t1_unknown": None}
+    data.consume({"posts": [], "comments": [comment("missing")], "continuations": []})
+    discarded = {}
+    assert {item.id for item in data.thread("t3_abc", discarded=discarded)} == {
+        "t3_abc",
+        "t1_good",
+        "t1_missing",
+        "t1_orphan",
+        "t1_child",
+    }
+    assert discarded == {"t1_unknown": None}
+    data.consume({"posts": [], "comments": [comment("bad") | {"body": None}], "continuations": []})
+    with pytest.raises(AudreError, match="unreadable"):
+        data.thread("t3_abc", discarded={})
+    data.consume({"posts": [], "comments": [comment("cycle", "t1_cycle", 1)], "continuations": []})
+    with pytest.raises(AudreError, match="cyclic"):
+        data.thread("t3_abc", discarded={})

@@ -152,10 +152,10 @@ type PassCompletion = FeedCompletion | ActivityCompletion
 
 
 class IndividualExclusion(Contract):
-    """Record a confirmed unavailable source item without fabricating its record."""
+    """Record an unavailable item or unresolved ancestry exclusion without fabricating a record."""
 
     source_identity: Nonempty
-    reason: Literal["deleted", "removed", "unavailable"]
+    reason: Literal["deleted", "removed", "unavailable", "unresolved_parent"]
     verified_at: AwareDatetime
 
 

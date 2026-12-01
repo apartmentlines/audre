@@ -148,6 +148,12 @@ Deleted or removed ancestors can leave labeled gaps in a conversation. AUDRE
 preserves known parent relationships and the reason for an unavailable parent;
 it does not invent missing text. A later collection can resolve the gap.
 
+For Reddit comments with unresolved ancestry, AUDRE follows available parent links
+before discarding the comment and any replies whose ancestry also remains
+unresolved. A warning identifies each discarded comment, its parent, and the
+missing ancestor when known. These comments are excluded from published records
+and do not advance the comments feed's timestamp.
+
 Coverage depends on what your logged-in account can access. Collection controls
 target the English website interface. Source changes during collection, hidden
 content, and Facebook's activity sample limit completeness. A successful run

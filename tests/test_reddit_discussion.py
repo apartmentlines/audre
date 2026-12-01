@@ -266,6 +266,27 @@ def test_reddit_focused_continuations_require_verified_source_links_and_parent_i
 
 
 @pytest.mark.browser
+def test_reddit_feed_linked_focused_context_without_legacy_query(tmp_path: Path) -> None:
+    """Verify a feed permalink's focused tree against the established root and explicit parents."""
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "feed-context", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", FocusedRedditFixture("success").route)
+            adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", TargetDeadline(60))
+            adapter.open(target.url + "comments/abc/")
+            adapter.read()
+            url = target.url + "comments/abc/comment/b/"
+            adapter.context_urls.add(adapter.canonical_url(url))
+            result = DiscussionTraversal(adapter, adapter.deadline, lambda: None).collect(url)
+            items = {item.id: item for item in result.items}
+            assert items["t1_b"].parent is not None
+            assert items["t1_b"].parent.id == "t1_a"
+            assert items["t1_c"].parent is not None
+            assert items["t1_c"].parent.id == "t1_b"
+            assert items["t1_d"].parent_unavailable_reason == "deleted"
+
+
+@pytest.mark.browser
 def test_complete_reddit_discussion_expands_text_replies_and_continuations(tmp_path: Path) -> None:
     """Read all accessible fixture content, including an 80-deep reply and a second page."""
     fixture = CompleteRedditFixture()

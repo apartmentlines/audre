@@ -26,6 +26,7 @@ class RedditFeedFixture:
         self.ranked = False
         self.redirect_comments = False
         self.empty = False
+        self.pagination = ""
 
     def route(self, route: Route) -> None:
         """Keep source continuations as ordinary scoped browser navigation."""
@@ -49,7 +50,7 @@ class RedditFeedFixture:
                     '<time datetime="2026-11-28T11:00:00+00:00">Source time</time></p>'
                     '<div class="md">Observed source comment</div></div></div>'
                 )
-            body += "</div>"
+            body += self.pagination + "</div>"
             if not location.query and not self.empty:
                 body += '<span class="next-button"><a href="https://www.reddit.com/r/fixture/comments/?count=25&amp;after=t1_first">next</a></span>'
             body += "</body>"
@@ -93,6 +94,62 @@ def test_reddit_layouts_preserve_rendered_paragraphs_and_code_consistently(tmp_p
                 modern
                 == "First paragraph\n\nSecond paragraph\nNext line\n\n  code\n    indentation"
             )
+
+
+@pytest.mark.browser
+def test_reddit_comments_terminal_pagination_requires_scoped_source_evidence(
+    tmp_path: Path,
+) -> None:
+    """Missing, malformed, unrelated or forward navigation cannot masquerade as a final page."""
+    fixture = RedditFeedFixture()
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    previous = (
+        '<div class="nav-buttons"><span class="nextprev">view more: '
+        '<span class="prev-button"><a href="/r/fixture/comments/?count=26&amp;before=t1_second" '
+        'rel="nofollow prev">‹ prev</a></span></span></div>'
+    )
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            feeds = RedditFeeds(browser, Reddit(), target, TargetDeadline(180))
+            first = feeds.open_comments()
+            assert not first.exhausted
+            cursor = first.next_urls[0]
+            for pagination, exhausted in (
+                (previous, True),
+                ("", False),
+                (previous.replace('class="nav-buttons"', 'class="unrelated"'), False),
+                (previous.replace('rel="nofollow prev"', 'rel="nofollow"'), False),
+                (previous.replace('href="', 'data-href="'), False),
+                (previous + '<span class="next-button"></span>', False),
+                (previous + '<a rel="next">next</a>', False),
+                (
+                    previous
+                    + '<span class="next-button"><a href="?after=t1_second">next</a></span>',
+                    False,
+                ),
+            ):
+                fixture.pagination = pagination
+                page = feeds.open_comments(cursor)
+                assert page.exhausted is exhausted, pagination
+                assert page.comments[0].id == "t1_second"
+                assert not page.empty
+            for pagination in (
+                previous.replace("/r/fixture/", "/r/other/"),
+                previous.replace("/r/fixture/", "https://example.com/r/fixture/"),
+                previous.replace("before=t1_second", "before=t1_wrong"),
+                previous.replace("before=t1_second", "before=t3_second"),
+                previous.replace("before=t1_second", "after=t1_second"),
+                previous.replace("before=t1_second", "before=t1_second&amp;before=t1_other"),
+                previous.replace("count=26", "count=invalid"),
+                previous + previous.replace("count=26", "count=27"),
+            ):
+                fixture.pagination = pagination
+                with pytest.raises(AudreError):
+                    feeds.open_comments(cursor)
+            fixture.pagination = ""
+            fixture.empty = True
+            assert feeds.open_comments().exhausted
 
 
 @pytest.mark.browser

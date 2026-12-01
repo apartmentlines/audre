@@ -134,13 +134,19 @@ class RedditRetrievalFixture:
             elif location.query:
                 body += self.feed_comment("c", "old", "t1_a", "2026-11-26T12:00:00Z")
                 body += self.feed_comment("d", "other", "t3_other", "2026-11-25T12:00:00Z")
-                if self.mode != "truncated":
+                if self.mode not in {"truncated", "terminal"}:
                     body += self.feed_comment("boundary", "old", "t3_old", "2026-11-20T12:00:00Z")
             else:
                 parent = "t3_old" if self.mode == "deleted" else "t1_a"
                 body += self.feed_comment("b", "old", parent, "2026-11-28T11:00:00Z")
                 if self.mode != "deleted-ancestor":
                     body += self.feed_comment("a", "old", "t3_old", "2026-11-27T12:00:00Z")
+            if location.query and self.mode == "terminal":
+                body += (
+                    '<div class="nav-buttons"><span class="nextprev">view more: '
+                    '<span class="prev-button"><a href="/r/fixture/comments/?count=27&amp;before=t1_c" '
+                    'rel="nofollow prev">‹ prev</a></span></span></div>'
+                )
             body += "</div>"
             if not location.query and self.mode != "empty":
                 body += '<span class="next-button"><a href="/r/fixture/comments/?count=25&amp;after=t1_a">next</a></span>'
@@ -533,6 +539,40 @@ def test_coupled_reddit_collects_old_roots_once_and_reuses_committed_parents(
             fixture.mode = "scroll"
             scrolled = fixture.collector(browser).collect()
             assert scrolled.completion.passes == result.completion.passes
+
+
+@pytest.mark.browser
+def test_coupled_reddit_nonempty_terminal_page_collects_remaining_comments(tmp_path: Path) -> None:
+    """A verified previous-only final page completes before the cutoff without losing its records."""
+    Initializer().initialize()
+    fixture = RedditRetrievalFixture()
+    fixture.mode = "terminal"
+    fixture.now = datetime(2026, 11, 28, 11, 30, tzinfo=UTC)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
+            browser._owned_page().context.route("**/*", fixture.route)
+            result = fixture.collector(browser).collect()
+            posts, comments = result.completion.passes
+            assert isinstance(posts, FeedCompletion) and isinstance(comments, FeedCompletion)
+            assert posts.reason == "cutoff_reached"
+            assert comments.reason == "feed_exhausted"
+            assert comments.boundary_timestamp is None
+            assert len(comments.observations) == 4
+            assert min(item.created_at for item in comments.observations) > comments.cutoff
+            records = {record.payload["id"]: record for record in result.records}
+            assert records["t1_c"].source_parent_identity == records["t1_a"].source_identity
+            assert records["t1_d"].source_parent_identity == records["t3_other"].source_identity
+            assert {records[key].source_identity for key in ("t1_c", "t1_d")} <= {
+                item.source_identity for item in comments.observations
+            }
+            assert fixture.visited.count("/r/fixture/comments/?count=25&after=t1_a") == 1
+            assert not any("before=" in url for url in fixture.visited)
+            warnings = [
+                event for event in fixture.events if event.operation == "collection.feed.exhausted"
+            ]
+            assert len(warnings) == 1 and warnings[0].severity == "warning"
+            assert warnings[0].details["cutoff"] == comments.cutoff.isoformat()
+            assert warnings[0].details["oldest_available"] == "2026-11-25T12:00:00+00:00"
 
 
 @pytest.mark.browser

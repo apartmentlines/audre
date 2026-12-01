@@ -72,12 +72,21 @@ class RedditPostsPage(Contract):
 
 
 class RedditCommentsPage(Contract):
-    """Represent the required community comments view, including an explicit empty state."""
+    """Represent the community listing and positive evidence of its available endpoint."""
 
     listing: bool
     comments: list[RedditFeedComment] = Field(max_length=2000)
     next_urls: list[str] = Field(max_length=1)
+    previous_urls: list[str] = Field(max_length=1)
+    next_present: bool
     empty: bool
+
+    @property
+    def exhausted(self) -> bool:
+        """Accept an empty listing or a populated, verified previous-only terminal page."""
+        return self.empty or bool(
+            self.comments and self.previous_urls and not self.next_urls and not self.next_present
+        )
 
 
 class RedditFeeds:
@@ -97,6 +106,8 @@ class RedditFeeds:
                 parent:e.getAttribute('data-parent-fullname')
             })),
             next_urls:[...new Set([...document.querySelectorAll('.next-button a[href]')].map(e=>e.href))],
+            previous_urls:[...new Set([...(table?.querySelectorAll('.nav-buttons .prev-button a[rel~="prev"][href]') || [])].map(e=>e.href))],
+            next_present:!!document.querySelector('.next-button, a[rel~="next"]'),
             empty:!!table?.querySelector('.noresults') && comments.length === 0
         };
         if (JSON.stringify(result).length > 16777216) throw new Error('Reddit comments listing exceeds parsing budget');
@@ -115,7 +126,9 @@ class RedditFeeds:
         self.target = target
         self.deadline = deadline
 
-    def comments_url(self, url: str | None = None) -> str:
+    def comments_url(
+        self, url: str | None = None, *, direction: Literal["after", "before"] = "after"
+    ) -> str:
         """Validate a saved listing cursor without permitting a thread, another community or origin."""
         base = self.target.url + "comments/"
         if url is None:
@@ -128,10 +141,10 @@ class RedditFeeds:
         query = parse_qs(location.query)
         allowed: dict[str, str] = {}
         for key, values in query.items():
-            if key not in {"after", "count"} or len(values) != 1:
+            if key not in {direction, "count"} or len(values) != 1:
                 raise AudreError("Reddit comments cursor parameters were not recognized")
             value = values[0]
-            if (key == "after" and re.fullmatch(r"t1_[a-z0-9]+", value) is None) or (
+            if (key == direction and re.fullmatch(r"t1_[a-z0-9]+", value) is None) or (
                 key == "count" and not value.isdecimal()
             ):
                 raise AudreError("Reddit comments cursor is invalid")
@@ -248,4 +261,10 @@ class RedditFeeds:
                 raise AudreError("Reddit comments listing contains an invalid parent reference")
         for url in page.next_urls:
             self.comments_url(url)
+        for url in page.previous_urls:
+            previous = self.comments_url(url, direction="before")
+            if not page.comments or parse_qs(urlsplit(previous).query).get("before") != [
+                page.comments[0].id
+            ]:
+                raise AudreError("Reddit comments previous cursor contradicts the listing")
         return page

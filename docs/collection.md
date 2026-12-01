@@ -100,10 +100,10 @@ Login assistance and site cooldown time are excluded from active deadlines.
 ## Understand repeat runs
 
 On the first collection, each chronological feed reads back to the historical
-backstop. On later runs it starts from the later of the backstop or its last
-successful timestamp minus the overlap. The end boundary stays fixed for the
-plan execution, including all its targets and retries; records exactly on a
-boundary are included.
+backstop or a verified end of the available feed. On later runs it starts from the
+later of the backstop or its last successful timestamp minus the overlap. The end
+boundary stays fixed for the plan execution, including all its targets and
+retries; records exactly on a boundary are included.
 
 For example, with a three-day backstop and 24-hour overlap, a feed whose last
 successful timestamp is an hour ago rereads roughly 25 hours. After a week

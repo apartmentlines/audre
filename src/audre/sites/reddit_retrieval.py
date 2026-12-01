@@ -465,7 +465,7 @@ class RedditRetrieval:
                     for item in page.comments
                 ],
                 mode_verified=True,
-                exhausted=page.empty,
+                exhausted=page.exhausted,
             )
             selected = {item.source_identity for item in eligible}
             for item in page.comments:
@@ -483,6 +483,17 @@ class RedditRetrieval:
             saved = feed.comments_url(page.next_urls[0])
             self.progress.traversal("comments.next_page")
             page = feed.browser.recover_read(lambda: feed.open_comments(saved))
+        if traversal.reason == "feed_exhausted" and page.comments:
+            self.event(
+                "collection.feed.exhausted",
+                "Reddit comments listing ended before the cutoff; older discussion comments may exist",
+                {
+                    "pass": "comments",
+                    "cutoff": traversal.window.cutoff.isoformat(),
+                    "oldest_available": traversal.oldest.isoformat() if traversal.oldest else None,
+                },
+                warning=True,
+            )
         return self.completion(traversal)
 
     def completion(self, traversal: ChronologicalTraversal) -> FeedCompletion:

@@ -19,6 +19,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from audre.domain.errors import ConfigurationError
 from audre.mcp.address import ServiceAddress
 from audre.mcp.observations import ObservationTools
+from audre.mcp.rpc_logging import RPCDiagnostics
 
 
 class RequestBoundary:
@@ -103,7 +104,10 @@ class RequestBoundary:
                 )
             await send(message)
 
-        await self.app(scope, receive, logged_send)
+        if path == "/mcp" and method == "POST" and logger.isEnabledFor(logging.DEBUG):
+            await RPCDiagnostics(self.app, logger)(scope, receive, logged_send)
+        else:
+            await self.app(scope, receive, logged_send)
 
 
 class ObservationTransport:

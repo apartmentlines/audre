@@ -546,9 +546,10 @@ def test_confidential_oauth_client(
 
 
 def test_real_oauth_consent_pkce_refresh_and_current_grants(
-    listener: HTTPServer, database: Database
+    listener: HTTPServer, database: Database, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Issue real OAuth credentials and enforce fresh permissions through real MCP HTTP calls."""
+    caplog.set_level(logging.DEBUG, logger="audre.mcp.transport")
     Initializer().initialize()
     setup = PathResolver().resolve()
     setup.settings.mcp.port = listener.port
@@ -574,6 +575,7 @@ def test_real_oauth_consent_pkce_refresh_and_current_grants(
         assert protected.json()["resource"] == "https://audre.example/mcp"
         unauthenticated = MCPClient(http).request("tools/list")
         assert unauthenticated.status_code == 401
+        assert "MCP RPC method=unread HTTP=401 outcome=http_error" in caplog.text
         assert "resource_metadata" in unauthenticated.headers["www-authenticate"]
         flow = OAuthFlow(http)
         code = flow.authorize("alice", "private-fixture-password")
@@ -1020,6 +1022,7 @@ def test_real_local_mcp_reads_and_rejects_mutations(
     listener: HTTPServer, database: Database, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Read schemas/data/diagnostics without accounts while enforcing the local HTTP boundary."""
+    caplog.set_level(logging.DEBUG, logger="audre.mcp.transport")
     Initializer().initialize()
     setup = PathResolver().resolve()
     setup.settings.mcp.port = listener.port
@@ -1039,6 +1042,8 @@ def test_real_local_mcp_reads_and_rejects_mutations(
         client = MCPClient(http)
         client.initialize()
         listing = client.request("tools/list").json()["result"]["tools"]
+        assert "MCP RPC method=initialize HTTP=200 outcome=result" in caplog.text
+        assert "MCP RPC method=tools/list HTTP=200 outcome=result tools=9" in caplog.text
         assert {tool["name"] for tool in listing} == {
             "records",
             "schemas",

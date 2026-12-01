@@ -84,13 +84,13 @@ class ObservationTools:
             raise AuthorizationDenied("Fresh authentication is required") from exc
 
     def records(self, query: RecordQuery) -> RecordPage:
-        """Read complete published records with schemas and current target metadata. Use targets for entity/target selections, thread to read a whole discussion, and order for chronological matches. Filters combine with AND, values within arrays with OR. Follow next_cursor to finish; ordinary queries also return next_after_publication for incremental reads. Match timestamps are fixed at the publication horizon; payloads and relationships are current. Ancestors outside the match set are labeled is_match=false. Size-limit errors require smaller pages or larger response bounds."""
+        """Use for exact record retrieval, chronological browsing or full discussion threads, with schemas and current target metadata. Use search when available for relevance-ranked discovery, and analytics for aggregate counts. Discover entity/target identities through targets. Filters combine with AND, values within arrays with OR. Follow next_cursor until null; ordinary queries also return next_after_publication for incremental reads. Match timestamps are fixed at the publication horizon; payloads and relationships are current. Ancestors outside the match set are labeled is_match=false. Size-limit errors require smaller pages or larger response bounds."""
         if self.authorized is not None:
             return self.invoke(self.authorized.records, self.principal(), query)
         return self.invoke(self.local_records.query, query)
 
     async def search(self, query: SearchQuery) -> SearchResult:
-        """Search current published content by relevance. Filters combine with AND, arrays with OR. Totals are estimates and offset pages can change during indexing. Use new_in_context for complete available parent chains, marked is_match=false; bounds fail explicitly. Outdated hits are omitted. Unavailable search and incomplete coverage do not mean no source activity. This tool never indexes or collects."""
+        """Use for relevance-ranked discovery of indexed content; use records for exact retrieval or full threads and analytics for aggregate counts. Filters combine with AND, arrays with OR. Follow next_offset as offset until null. Totals are estimates and pages can change during indexing. Use new_in_context for complete available parent chains, marked is_match=false; bounds fail explicitly. Outdated hits are omitted. Unavailable search and incomplete index coverage do not mean no source activity."""
         if self.authorized is not None:
             return await to_thread(
                 self.invoke,
@@ -108,13 +108,13 @@ class ObservationTools:
         return self.invoke(self.local_collections.entities, query)
 
     def analytics(self, query: AnalyticsQuery) -> AnalyticsDashboard:
-        """Analyze current collected records for one entity and optional target: activity series, post/comment counts, discussion statistics, provider metrics and collection coverage. Null metrics are unavailable; zero means an observed zero. Discussion statistics include observed descendants of the selected post cohort. Freshness and feed boundaries are all-time and do not prove continuous collection. Follow next_feed_cursor for remaining coverage; restart if data changed."""
+        """Use for aggregate counts, activity series, discussion statistics, provider metrics and collection coverage for one entity and optional target. Use records for individual content and target_history for membership observations. Series buckets use UTC calendar boundaries; converting labels does not produce local-calendar aggregates. Null metrics are unavailable; zero means an observed zero. Discussion statistics include observed descendants of the selected post cohort. Freshness and feed boundaries are all-time and do not prove continuous collection. Follow next_feed_cursor for remaining coverage; restart if data changed."""
         if self.authorized is not None:
             return self.invoke(self.authorized.analytics, self.principal(), query)
         return self.invoke(self.local_analytics.query, query)
 
     def targets(self, query: TargetQuery) -> TargetResult:
-        """Discover stored targets within an entity, including targets without discussions or metadata. Search names or URLs, or select an exact target. Discover entity names with entities. Pass returned entity/target pairs to records or target_history; include_summary adds collection counts and freshness. Inventory and metadata reflect current stored observations; this never refreshes source data."""
+        """Discover stored targets within an entity, including targets without discussions or metadata. Search names or URLs, or select an exact target. Discover entity names with entities. Reuse returned entity/target identities in content, analytics, membership-history and diagnostic queries. Follow next_cursor until null for complete inventory. Inventory and metadata reflect current stored observations, not a live source refresh."""
         if self.authorized is not None:
             return self.invoke(self.authorized.targets, self.principal(), query)
         return self.invoke(self.local_targets.targets, query)
@@ -132,13 +132,13 @@ class ObservationTools:
         return self.invoke(self.local_schemas.query, entities)
 
     def events(self, query: EventQuery) -> EventBatch:
-        """Read already-recorded events, never wait or subscribe. AND across filters, OR within arrays; severity is a minimum. Default latest 50, time bounds select all, tail=0 initializes a resume token. Follow next_cursor to drain a fixed snapshot, then use resume_cursor for later catch-up with identical filters. Page size is 1–500. Tail/cursor/resume are mutually exclusive. Target filters require explicit stored attribution. Artifact IDs in events can be read with evidence. Metadata and opaque tokens are authorization-scoped."""
+        """Use for recorded execution details and failure diagnostics; use status for current run/attempt states. This reads history without waiting or subscribing. AND across filters, OR within arrays. Follow next_cursor to drain a fixed snapshot, then use resume_cursor for later catch-up with identical filters. Target filters require explicit stored attribution. Pass artifact IDs from events to evidence for captured content."""
         if self.authorized is not None:
             return self.invoke(self.authorized.events, self.principal(), query)
         return self.invoke(self.local_diagnostics.events, query)
 
     def status(self, query: StatusPageQuery) -> StatusPage:
-        """Read current run/attempt states, optionally filtered by entity/target. Time bounds select run start; outcomes select current state. Follow next_cursor for more runs and each run's next_attempt_cursor independently for more attempts, always with the original filters. page_size and attempt_page_size bound the two levels. Later starts are excluded during a sweep, but states and counts remain current. Counts cover authorized retained evidence; mixed-entity attempts have unknown outcome. On size errors reduce either page size or increase max_response_bytes."""
+        """Read current run/attempt states, optionally filtered by entity/target. Use events for recorded execution details and failure diagnostics. Time bounds select run start; outcomes select current state. Follow next_cursor for more runs and each run's next_attempt_cursor independently for more attempts, always with the original filters. page_size and attempt_page_size bound the two levels. Later starts are excluded during a sweep, but states and counts remain current. Counts cover authorized retained evidence; mixed-entity attempts have unknown outcome. On size errors reduce either page size or increase max_response_bytes."""
         if self.authorized is not None:
             return self.invoke(self.authorized.status, self.principal(), query)
         return self.invoke(self.local_status.query, query)

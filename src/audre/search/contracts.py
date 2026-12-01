@@ -30,7 +30,11 @@ class SearchQuery(Contract):
         default=None,
         description="Exclusive upper bound on time_field; requires a timezone and must follow since.",
     )
-    offset: int = Field(default=0, ge=0)
+    offset: int = Field(
+        default=0,
+        ge=0,
+        description="Previous next_offset with unchanged query and filters; zero starts a new search. Pages reflect the current index rather than a fixed snapshot.",
+    )
     page_size: int = Field(default=20, ge=1, le=100)
     mode: Literal["new_only", "new_in_context"] = Field(
         default="new_only",
@@ -65,6 +69,9 @@ class SearchResult(Contract):
     hits: list[SearchHit] = Field(default_factory=list)
     records: RecordPage | None = None
     estimated_total: int | None = None
-    next_offset: int | None = None
+    next_offset: int | None = Field(
+        default=None,
+        description="Pass as offset with unchanged query and filters; null ends pagination. Totals are estimates and index changes can shift later pages.",
+    )
     notices: list[str] = Field(default_factory=list)
     consistency: Literal["live_relevance"] = "live_relevance"

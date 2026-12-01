@@ -56,6 +56,14 @@ class ExecutionFilter(Contract):
 class StatusQuery(ExecutionFilter):
     """Read current execution summaries; time bounds select run start times."""
 
+    since: AwareDatetime | None = Field(
+        default=None, description="Inclusive lower bound on run start time; requires a timezone."
+    )
+    until: AwareDatetime | None = Field(
+        default=None,
+        description="Exclusive upper bound on run start time; requires a timezone and must follow since.",
+    )
+
 
 class StatusPageQuery(StatusQuery):
     """Page current run summaries and independently drain each run's attempts."""
@@ -95,6 +103,14 @@ class StatusPage(Contract):
 class EventQuery(ExecutionFilter):
     """Read a bounded event snapshot or catch up after an opaque resume cursor."""
 
+    since: AwareDatetime | None = Field(
+        default=None,
+        description="Inclusive lower bound on event occurrence time (occurred_at); requires a timezone.",
+    )
+    until: AwareDatetime | None = Field(
+        default=None,
+        description="Exclusive upper bound on event occurrence time (occurred_at); requires a timezone and must follow since.",
+    )
     max_response_bytes: int = Field(
         default=4_000_000,
         ge=1024,

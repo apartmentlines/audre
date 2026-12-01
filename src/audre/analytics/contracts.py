@@ -37,7 +37,7 @@ class AnalyticsWindow(Contract):
         default=None,
         min_length=1,
         max_length=4096,
-        description="Optional canonical target or stored alias within the selected entity.",
+        description="Optional canonical target or stored alias within the selected entity; discover entity/target identities through targets.",
     )
     time_field: Literal["source_posted", "first_published", "content_changed"] = Field(
         default="source_posted",
@@ -52,7 +52,7 @@ class AnalyticsWindow(Contract):
     )
     bucket: Literal["day", "week", "month"] | None = Field(
         default=None,
-        description="UTC calendar bucket; omit for automatic selection. Series are bounded to 1000 buckets; choose a coarser bucket or narrower interval if rejected.",
+        description="UTC calendar bucket; omit for automatic selection. Local-time display does not change the aggregation boundaries. Series are bounded to 1000 buckets; choose a coarser bucket or narrower interval if rejected.",
     )
 
     @field_validator("since", "until")

@@ -42,18 +42,7 @@ def test_discover_threads_and_target_diagnostics(database: Database) -> None:
         ) as http:
             client = MCPClient(http)
             initialized = client.initialize()
-            for name in (
-                "entities",
-                "schemas",
-                "targets",
-                "records",
-                "analytics",
-                "target_history",
-                "status",
-                "events",
-                "evidence",
-            ):
-                assert name in initialized["instructions"]
+            assert 0 < len(initialized["instructions"]) <= 512
             listing = {
                 tool["name"]: tool
                 for tool in client.request("tools/list").json()["result"]["tools"]

@@ -27,6 +27,7 @@ from audre.sites.traversal import CollectionAttempt
 from audre.storage.database import Database
 from audre.storage.tables import FeedTrackingRow, PublicationRow, RecordRow, TargetResolutionRow
 from audre.users.service import UserService
+from metadata_support import MetadataFixture
 from test_facebook_retrieval import FacebookRetrievalFixture
 from test_reddit_retrieval import RedditRetrievalFixture
 
@@ -61,6 +62,19 @@ def test_two_targets_share_browser_and_cooldown_without_losing_empty_commits(
 
     def route_source(route: Route) -> None:
         nonlocal throttled
+        if urlsplit(route.request.url).path == "/r/second/":
+            route.fulfill(
+                content_type="text/html",
+                body='<shreddit-app user-logged-in="true">Account</shreddit-app>',
+            )
+            return
+        if urlsplit(route.request.url).path == "/r/second/about.json":
+            metadata = MetadataFixture.document("reddit")
+            data = metadata["data"]
+            assert isinstance(data, dict)
+            data.update(display_name="second", url="/r/second/", name="t5_second")
+            route.fulfill(content_type="application/json", body=json.dumps(metadata))
+            return
         if "/r/second/new/" in route.request.url and not throttled:
             throttled = True
             route.fulfill(status=429, body="")

@@ -53,10 +53,16 @@ def test_incomplete_or_different_window_results_cannot_become_trusted_receipts()
     later = source.model_copy(
         update={
             "completion": source.completion.model_copy(
-                update={"run_start": NOW + timedelta(seconds=1)}
+                update={
+                    "run_start": NOW + timedelta(seconds=1),
+                    "metadata": source.completion.metadata.model_copy(
+                        update={"observed_at": NOW + timedelta(seconds=1)}
+                    ),
+                }
             )
         }
     )
+    later = type(source).model_validate(later.model_dump())
     with pytest.raises(AudreError, match="different source window"):
         attempt.remember(later)
     assert not attempt.receipts

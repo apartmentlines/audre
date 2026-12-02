@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import bz2
 import fcntl
 import json
 import os
@@ -18,6 +17,7 @@ from pathlib import Path
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from cmd2.history import History
 
 from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
@@ -30,6 +30,11 @@ from audre.domain.event_queries import LocalEventQuery
 from audre.storage.database import Database
 from audre.users.service import UserService
 from test_retrieval_tracking import TrackingFixture
+
+try:
+    from lzma import decompress
+except ModuleNotFoundError:
+    from bz2 import decompress
 
 
 class TerminalSession:
@@ -176,8 +181,8 @@ def test_repl_pasted_password_preserves_characters(bracketed: bool) -> None:
         assert password.encode() not in terminal.captured
         terminal.send("exit\n")
         assert terminal.process.wait(timeout=10) == 0
-        history = bz2.decompress((setup.paths.state_dir / "shell-history.dat").read_bytes())
-        assert password not in str(json.loads(history))
+        history = decompress((setup.paths.state_dir / "shell-history.dat").read_bytes())
+        assert [item.raw for item in History.from_json(history.decode())] == ["exit"]
     finally:
         terminal.close()
         database.close()

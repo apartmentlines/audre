@@ -22,7 +22,7 @@ from audre.storage.tables import EntitySchemaRow, PublicationRow, RecordRow, Rev
 
 
 class MigrationFixture:
-    """Prepare genuine first-version data at the preceding Alembic revision."""
+    """Publish first-version data, then restore the migration's starting schema."""
 
     def __init__(self, database: Database, entity: str = "reddit_subreddits") -> None:
         self.database = database
@@ -40,8 +40,11 @@ class MigrationFixture:
         )
         self.target = "https://www.reddit.com/r/fixture/"
         self.now = datetime(2026, 11, 28, tzinfo=UTC)
-        with database.engine.begin() as connection:
-            config = database.migration_config()
+
+    def downgrade(self) -> None:
+        """Restore revision 0005 after seeding data with the current publisher."""
+        with self.database.engine.begin() as connection:
+            config = self.database.migration_config()
             config.attributes["connection"] = connection
             command.downgrade(config, "0005")
 
@@ -99,6 +102,7 @@ def test_starter_migration_preserves_history_and_matches_generated_schema(
             (row.id, row.parent_id, row.first_publication_id)
             for row in session.scalars(select(RecordRow).order_by(RecordRow.id))
         ]
+    fixture.downgrade()
     database.upgrade()
     Initializer().initialize()
     template = EntityLoader(PathResolver().resolve().paths.config_dir).load("reddit_subreddits")
@@ -137,6 +141,7 @@ def test_identity_collision_aborts_migration_without_partial_rewrites(database: 
     """A comment and reply sharing one source ID must never collapse silently."""
     fixture = MigrationFixture(database)
     fixture.publish(*fixture.thread(), fixture.record("b", "comment", ("post", "root")))
+    fixture.downgrade()
     with pytest.raises(RuntimeError, match="identity collision"):
         database.upgrade()
     with database.read() as session:
@@ -150,6 +155,7 @@ def test_custom_starter_layout_requires_explicit_migration(database: Database) -
     fixture = MigrationFixture(database)
     fixture.entity.field_descriptions["content"] = "Custom meaning"
     fixture.publish(*fixture.thread())
+    fixture.downgrade()
     with pytest.raises(RuntimeError, match="custom discussion schema"):
         database.upgrade()
     with database.read() as session:
@@ -162,6 +168,7 @@ def test_custom_entity_namespace_is_untouched(database: Database) -> None:
     fixture = MigrationFixture(database, "custom_discussion")
     records = fixture.thread()
     fixture.publish(*records)
+    fixture.downgrade()
     database.upgrade()
     with database.read() as session:
         rows = list(session.scalars(select(RecordRow).order_by(RecordRow.id)))

@@ -79,6 +79,22 @@ deduplication, and [target publication and retry behavior](../../../docs/runs.md
 Collection success should follow correct extraction; suppressed errors or skipped
 required passes do not establish recovery.
 
+Treat site navigation, page structure, response shapes, and loading behavior as
+variable: a newly observed behavior may coexist with behaviors already supported.
+Repairs should generally expand supported behavior while preserving established
+resilience. This is a requirement of handling external sites, independent of
+AUDRE's greenfield compatibility policy.
+
+Before changing retrieval logic, identify the existing variants and recovery paths
+the change could affect, using code, tests, and available evidence. Verify the new
+case alongside those affected behaviors; add focused regression coverage where it
+is missing. Prefer shared handling when it preserves their semantics, and keep
+variant-specific handling explicit where needed. Consolidate or remove a path only
+when equivalent coverage is demonstrated or evidence establishes that it is invalid
+or obsolete; absence from the latest capture is insufficient. Keep fallbacks
+bounded and evidence-based, preserving correctness and completeness checks rather
+than turning unknown behavior into apparent success.
+
 If evidence is insufficient, read
 [recording and retention](../../../docs/diagnostics.md#configure-recording-and-retention)
 and enable only the captures needed for a bounded reproduction. Record the

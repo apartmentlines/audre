@@ -1058,9 +1058,11 @@ def test_real_local_mcp_reads_and_rejects_mutations(
         assert all(tool["annotations"]["readOnlyHint"] for tool in listing)
         schemas = client.call("schemas", {"entities": []})
         assert not schemas.get("isError"), schemas
+        assert 'tool="schemas" arguments={"entities": []}' in caplog.text
         assert "facebook_groups" in str(schemas) and "reddit_subreddits" in str(schemas)
         empty = client.call("records", {"query": {}})
         assert empty["structuredContent"]["total_matches"] == 0
+        assert 'tool="records" arguments={"query": {}}' in caplog.text
         entity = EntityLoader(setup.paths.config_dir).load("reddit_subreddits")
         publication = Publisher(database).publish(
             [

@@ -11,7 +11,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from audre.config.settings import MCPSettings
 from audre.mcp.address import ServiceAddress
-from audre.mcp.rpc_logging import JSONCapture
+from audre.mcp.rpc_logging import JSONCapture, RPCDiagnostics
 from audre.mcp.transport import RequestBoundary
 
 
@@ -41,6 +41,18 @@ from audre.mcp.transport import RequestBoundary
             {"result": {"isError": True, "content": "private-result"}},
             200,
             "outcome=tool_error",
+        ),
+        (
+            "tools/call",
+            {"result": {"content": "x" * (JSONCapture.MAX_BYTES + 1)}},
+            200,
+            "outcome=unknown inspection=response_too_large inspection_limit_bytes=262144",
+        ),
+        (
+            "tools/call",
+            {"error": "private-error"},
+            401,
+            "method=unread HTTP=401 outcome=http_error",
         ),
         ("private-method\n", {"result": {}}, 200, "method=other"),
         (
@@ -74,7 +86,17 @@ def test_rpc_diagnostics_preserve_traffic_and_exclude_secrets(
             "jsonrpc": "2.0",
             "id": "private-id",
             "method": method,
-            "params": {"secret": "private-argument"},
+            "params": {
+                "name": "records",
+                "arguments": {
+                    "query": {
+                        "limit": 10,
+                        "text": "line one\nline two\x1b[31m",
+                        "nested": [{"authorization": "private-credential"}],
+                        "secret": "private-argument",
+                    }
+                },
+            },
         }
     ).encode()
     output = json.dumps({"jsonrpc": "2.0", "id": "private-id", **response}).encode()
@@ -130,6 +152,20 @@ def test_rpc_diagnostics_preserve_traffic_and_exclude_secrets(
         assert expected in details[0].getMessage()
         if status != 401 and method != "private-method\n":
             assert f"method={method} HTTP={status}" in details[0].getMessage()
+        if status != 401 and method == "tools/call":
+            message = details[0].getMessage()
+            assert 'tool="records" arguments=' in message
+            assert json.loads(message.split(" arguments=", 1)[1]) == {
+                "query": {
+                    "limit": 10,
+                    "text": "line one\nline two\x1b[31m",
+                    "nested": [{"authorization": "[REDACTED]"}],
+                    "secret": "[REDACTED]",
+                }
+            }
+            assert "\n" not in message and "\x1b" not in message
+        else:
+            assert " arguments=" not in details[0].getMessage()
     else:
         assert details == []
     if status == 401:
@@ -157,3 +193,28 @@ def test_diagnostic_capture_discards_oversized_bodies() -> None:
     assert capture.body == b""
     assert capture.state == "oversized"
     assert capture.envelope() is None
+    assert RPCDiagnostics.method(capture) == "unknown"
+    assert RPCDiagnostics.tool_details(capture, "unknown") == (
+        " request_inspection=request_too_large request_inspection_limit_bytes=262144"
+    )
+
+
+@pytest.mark.parametrize(
+    "params, expected",
+    [
+        (None, " tool_details=unavailable"),
+        ({"name": "records"}, ' tool="records" arguments=omitted'),
+        ({"name": "records", "arguments": {}}, ' tool="records" arguments={}'),
+        (
+            {"name": "bad\nname\x1b", "arguments": {"query": "Bearer private-token"}},
+            ' tool="bad\\nname\\u001b" arguments={"query": "[REDACTED]"}',
+        ),
+    ],
+)
+def test_tool_details_handle_missing_params_and_escape_names(
+    params: dict[str, object] | None, expected: str
+) -> None:
+    """Keep omitted arguments distinct and prevent caller text from forging log lines."""
+    capture = JSONCapture()
+    capture.append(json.dumps({"method": "tools/call", "params": params}).encode(), False)
+    assert RPCDiagnostics.tool_details(capture, "tools/call") == expected

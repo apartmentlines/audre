@@ -1,4 +1,4 @@
-"""Observe bounded JSON-RPC envelopes without logging caller-controlled content."""
+"""Observe bounded JSON-RPC envelopes and redacted tool arguments at debug level."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import json
 import logging
 from typing import cast
 
+from pydantic import JsonValue
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from audre.diagnostics.redaction import SecretRedactor
 
 
 class JSONCapture:
@@ -75,9 +78,37 @@ class RPCDiagnostics:
         """Use only known method literals, never arbitrary request IDs or method strings."""
         envelope = request.envelope()
         if envelope is None:
+            if request.state == "oversized":
+                return "unknown"
             return request.state if request.state != "complete" else "invalid"
         method = envelope.get("method")
         return method if isinstance(method, str) and method in cls.METHODS else "other"
+
+    @staticmethod
+    def tool_details(request: JSONCapture, method: str) -> str:
+        """Log consumed tool parameters as redacted, single-line JSON."""
+        if request.state == "oversized":
+            return (
+                " request_inspection=request_too_large"
+                f" request_inspection_limit_bytes={request.MAX_BYTES}"
+            )
+        if method != "tools/call":
+            return ""
+        envelope = request.envelope()
+        params = envelope.get("params") if envelope is not None else None
+        if not isinstance(params, dict):
+            return " tool_details=unavailable"
+        redactor = SecretRedactor()
+        try:
+            name = json.dumps(redactor.data(cast(JsonValue, params.get("name"))))
+            arguments = (
+                json.dumps(redactor.data(cast(JsonValue, params["arguments"])))
+                if "arguments" in params
+                else "omitted"
+            )
+        except RecursionError:
+            return " tool_details=unavailable request_inspection=request_too_deep"
+        return f" tool={name} arguments={arguments}"
 
     @staticmethod
     def outcome(response: JSONCapture, status: int, method: str) -> str:
@@ -88,6 +119,11 @@ class RPCDiagnostics:
             return "accepted"
         envelope = response.envelope()
         if envelope is None:
+            if response.state == "oversized":
+                return (
+                    "unknown inspection=response_too_large"
+                    f" inspection_limit_bytes={response.MAX_BYTES}"
+                )
             return response.state if response.state != "complete" else "invalid"
         if envelope.get("jsonrpc") != "2.0":
             return "invalid"
@@ -128,10 +164,11 @@ class RPCDiagnostics:
                 if not message.get("more_body", False):
                     method = self.method(request)
                     self.logger.debug(
-                        "MCP RPC method=%s HTTP=%s outcome=%s",
+                        "MCP RPC method=%s HTTP=%s outcome=%s%s",
                         method,
                         status,
                         self.outcome(response, status, method),
+                        self.tool_details(request, method),
                     )
             await send(message)
 

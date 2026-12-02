@@ -44,7 +44,7 @@ class RequestBoundary:
         return escaped
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Check authority and log paths without query strings, headers, or bodies."""
+        """Check authority and log HTTP metadata with optional RPC diagnostics."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return

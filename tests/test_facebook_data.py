@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import JsonValue
 
 from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError, ConfigurationError
@@ -75,6 +76,107 @@ def story(identifier: str = "10", group: str = "123") -> JsonObject:
             },
         },
     }
+
+
+def menu_less_story() -> JsonObject:
+    """Represent the observed terminal connection whose summary omits its supplied comment."""
+    node = comment("100")
+    node["feedback"] = {
+        "replies_fields": {
+            "count": 0,
+            "total_count": 0,
+            "filtering_footer_string": "",
+            "has_only_low_quality_comments": False,
+        }
+    }
+    return {
+        "post_id": "10",
+        "permalink_url": "https://www.facebook.com/groups/123/posts/10/",
+        "creation_time": 1795820400,
+        "message": {"text": "Fixture post"},
+        "feedback": {
+            "id": "feedback:10",
+            "comment_rendering_instance": {"comments": {"total_count": 0}},
+            "comment_rendering_instance_for_feed_location": {
+                "selected_intent": {"title": "Most relevant"},
+                "intent_selection_footer_string": None,
+                "geoblocked_comment_tombstones": [],
+                "comments": {
+                    "count": 0,
+                    "total_count": 0,
+                    "filtering_footer_string": "",
+                    "edges": [{"node": node}],
+                    "page_info": {"has_next_page": False, "has_previous_page": False},
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("has_next_page", True),
+        ("has_previous_page", True),
+        ("page_info", {}),
+        ("total_count", 2),
+        ("total_count", True),
+        ("count", None),
+        ("count", -1),
+        ("filtering_footer_string", "Some comments are hidden"),
+        ("edges", []),
+        ("geoblocked_comment_tombstones", [{}]),
+        ("intent_selection_footer_string", "Some comments are unavailable"),
+        ("replies_count", 1),
+        ("replies_total_count", 1),
+        ("replies_filtering_footer_string", "Hidden replies"),
+        ("replies_has_only_low_quality_comments", True),
+        ("replies_has_only_low_quality_comments", None),
+    ],
+)
+def test_menu_less_comment_evidence_rejects_incomplete_connections(
+    field: str, value: JsonValue
+) -> None:
+    """Never infer completion from a missing sorter when source work is hidden or unresolved."""
+    source = menu_less_story()
+    feedback = FacebookData.object(source["feedback"])
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    connection = FacebookData.object(rendering["comments"])
+    if field.startswith("replies_"):
+        edges = connection["edges"]
+        assert isinstance(edges, list)
+        node = FacebookData.object(FacebookData.object(edges[0])["node"])
+        replies = FacebookData.object(FacebookData.object(node["feedback"])["replies_fields"])
+        replies[field.removeprefix("replies_")] = value
+    elif field in {"has_next_page", "has_previous_page"}:
+        FacebookData.object(connection["page_info"])[field] = value
+    elif field in {"geoblocked_comment_tombstones", "intent_selection_footer_string"}:
+        rendering[field] = value
+    else:
+        connection[field] = value
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(source)
+    assert not data.terminal_comments("10")
+
+
+def test_menu_less_comment_evidence_is_scoped_and_invalidated_by_new_work() -> None:
+    """Account for supplied identities despite stale summaries and reject contradictory updates."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(menu_less_story())
+    assert data.terminal_comments("10")
+    assert not data.terminal_comments("20")
+    assert [(item.id, item.kind) for item in data.thread("10")] == [
+        ("10", "post"),
+        ("100", "comment"),
+    ]
+    data.consume({"id": "feedback:20", "comment_rendering_instance_for_feed_location": {}})
+    assert data.terminal_comments("10")
+    data.consume({"id": "feedback:10", "comments": [comment("101")]})
+    assert not data.terminal_comments("10")
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(menu_less_story())
+    data.consume({"id": "feedback:10", "comment_rendering_instance_for_feed_location": {}})
+    assert not data.terminal_comments("10")
 
 
 def test_scoped_stories_and_direct_reply_parents() -> None:

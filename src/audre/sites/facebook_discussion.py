@@ -1,4 +1,4 @@
-"""Read Facebook discussions through verified All comments mode and bounded source capture."""
+"""Read Facebook discussions through verified comment coverage and bounded source capture."""
 
 from __future__ import annotations
 
@@ -106,8 +106,17 @@ class FacebookDiscussion:
         if self.browser.evaluate(FacebookPage.unavailable):
             raise IndividualUnavailable(self.post_id, "unavailable")
 
+    def menu_less(self) -> bool:
+        """Accept terminal supplied comments only when the active discussion has no sorter."""
+        scope = self.scope()
+        return (
+            self.data.terminal_comments(self.post_id)
+            and not self.browser.visible(f"{scope} {self.sort_control}")
+            and not self.browser.visible(f"{scope} {self.all_comments}")
+        )
+
     def open(self, url: str) -> None:
-        """Select All comments explicitly and require its visible selected-mode marker."""
+        """Select All comments unless the discussion already proves complete coverage."""
         if self.responses is None:
             raise AudreError("Facebook discussion requires active browser response capture")
         self.deadline.check()
@@ -125,7 +134,7 @@ class FacebookDiscussion:
         self.page.read(self.responses)
         scope = self.scope()
         selected = f"{scope} {self.all_comments}"
-        if self.empty():
+        if self.empty() or self.menu_less():
             return
         if not self.browser.visible(selected):
             sort = f"{scope} {self.sort_control}"
@@ -164,7 +173,11 @@ class FacebookDiscussion:
         }
         return DiscussionSnapshot(
             post_id=self.post_id,
-            inclusive=self.browser.visible(f"{self.scope()} {self.all_comments}") or self.empty(),
+            inclusive=(
+                self.browser.visible(f"{self.scope()} {self.all_comments}")
+                or self.empty()
+                or self.menu_less()
+            ),
             settled=not state.busy,
             identities=[self.post_id, *(str(item["id"]) for item in comments.values())],
             content_revisions=[

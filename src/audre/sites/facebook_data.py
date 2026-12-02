@@ -78,6 +78,7 @@ class FacebookData:
         self.comments: dict[str, JsonObject] = {}
         self.feedback_posts: dict[str, str] = {}
         self.comment_totals: dict[str, int] = {}
+        self.terminal_comment_ids: dict[str, set[str]] = {}
 
     @staticmethod
     def objects(value: JsonValue) -> Iterator[JsonObject]:
@@ -338,6 +339,71 @@ class FacebookData:
             total = comments.get("total_count")
             if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
                 self.comment_totals[post_id] = max(self.comment_totals.get(post_id, 0), total)
+        if (
+            self.identifier(value.get("id")) in self.feedback_posts
+            and "comment_rendering_instance_for_feed_location" in value
+        ):
+            self.terminal_comment_ids.pop(post_id, None)
+            identities = self._terminal_comment_ids(
+                self.object(value.get("comment_rendering_instance_for_feed_location"))
+            )
+            if identities:
+                self.terminal_comment_ids[post_id] = identities
+
+    @classmethod
+    def _terminal_comment_ids(cls, rendering: JsonObject) -> set[str]:
+        """Recognize a fully supplied top-level connection with no filtered or reply work."""
+        comments = cls.object(rendering.get("comments"))
+        page = cls.object(comments.get("page_info"))
+        edges = comments.get("edges")
+        count, total = comments.get("count"), comments.get("total_count")
+        if (
+            rendering.get("geoblocked_comment_tombstones") != []
+            or "intent_selection_footer_string" not in rendering
+            or rendering["intent_selection_footer_string"] is not None
+            or comments.get("filtering_footer_string") != ""
+            or page.get("has_next_page") is not False
+            or page.get("has_previous_page") is not False
+            or not isinstance(edges, list)
+            or not edges
+            or type(count) is not int
+            or type(total) is not int
+            or not 0 <= count <= total <= len(edges)
+        ):
+            return set()
+        identities: set[str] = set()
+        for edge in edges:
+            node = cls.object(cls.object(edge).get("node"))
+            identifier = cls.identifier(node.get("legacy_fbid"))
+            replies = cls.object(cls.object(node.get("feedback")).get("replies_fields"))
+            if (
+                identifier is None
+                or not identifier.isdecimal()
+                or identifier in identities
+                or "comment_direct_parent" not in node
+                or node["comment_direct_parent"] is not None
+                or type(replies.get("count")) is not int
+                or replies["count"] != 0
+                or type(replies.get("total_count")) is not int
+                or replies["total_count"] != 0
+                or replies.get("filtering_footer_string") != ""
+                or replies.get("has_only_low_quality_comments") is not False
+            ):
+                return set()
+            identities.add(identifier)
+        return identities
+
+    def terminal_comments(self, post_id: str) -> bool:
+        """Require every supplied edge and reject other observed comments or larger totals."""
+        identities = self.terminal_comment_ids.get(post_id)
+        if not identities or self.comment_totals.get(post_id, len(identities) + 1) > len(
+            identities
+        ):
+            return False
+        observed = [item for item in self.comments.values() if item["post"] == post_id]
+        return {str(item["id"]) for item in observed} == identities and all(
+            item.get("parent_known") is True and item.get("parent") is None for item in observed
+        )
 
     def _merge_comment(
         self, value: JsonObject, opaque: str, legacy: str, current: str, parent_opaque: str | None

@@ -23,7 +23,7 @@ from audre.sites.recovery import ReadRecovery
 from audre.domain.interfaces import CollectionBrowserOperations
 from audre.sites.discussion import DiscussionResult
 from audre.sites.traversal import TargetDeadline
-from test_facebook_data import comment
+from test_facebook_data import comment, menu_less_story
 
 
 class CompleteFacebookFixture:
@@ -79,6 +79,19 @@ class CompleteFacebookFixture:
             "message": {"text": "Short"},
             "feedback": {"id": "feedback:10"},
         }
+        if self.mode.startswith("menu-less"):
+            source = menu_less_story()
+            route.fulfill(
+                content_type="text/html",
+                body=(
+                    '<button aria-label="Account">Account</button><main><div role="dialog">'
+                    '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                    '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
+                    "<span>fixture comment 100</span></div></div></main>"
+                    '<script type="application/json">' + json.dumps(source) + "</script>"
+                ),
+            )
+            return
         if self.mode.startswith("empty"):
             source["feedback"] = {
                 "id": "feedback:10",
@@ -253,6 +266,31 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
             if mode == "background-loading":
                 assert browser.evaluate("document.readyState") == "interactive"
                 assert Facebook().authenticated(browser)
+
+
+@pytest.mark.browser
+def test_facebook_menu_less_discussion_retains_comment_despite_zero_summary(tmp_path: Path) -> None:
+    """A terminal menu-less source must retain its supplied comment despite stale zero totals."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = "menu-less"
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-menu-less", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(30)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+                assert [(item.id, item.kind) for item in result.items] == [
+                    ("10", "post"),
+                    ("100", "comment"),
+                ]
+                assert result.items[1].payload["content"] == "fixture comment 100"
+                assert result.items[1].parent is not None
+                assert result.items[1].parent.key == ("post", "10")
+                assert result.expansions == 0
+                assert fixture.actions == []
 
 
 @pytest.mark.browser

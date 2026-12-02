@@ -8,3 +8,9 @@ Use $audre-operate to run a collection across the facebook and reddit profiles, 
 
 You are in the correct Python environment, and audre is correctly installed, with config in the default location, so no --config arg should be
 necessary.
+
+Use the update_plan tool to create this exact master task list for the goal -- you may perform other tracking of progress as necessary to complete the goal
+
+* Create goal-specific target lists and validate both profiles
+* Run Facebook and Reddit queues in parallel; run targets sequentially within each queue and handle failures as requested
+* Verify all Facebook and Reddit target outcomes and published records

@@ -155,10 +155,20 @@ class FacebookRetrieval:
                 source_id=identifier,
             ).run(lambda browser: self.read_discussion(identifier, browser))
         except IndividualUnavailable as exc:
-            self.unavailable[identifier] = exc
+            retained = identifier in self.expanded
+            if not retained:
+                self.unavailable[identifier] = exc
             self.event(
-                "collection.individual.unavailable",
-                "Source confirmed an unavailable discussion",
+                (
+                    "collection.discussion.refresh_unavailable"
+                    if retained
+                    else "collection.individual.unavailable"
+                ),
+                (
+                    "Discussion refresh unavailable; retaining completed observations"
+                    if retained
+                    else "Source confirmed an unavailable discussion"
+                ),
                 {
                     "source_id": identifier,
                     "reason": exc.reason,
@@ -166,7 +176,7 @@ class FacebookRetrieval:
                 },
                 warning=True,
             )
-            return False
+            return retained
         self.accumulator.add(result.items)
         self.expanded[identifier] = signals
         self.expansions += result.expansions

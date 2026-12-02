@@ -12,7 +12,7 @@ import pytest
 from playwright.sync_api import Route, TimeoutError as BrowserTimeout
 from audre.browser.errors import BrowserTransportError
 from audre.domain.interfaces import CollectionBrowserOperations
-from audre.sites.discussion import DiscussionResult
+from audre.sites.discussion import DiscussionResult, IndividualUnavailable
 from pydantic import JsonValue
 
 from audre.browser.pacing import PacingPolicy
@@ -211,6 +211,61 @@ def test_discussion_recovery_retains_completed_records_and_discards_failed_reads
                 "reopen",
                 "fresh_page",
             ]
+
+
+@pytest.mark.browser
+def test_unavailable_refresh_preserves_completed_discussion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep completed New Posts data while discarding an unavailable activity refresh."""
+    Initializer().initialize()
+    fixture = FacebookRetrievalFixture()
+    fixture.reset("changed")
+    original = FacebookRetrieval.read_discussion
+
+    def read(
+        collector: FacebookRetrieval,
+        identifier: str,
+        browser: CollectionBrowserOperations,
+    ) -> DiscussionResult:
+        result = original(collector, identifier, browser)
+        if identifier == "10" and fixture.activity_opens > 1:
+            raise IndividualUnavailable(identifier, "unavailable")
+        return result
+
+    monkeypatch.setattr(FacebookRetrieval, "read_discussion", read)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "unavailable-late", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            collector = fixture.collector(browser)
+            result = collector.collect()
+            assert {str(record.payload["id"]) for record in result.records} == {
+                "10",
+                "10100",
+                "10101",
+                "20",
+                "20100",
+                "20101",
+                "30",
+                "30100",
+                "30101",
+            }
+            assert "10" in collector.expanded
+            assert collector.unavailable == {}
+            counts = collector.accumulator.progress_counts()
+            assert (counts["records"], counts["posts"], counts["comments"], counts["replies"]) == (
+                9,
+                3,
+                3,
+                3,
+            )
+            assert result.completion.exclusions == []
+            warnings = [
+                event
+                for event in fixture.events
+                if event.operation == "collection.discussion.refresh_unavailable"
+            ]
+            assert len(warnings) == 1 and warnings[0].details["source_id"] == "10"
 
 
 @pytest.mark.browser

@@ -72,6 +72,19 @@ class CompleteFacebookFixture:
                 body='<button aria-label="Account">Account</button><main>This content isn\'t available right now</main>',
             )
             return
+        if self.mode == "unavailable-dialog":
+            route.fulfill(
+                content_type="text/html",
+                body=(
+                    '<button aria-label="Account">Account</button>'
+                    '<main><div role="feed"><div role="article">Background post</div></div></main>'
+                    '<div role="dialog"><div role="dialog">'
+                    "<span>This page isn't available right now</span>"
+                    "<p>This may be because of a technical error. Try reloading this page.</p>"
+                    '<button role="button">Go back</button></div></div>'
+                ),
+            )
+            return
         source = {
             "post_id": "10",
             "permalink_url": "https://www.facebook.com/groups/123/posts/10/",
@@ -266,6 +279,58 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
             if mode == "background-loading":
                 assert browser.evaluate("document.readyState") == "interactive"
                 assert Facebook().authenticated(browser)
+
+
+@pytest.mark.browser
+def test_facebook_unavailable_dialog_excludes_current_discussion(tmp_path: Path) -> None:
+    """A foreground post error remains an exclusion when an unrelated feed is behind it."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = "unavailable-dialog"
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-unavailable-dialog", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            with FacebookDiscussion(
+                browser, Facebook(), target, "10", TargetDeadline(30)
+            ) as adapter:
+                browser.navigate(target.post_url("10"))
+                with pytest.raises(IndividualUnavailable) as error:
+                    adapter.ready()
+                assert error.value.post_id == "10"
+                assert error.value.reason == "unavailable"
+
+
+@pytest.mark.browser
+def test_facebook_unavailable_dialog_preserves_other_visible_discussions(tmp_path: Path) -> None:
+    """Hidden, background and quoted error text cannot exclude the active source post."""
+    fixture = CompleteFacebookFixture()
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    message = "This page isn't available right now"
+    cases = [
+        '<div role="dialog" hidden>'
+        + message
+        + '</div><main><div role="article">Post</div></main>',
+        '<main><div role="feed">' + message + "</div></main>"
+        '<div role="dialog"><div role="article">Active post</div></div>',
+        '<main><div role="dialog"><div role="article">' + message + "</div></div></main>",
+        '<main><div role="article">Post</div></main><div role="dialog">'
+        + message
+        + '</div><div role="dialog">Another dialog</div>',
+    ]
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-error-scope", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            with FacebookDiscussion(
+                browser, Facebook(), target, "10", TargetDeadline(30)
+            ) as adapter:
+                browser.navigate(target.post_url("10"))
+                for body in cases:
+                    browser._owned_page().set_content(
+                        '<button aria-label="Account">Account</button>' + body
+                    )
+                    adapter.ready()
 
 
 @pytest.mark.browser

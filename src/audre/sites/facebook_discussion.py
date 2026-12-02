@@ -33,6 +33,20 @@ class FacebookDiscussion:
     )
     sort_control = '[role="button"]:visible:is(:text-is("Most relevant"),:has(:text-is("Most relevant")),:text-is("Newest"),:has(:text-is("Newest")))'
     active_dialog = '[role="dialog"]:visible:not(:has([role="dialog"]:visible))'
+    unavailable_dialog = """() => {
+        const visible = e => e.getClientRects().length > 0
+            && getComputedStyle(e).visibility !== 'hidden';
+        const visibleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+        const dialogs = visibleDialogs.filter(dialog =>
+            !visibleDialogs.some(other => other !== dialog && dialog.contains(other)));
+        if (dialogs.length !== 1) return false;
+        const dialog = dialogs[0];
+        if ([...dialog.querySelectorAll('[role="feed"],[role="article"]')].some(visible))
+            return false;
+        return [...dialog.querySelectorAll('*')].some(element => visible(element)
+            && (element.innerText || '').trim().toLowerCase()
+                === "this page isn't available right now");
+    }"""
 
     def __init__(
         self,
@@ -103,7 +117,9 @@ class FacebookDiscussion:
         if self.target.post_id(self.browser.url) != self.post_id:
             raise AudreError("Facebook discussion navigation left its target post")
         self.site.require_authenticated(self.browser, timeout_ms=self.deadline.timeout_ms())
-        if self.browser.evaluate(FacebookPage.unavailable):
+        if self.browser.evaluate(FacebookPage.unavailable) or self.browser.evaluate(
+            self.unavailable_dialog
+        ):
             raise IndividualUnavailable(self.post_id, "unavailable")
 
     def menu_less(self) -> bool:

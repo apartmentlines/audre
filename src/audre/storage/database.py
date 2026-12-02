@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 class Database:
     """Share an engine across services while giving every operation its own session."""
 
+    SQLITE_BUSY_TIMEOUT_MS = 30_000
+
     def __init__(self, url: str | URL) -> None:
         self.engine: Engine = create_engine(url, hide_parameters=True)
         self.observe_transaction: Callable[[], AbstractContextManager[None]] | None = None
@@ -40,7 +42,7 @@ class Database:
         cursor = connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute(f"PRAGMA busy_timeout={Database.SQLITE_BUSY_TIMEOUT_MS}")
         finally:
             cursor.close()
 

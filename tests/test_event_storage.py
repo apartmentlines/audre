@@ -130,6 +130,43 @@ def test_writer_order_is_commit_order(database: Database, database_path: Path) -
         ]
 
 
+def test_event_writer_waits_for_slow_transaction(database: Database, database_path: Path) -> None:
+    """A concurrent publication lasting six seconds must not abort another run's events."""
+    entered, release, waiting, completed = Signal(), Signal(), Signal(), Signal()
+
+    def slow_writer() -> None:
+        with database.transaction() as session:
+            EventWriter(database, SecretRedactor()).write(session, StreamFixture.event("first"))
+            entered.set()
+            assert release.wait(15)
+
+    def event_writer() -> int | None:
+        other = Database(URL.create("sqlite", database=str(database_path)))
+        try:
+            waiting.set()
+            return EventWriter(other, SecretRedactor()).append(StreamFixture.event("second"))
+        finally:
+            other.close()
+            completed.set()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(slow_writer)
+        assert entered.wait(5)
+        second = workers.submit(event_writer)
+        try:
+            assert waiting.wait(5)
+            assert not completed.wait(6)
+        finally:
+            release.set()
+        first.result(timeout=5)
+        assert second.result(timeout=5) == 2
+    with database.read() as session:
+        assert list(session.scalars(select(EventRow.message).order_by(EventRow.id))) == [
+            "first",
+            "second",
+        ]
+
+
 def test_retention_intervals_preserve_scope_and_merge_adjacent_deletions(
     database: Database,
 ) -> None:

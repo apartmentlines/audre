@@ -82,6 +82,13 @@ HTTP health check to succeed. To start at boot and keep running after logout:
 loginctl enable-linger "${USER}"
 ```
 
+View the latest 100 journal entries for either service; add `-f` to follow live:
+
+```sh
+journalctl --user -u meilisearch.service -n 100
+journalctl --user -u audre-mcp.service -n 100
+```
+
 ## Manage accounts and access
 
 ```sh

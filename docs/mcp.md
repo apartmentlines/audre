@@ -50,6 +50,38 @@ Clients need authorization-code OAuth with S256 PKCE and resource
 client-ID metadata document retrieval is not. Restarting AUDRE retains registered
 clients and authorization. Expired or invalidated credentials require reconnecting.
 
+## Run as user services on Linux
+
+The [example units](../examples/systemd/) assume Meilisearch at
+`/usr/local/bin/meilisearch`, curl at `/usr/bin/curl`, and AUDRE installed in the
+pyenv virtualenv `audre` under `~/.pyenv`. Configure HTTPS/OAuth as above and
+[enable search](search.md#enable-search), using AUDRE's
+[default Linux directories](configuration.md#choose-installation-paths).
+
+From the repository root, install the units as your normal user:
+
+```sh
+install -d -m 700 ~/.config/systemd/user ~/.local/share/meilisearch
+install -m 600 examples/systemd/meilisearch.service examples/systemd/audre-mcp.service ~/.config/systemd/user/
+${EDITOR:-vi} ~/.config/systemd/user/meilisearch.service ~/.config/systemd/user/audre-mcp.service
+```
+
+Replace `your_secret_key_here` with the same secret in both installed files and
+adjust the commented settings as needed. Then enable and start both services:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now meilisearch.service audre-mcp.service
+systemctl --user status meilisearch.service audre-mcp.service
+```
+
+Both should report `active (running)`. AUDRE's startup waits for Meilisearch's
+HTTP health check to succeed. To start at boot and keep running after logout:
+
+```sh
+loginctl enable-linger "${USER}"
+```
+
 ## Manage accounts and access
 
 ```sh

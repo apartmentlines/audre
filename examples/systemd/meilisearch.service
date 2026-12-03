@@ -1,0 +1,31 @@
+[Unit]
+Description=Meilisearch
+
+[Service]
+Type=simple
+# Adjust if the binary is installed elsewhere.
+ExecStart=/usr/local/bin/meilisearch
+# Keep storage paths together when relocating data.
+WorkingDirectory=%h/.local/share/meilisearch
+Environment="MEILI_DB_PATH=%h/.local/share/meilisearch/data"
+Environment="MEILI_DUMP_DIR=%h/.local/share/meilisearch/dumps"
+Environment="MEILI_ENV=production"
+# Replace with the same secret used in audre-mcp.service.
+Environment="MEILI_MASTER_KEY=your_secret_key_here"
+Environment="MEILI_NO_ANALYTICS=true"
+# Tune indexing memory and the maximum HTTP request size.
+Environment="MEILI_MAX_INDEXING_MEMORY=500Mb"
+Environment="MEILI_HTTP_PAYLOAD_SIZE_LIMIT=1Mb"
+# Match AUDRE's [meilisearch].http_address.
+Environment="MEILI_HTTP_ADDR=127.0.0.1:7700"
+# Keep startup pending until HTTP is ready; increase the timeouts for slow starts.
+ExecStartPost=/usr/bin/curl --disable --fail --silent --show-error \
+    --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 60 \
+    --max-time 2 --output /dev/null http://${MEILI_HTTP_ADDR}/health
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

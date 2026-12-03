@@ -17,6 +17,7 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | Search collected content or repair index coverage | [Set up and use search](search.md) |
 | Browse targets and membership history | [Inspect targets](web.md#inspect-targets) |
 | Connect an MCP client and manage its access | [Connect clients](mcp.md) |
+| Run MCP and Meilisearch as Linux user services | [Install user services](mcp.md#run-as-user-services-on-linux) |
 | Diagnose a failure, follow logs, or export evidence | [Troubleshoot AUDRE](diagnostics.md) |
 | Customize a workflow | [Configure advanced plans](pipelines.md) |
 | Use an AI step | [Configure models](models.md) |

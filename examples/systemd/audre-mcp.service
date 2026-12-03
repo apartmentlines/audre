@@ -1,0 +1,18 @@
+[Unit]
+Description=AUDRE MCP server
+# Require Meilisearch to finish startup before each AUDRE start or restart.
+Requires=meilisearch.service
+After=meilisearch.service
+
+[Service]
+Type=exec
+# Adjust for a different pyenv root or virtualenv name.
+ExecStart=%h/.pyenv/versions/audre/bin/audre mcp serve
+# Replace with the same secret used in meilisearch.service.
+Environment="MEILI_MASTER_KEY=your_secret_key_here"
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=default.target

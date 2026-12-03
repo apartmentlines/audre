@@ -11,10 +11,11 @@ from meilisearch.errors import MeilisearchApiError
 from meilisearch.models.task import TaskInfo
 from sqlalchemy import delete, func, select, update
 
-from audre.domain.contracts import JsonObject
+from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import AudreError
 from audre.search.backend import SearchBackend, SearchUnavailable
 from audre.search.projection import SearchProjection
+from audre.search.progress import SearchProgress
 from audre.search.state import SearchState
 from audre.storage.database import Database
 from audre.storage.locks import Ownership
@@ -28,6 +29,7 @@ class SearchWriter:
         self.database = database
         self.backend = backend
         self.deadline = 0.0
+        self.progress: SearchProgress | None = None
 
     def identity(self) -> str:
         """Read the migration-assigned namespace; readers never create an index."""
@@ -41,24 +43,32 @@ class SearchWriter:
         """Leave recoverable work when the operation's total time allowance is exhausted."""
         if monotonic() >= self.deadline:
             raise SearchUnavailable("Indexing unfinished; run audre search sync to continue")
+        if self.progress is not None:
+            self.progress.report()
 
     def wait(self, client: Client, task_id: int, stamp: str | None = None) -> str:
         """Bound asynchronous polling and discard server-provided failure text."""
-        deadline = min(self.deadline, monotonic() + 10)
         while True:
             self.check_deadline()
-            if monotonic() >= deadline:
-                raise SearchUnavailable("Indexing unfinished; run audre search sync to continue")
             try:
                 task = client.get_task(task_id)
             except MeilisearchApiError as exc:
                 if exc.code == "task_not_found":
+                    if self.progress is not None:
+                        self.progress.task_id = self.progress.task_status = None
                     return "missing"
                 raise
             if stamp is not None and task.enqueued_at.isoformat() != stamp:
+                if self.progress is not None:
+                    self.progress.task_id = self.progress.task_status = None
                 return "missing"
             if task.status in {"succeeded", "failed", "canceled"}:
+                if self.progress is not None:
+                    self.progress.task_id = self.progress.task_status = None
                 return task.status
+            if self.progress is not None:
+                self.progress.task_id = task_id
+                self.progress.task_status = task.status
             sleep(0.05)
 
     def finish(self, client: Client) -> None:
@@ -172,21 +182,41 @@ class SearchWriter:
             for item in page.results:
                 value = dict(item)
                 result[str(value["id"])] = str(value.get("fingerprint", ""))
+            if self.progress is not None:
+                self.progress.remote_scanned += len(page.results)
             if offset + len(page.results) >= page.total or not page.results:
                 return result
             offset += len(page.results)
 
-    def sync(self, *, seconds: float | None = None) -> JsonObject:
+    def sync(
+        self,
+        *,
+        seconds: float | None = None,
+        notify: Callable[[Event], None] | None = None,
+    ) -> JsonObject:
         """Repair changed, missing and orphaned documents without truncating oversized content."""
         with Ownership(self.database).search(self.identity()):
             self.deadline = monotonic() + seconds if seconds is not None else float("inf")
-            return self.backend.call(self._sync)
+            self.progress = SearchProgress(notify)
+            try:
+                self.progress.report("preparing")
+                result = self.backend.call(self._sync)
+                self.progress.report("incomplete" if result["remaining"] else "complete")
+                return result
+            except BaseException:
+                self.progress.report("stopped")
+                raise
+            finally:
+                self.progress = None
 
     def _sync(self, client: Client) -> JsonObject:
         """Use remote equality as recovery evidence and successful tasks as write confirmation."""
         uid = self.identity()
         self.prepare(client, uid, create=True)
+        assert self.progress is not None
+        self.progress.report("scanning remote index")
         remote = self.remote(client, uid)
+        self.progress.report("indexing records")
         seen: set[str] = set()
         after = 0
         indexed = failed = 0
@@ -226,8 +256,10 @@ class SearchWriter:
             indexed += written
             failed += len(oversized)
             oversized_records.extend(oversized)
+            self.progress.checked += len(documents)
 
         orphans = sorted(set(remote) - seen)
+        self.progress.report("removing orphaned documents")
         for offset in range(0, len(orphans), 250):
             ids = orphans[offset : offset + 250]
             self.submit(
@@ -236,6 +268,7 @@ class SearchWriter:
                 {identifier: None for identifier in ids if identifier.isdecimal()},
                 lambda: client.index(uid).delete_documents(ids),
             )
+            self.progress.deleted += len(ids)
         with self.database.transaction() as session:
             session.execute(
                 delete(SearchRecordRow).where(
@@ -304,8 +337,12 @@ class SearchWriter:
                             "Server rejected the record as too large; content was not truncated"
                         )
                 oversized.append(int(str(document["id"])))
+                if self.progress is not None:
+                    self.progress.failed += 1
             else:
                 indexed += len(batch)
+                if self.progress is not None:
+                    self.progress.indexed += len(batch)
         return indexed, oversized
 
     def write_batch(self, client: Client, uid: str, batch: list[JsonObject]) -> None:

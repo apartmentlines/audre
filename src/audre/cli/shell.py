@@ -59,7 +59,7 @@ from audre.diagnostics.logging import EventLogging
 from audre.diagnostics.service import DiagnosticService
 from audre.diagnostics.follow import EventFollower
 from audre.diagnostics.reader import EventReader
-from audre.domain.contracts import JsonObject, Outcome
+from audre.domain.contracts import Event, JsonObject, Outcome
 from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.domain.event_queries import StatusQuery
 from audre.plans.runner import RunService
@@ -660,7 +660,7 @@ class AudreShell(Cmd):
                     data = service.status()
                     self.command_status = 0 if data["availability"] == "available" else 1
                 elif args.operation == "sync":
-                    data = service.writer.sync()
+                    data = service.writer.sync(notify=self.search_progress)
                     self.command_status = 1 if data["remaining"] else 0
                 else:
                     data = service.writer.clear()
@@ -671,6 +671,15 @@ class AudreShell(Cmd):
                 self.present("success" if self.command_status == 0 else "unavailable", data)
             else:
                 self.poutput(json.dumps(data, ensure_ascii=False, indent=2), apply_style=False)
+
+    def search_progress(self, event: Event) -> None:
+        """Flush foreground sync activity without contaminating the JSON result envelope."""
+        message = self.redactor.text(event.message)
+        if self.machine_output:
+            print(message, file=sys.stderr, flush=True)
+        else:
+            self.poutput(message, apply_style=False)
+            self.stdout.flush()
 
     @with_argparser(logs_parser)
     def do_logs(self, args: argparse.Namespace) -> None:

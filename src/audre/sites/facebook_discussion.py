@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from datetime import UTC, datetime
+import json
 from typing import Self
 from urllib.parse import urlsplit
 
@@ -99,9 +100,14 @@ class FacebookDiscussion:
             item["post"] == self.post_id for item in self.data.comments.values()
         ):
             return False
+        scope = self.scope()
+        notice = self.data.disabled_comment_notices.get(self.post_id)
         return self.browser.visible(
-            f'{self.scope()} :is(:text-is("No comments yet"),'
+            f'{scope} :is(:text-is("No comments yet"),'
             ':text-matches("^.+ turned off commenting for this post[.]$"))'
+        ) or (
+            notice is not None
+            and self.browser.visible(f"{scope} :text-is({json.dumps(notice, ensure_ascii=False)})")
         )
 
     def ready(self) -> None:

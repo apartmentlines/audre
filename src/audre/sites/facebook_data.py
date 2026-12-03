@@ -79,6 +79,7 @@ class FacebookData:
         self.feedback_posts: dict[str, str] = {}
         self.comment_totals: dict[str, int] = {}
         self.terminal_comment_ids: dict[str, set[str]] = {}
+        self.disabled_comment_notices: dict[str, str] = {}
 
     @staticmethod
     def objects(value: JsonValue) -> Iterator[JsonObject]:
@@ -306,6 +307,7 @@ class FacebookData:
             opaque = self.identifier(value.get("id"))
             if opaque in self.feedback_posts:
                 current = self.feedback_posts[opaque]
+                self._disabled_comment_notice(value, current)
             if current is not None:
                 self._comment_total(value, current)
             if opaque in self.comments:
@@ -347,12 +349,12 @@ class FacebookData:
             identities = self._terminal_comment_ids(
                 self.object(value.get("comment_rendering_instance_for_feed_location"))
             )
-            if identities:
+            if identities is not None:
                 self.terminal_comment_ids[post_id] = identities
 
     @classmethod
-    def _terminal_comment_ids(cls, rendering: JsonObject) -> set[str]:
-        """Recognize a fully supplied top-level connection with no filtered or reply work."""
+    def _terminal_comment_edges(cls, rendering: JsonObject) -> list[JsonValue] | None:
+        """Require terminal pagination, consistent counts and no hidden-work notices."""
         comments = cls.object(rendering.get("comments"))
         page = cls.object(comments.get("page_info"))
         edges = comments.get("edges")
@@ -365,12 +367,56 @@ class FacebookData:
             or page.get("has_next_page") is not False
             or page.get("has_previous_page") is not False
             or not isinstance(edges, list)
-            or not edges
             or type(count) is not int
             or type(total) is not int
             or not 0 <= count <= total <= len(edges)
         ):
-            return set()
+            return None
+        return edges
+
+    def _disabled_comment_notice(self, value: JsonObject, post_id: str) -> None:
+        """Bind a disabled-comment notice to complete, explicitly zero source feedback."""
+        total = self.object(
+            self.object(value.get("comment_rendering_instance")).get("comments")
+        ).get("total_count")
+        if (
+            "comments_disabled_notice_renderer" in value
+            or "comment_rendering_instance_for_feed_location" in value
+            or (
+                "have_comments_been_disabled" in value
+                and value["have_comments_been_disabled"] is not True
+            )
+            or ("can_viewer_comment" in value and value["can_viewer_comment"] is not False)
+            or ("comment_rendering_instance" in value and (type(total) is not int or total != 0))
+        ):
+            self.disabled_comment_notices.pop(post_id, None)
+        notice = self.object(value.get("comments_disabled_notice_renderer"))
+        text = self.object(notice.get("notice_message")).get("text")
+        rendering = self.object(value.get("comment_rendering_instance_for_feed_location"))
+        if (
+            value.get("have_comments_been_disabled") is True
+            and value.get("can_viewer_comment") is False
+            and type(total) is int
+            and total == 0
+            and self._terminal_comment_edges(rendering) == []
+            and isinstance(text, str)
+            and text.strip()
+        ):
+            self.disabled_comment_notices[post_id] = text
+
+    @classmethod
+    def _terminal_comment_ids(cls, rendering: JsonObject) -> set[str] | None:
+        """Recognize a fully supplied top-level connection with no filtered or reply work."""
+        edges = cls._terminal_comment_edges(rendering)
+        if edges is None:
+            return None
+        if not edges:
+            selected = cls.object(rendering.get("selected_intent"))
+            return (
+                set()
+                if selected.get("intent_token") == "CHRONOLOGICAL_UNFILTERED_INTENT_V1"
+                else None
+            )
         identities: set[str] = set()
         for edge in edges:
             node = cls.object(cls.object(edge).get("node"))
@@ -389,14 +435,14 @@ class FacebookData:
                 or replies.get("filtering_footer_string") != ""
                 or replies.get("has_only_low_quality_comments") is not False
             ):
-                return set()
+                return None
             identities.add(identifier)
         return identities
 
     def terminal_comments(self, post_id: str) -> bool:
         """Require every supplied edge and reject other observed comments or larger totals."""
         identities = self.terminal_comment_ids.get(post_id)
-        if not identities or self.comment_totals.get(post_id, len(identities) + 1) > len(
+        if identities is None or self.comment_totals.get(post_id, len(identities) + 1) > len(
             identities
         ):
             return False

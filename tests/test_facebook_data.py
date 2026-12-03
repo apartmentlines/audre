@@ -113,6 +113,163 @@ def menu_less_story() -> JsonObject:
     }
 
 
+def inclusive_empty_story() -> JsonObject:
+    """Supply complete unfiltered zero-comment evidence without a sort control."""
+    source = menu_less_story()
+    feedback = FacebookData.object(source["feedback"])
+    feedback["can_viewer_comment"] = False
+    feedback["have_comments_been_disabled"] = True
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    rendering["selected_intent"] = {
+        "title": "All comments",
+        "intent_token": "CHRONOLOGICAL_UNFILTERED_INTENT_V1",
+    }
+    FacebookData.object(rendering["comments"])["edges"] = []
+    return source
+
+
+def disabled_notice_story() -> JsonObject:
+    """Expose scoped disabled-comment proof alongside an empty filtered connection."""
+    source = inclusive_empty_story()
+    feedback = FacebookData.object(source["feedback"])
+    feedback["comments_disabled_notice_renderer"] = {
+        "notice_message": {"text": "Request to participate submitted for Fixture group"}
+    }
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    rendering["selected_intent"] = {
+        "title": "Most relevant",
+        "intent_token": "RANKED_FILTERED_INTENT_V1",
+    }
+    return source
+
+
+def test_disabled_comment_notice_is_scoped_and_does_not_complete_filtered_connections() -> None:
+    """Retain an independent empty-discussion proof without accepting a filtered connection."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(disabled_notice_story())
+    assert data.disabled_comment_notices == {
+        "10": "Request to participate submitted for Fixture group"
+    }
+    assert not data.terminal_comments("10")
+    assert not data.terminal_comments("20")
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("have_comments_been_disabled", False),
+        ("can_viewer_comment", True),
+        ("comments_disabled_notice_renderer", None),
+        ("overall_total", 1),
+        ("overall_total", False),
+        ("overall_total", None),
+        ("comment_rendering_instance_for_feed_location", {}),
+        ("filtering_footer_string", "Some comments are hidden"),
+    ],
+)
+def test_disabled_comment_notice_requires_explicit_consistent_proof(
+    field: str, value: JsonValue
+) -> None:
+    """Do not manufacture empty coverage from a notice without its matching source proof."""
+    source = disabled_notice_story()
+    feedback = FacebookData.object(source["feedback"])
+    if field == "overall_total":
+        comments = FacebookData.object(
+            FacebookData.object(feedback["comment_rendering_instance"])["comments"]
+        )
+        comments["total_count"] = value
+    elif field == "filtering_footer_string":
+        rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+        FacebookData.object(rendering["comments"])[field] = value
+    else:
+        feedback[field] = value
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(source)
+    assert not data.disabled_comment_notices
+    assert not data.terminal_comments("10")
+
+
+def test_disabled_comment_notice_is_revoked_by_contradictory_source_updates() -> None:
+    """Revoke stale disabled-comment proof when capability, notice or coverage changes."""
+    updates: tuple[JsonObject, ...] = (
+        {"have_comments_been_disabled": False},
+        {"can_viewer_comment": True},
+        {"comments_disabled_notice_renderer": None},
+        {"comment_rendering_instance_for_feed_location": {}},
+        {"comment_rendering_instance": {"comments": {"total_count": 1}}},
+    )
+    for update in updates:
+        data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+        data.consume(disabled_notice_story())
+        assert "10" in data.disabled_comment_notices
+        data.consume({"id": "feedback:10", **update})
+        assert not data.disabled_comment_notices
+
+
+def test_inclusive_empty_connection_proves_terminal_comment_coverage() -> None:
+    """Accept explicit complete empty source data without inventing a comment."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(inclusive_empty_story())
+    assert data.terminal_comments("10")
+    assert not data.terminal_comments("20")
+    assert [(item.id, item.kind) for item in data.thread("10")] == [("10", "post")]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("selected_intent", {"title": "All comments"}),
+        ("selected_intent", {"intent_token": "RANKED_UNFILTERED_INTENT_V1"}),
+        ("selected_intent", None),
+        ("has_next_page", True),
+        ("has_previous_page", True),
+        ("page_info", {}),
+        ("filtering_footer_string", "Some comments are hidden"),
+        ("geoblocked_comment_tombstones", [{}]),
+        ("intent_selection_footer_string", "Some comments are unavailable"),
+        ("total_count", 1),
+        ("count", None),
+        ("edges", None),
+    ],
+)
+def test_inclusive_empty_connection_rejects_missing_or_conflicting_proof(
+    field: str, value: JsonValue
+) -> None:
+    """Empty edges cannot finish filtered, paginated, hidden or incomplete source work."""
+    source = inclusive_empty_story()
+    feedback = FacebookData.object(source["feedback"])
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    connection = FacebookData.object(rendering["comments"])
+    if field in {
+        "selected_intent",
+        "geoblocked_comment_tombstones",
+        "intent_selection_footer_string",
+    }:
+        rendering[field] = value
+    elif field in {"has_next_page", "has_previous_page"}:
+        FacebookData.object(connection["page_info"])[field] = value
+    else:
+        connection[field] = value
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(source)
+    assert not data.terminal_comments("10")
+
+
+def test_inclusive_empty_connection_is_invalidated_by_new_source_work() -> None:
+    """Later comments, larger totals or incomplete connections revoke empty coverage."""
+    updates: tuple[JsonObject, ...] = (
+        {"comments": [comment("101")]},
+        {"comment_rendering_instance": {"comments": {"total_count": 1}}},
+        {"comment_rendering_instance_for_feed_location": {}},
+    )
+    for update in updates:
+        data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+        data.consume(inclusive_empty_story())
+        assert data.terminal_comments("10")
+        data.consume({"id": "feedback:10", **update})
+        assert not data.terminal_comments("10")
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

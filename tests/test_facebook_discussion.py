@@ -17,13 +17,18 @@ from audre.domain.interfaces import ResponseMessages
 from audre.sites.discussion import DiscussionTraversal, IndividualUnavailable
 from audre.sites.discussion_dom import DiscussionDOM
 from audre.sites.facebook import Facebook
-from audre.sites.facebook_data import FacebookTarget
+from audre.sites.facebook_data import FacebookData, FacebookTarget
 from audre.sites.facebook_discussion import FacebookDiscussion
 from audre.sites.recovery import ReadRecovery
 from audre.domain.interfaces import CollectionBrowserOperations
 from audre.sites.discussion import DiscussionResult
 from audre.sites.traversal import TargetDeadline
-from test_facebook_data import comment, menu_less_story
+from test_facebook_data import (
+    comment,
+    disabled_notice_story,
+    inclusive_empty_story,
+    menu_less_story,
+)
 
 
 class CompleteFacebookFixture:
@@ -92,15 +97,52 @@ class CompleteFacebookFixture:
             "message": {"text": "Short"},
             "feedback": {"id": "feedback:10"},
         }
+        if self.mode.startswith("source-disabled-notice"):
+            source = disabled_notice_story()
+            if self.mode.endswith("comment"):
+                FacebookData.object(source["feedback"])["comments"] = [comment("101")]
+            message = "Request to participate submitted for Fixture group"
+            if self.mode.endswith("unicode"):
+                message = 'Request to participate submitted for Fixture “Group” "β"'
+                feedback = FacebookData.object(source["feedback"])
+                feedback["comments_disabled_notice_renderer"] = {
+                    "notice_message": {"text": message}
+                }
+            outside = self.mode.endswith("outside")
+            marker = (
+                f"<span hidden>{message}</span>"
+                if self.mode.endswith("hidden")
+                else "" if outside or self.mode.endswith("missing") else f"<span>{message}</span>"
+            )
+            route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=(
+                    '<button aria-label="Account">Account</button><main>'
+                    '<div role="dialog"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                    + marker
+                    + "</div></main>"
+                    + (f"<span>{message}</span>" if outside else "")
+                    + '<script type="application/json">'
+                    + json.dumps(source)
+                    + "</script>"
+                ),
+            )
+            return
         if self.mode.startswith("menu-less"):
-            source = menu_less_story()
+            empty = self.mode == "menu-less-empty"
+            source = inclusive_empty_story() if empty else menu_less_story()
             route.fulfill(
                 content_type="text/html",
                 body=(
                     '<button aria-label="Account">Account</button><main><div role="dialog">'
                     '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
-                    '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
-                    "<span>fixture comment 100</span></div></div></main>"
+                    + (
+                        "<span>Request to participate submitted for Fixture group</span>"
+                        if empty
+                        else '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
+                        "<span>fixture comment 100</span></div>"
+                    )
+                    + "</div></main>"
                     '<script type="application/json">' + json.dumps(source) + "</script>"
                 ),
             )
@@ -354,6 +396,55 @@ def test_facebook_menu_less_discussion_retains_comment_despite_zero_summary(tmp_
                 assert result.items[1].payload["content"] == "fixture comment 100"
                 assert result.items[1].parent is not None
                 assert result.items[1].parent.key == ("post", "10")
+                assert result.expansions == 0
+                assert fixture.actions == []
+
+
+@pytest.mark.browser
+def test_facebook_source_disabled_notice_proves_empty_only_inside_active_discussion(
+    tmp_path: Path,
+) -> None:
+    """Keep filtered connections incomplete while accepting independently verified empty posts."""
+    fixture = CompleteFacebookFixture()
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-disabled-notice", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            for suffix in ("", "-unicode", "-hidden", "-outside", "-missing", "-comment"):
+                fixture.mode = f"source-disabled-notice{suffix}"
+                deadline = TargetDeadline(30)
+                with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                    traversal = DiscussionTraversal(adapter, deadline, lambda: None)
+                    if suffix in {"", "-unicode"}:
+                        result = traversal.collect(target.post_url("10"))
+                        assert [(item.id, item.kind) for item in result.items] == [("10", "post")]
+                        assert result.expansions == 0
+                    else:
+                        browser.navigate(target.post_url("10"))
+                        adapter.page.read(adapter.responses)
+                        with pytest.raises(AudreError, match="inclusive comment mode"):
+                            traversal.snapshot()
+                    assert not adapter.data.terminal_comments("10")
+
+
+@pytest.mark.browser
+def test_facebook_inclusive_empty_discussion_completes_without_sorter_or_empty_marker(
+    tmp_path: Path,
+) -> None:
+    """Use complete empty source evidence when a participation notice replaces comment controls."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = "menu-less-empty"
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-inclusive-empty", PacingPolicy("fast")) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(30)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+                assert [(item.id, item.kind) for item in result.items] == [("10", "post")]
+                assert result.items[0].payload["content"] == "Fixture post"
                 assert result.expansions == 0
                 assert fixture.actions == []
 

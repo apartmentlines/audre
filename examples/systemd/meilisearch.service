@@ -14,8 +14,8 @@ Environment="MEILI_ENV=production"
 Environment="MEILI_MASTER_KEY=your_secret_key_here"
 Environment="MEILI_NO_ANALYTICS=true"
 # Tune indexing memory and the maximum HTTP request size.
-Environment="MEILI_MAX_INDEXING_MEMORY=500Mb"
-Environment="MEILI_HTTP_PAYLOAD_SIZE_LIMIT=1Mb"
+Environment="MEILI_MAX_INDEXING_MEMORY=500MB"
+Environment="MEILI_HTTP_PAYLOAD_SIZE_LIMIT=1MB"
 # Match AUDRE's [meilisearch].http_address.
 Environment="MEILI_HTTP_ADDR=127.0.0.1:7700"
 # Keep startup pending until HTTP is ready; increase the timeouts for slow starts.

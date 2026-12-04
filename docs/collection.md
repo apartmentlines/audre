@@ -87,10 +87,10 @@ For Facebook, the table also supports `recent_activity_posts = 25`.
 
 | Setting | Effect |
 | --- | --- |
-| `historical_backstop_days` | Maximum age considered by chronological feeds, measured from the run boundary |
-| `timestamp_overlap_hours` | How far before the last successful feed timestamp to reread, limited by the backstop |
+| `historical_backstop_days` | Maximum age considered by chronological feeds and Facebook activity selection, measured from the run boundary |
+| `timestamp_overlap_hours` | How far before the last successful collection boundary to reread, limited by the backstop |
 | `collection_timeout_seconds` | Active time allowed per target across its passes and ordinary retries |
-| `recent_activity_posts` | Number of distinct Facebook Recent Activity discussions to inspect |
+| `recent_activity_posts` | Maximum number of distinct Facebook Recent Activity discussions within the post window |
 
 Increase the backstop before an initial run if you need more history. Increasing
 it later does not force a full backfill: existing feed checkpoints and overlap
@@ -101,7 +101,7 @@ Login assistance and site cooldown time are excluded from active deadlines.
 
 On the first collection, each chronological feed reads back to the historical
 backstop or a verified end of the available feed. On later runs it starts from the
-later of the backstop or its last successful timestamp minus the overlap. The end
+later of the backstop or its last successful collection boundary minus the overlap. The end
 boundary stays fixed for the plan execution, including all its targets and
 retries; records exactly on a boundary are included.
 
@@ -134,11 +134,13 @@ coverage.
 **New Posts** reads back to its cutoff and expands accessible comments and replies
 for each qualifying post, regardless of the comments' age.
 
-**Recent Activity** inspects the first configured number of distinct discussions
-in displayed order, or the available feed if shorter. It has no date cutoff.
-Discussions already read in New Posts count toward this sample.
+**Recent Activity** uses the same post-date window as New Posts. In displayed
+order, it stops at the first post before the cutoff, the configured maximum
+number of distinct posts, or the available feed's end, whichever comes first.
+Discussions already read in New Posts count toward this refresh sample.
 
-Recent Activity is a sample: new comments on other old posts may be missed.
+New Posts provides chronological coverage; activity order is not post-date order.
+Recent Activity does not expand posts outside the window.
 Textless attachments receive an `[AUDRE: ...]` description; that description is
 generated metadata, not OCR or source text. Media is not downloaded.
 

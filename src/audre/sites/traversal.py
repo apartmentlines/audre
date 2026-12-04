@@ -14,6 +14,7 @@ from pydantic import AwareDatetime
 from audre.domain.contracts import Contract, JsonObject, Nonempty
 from audre.domain.errors import AudreError
 from audre.domain.retrieval import (
+    ActivityCompletion,
     CollectionScope,
     FeedCompletion,
     FeedObservation,
@@ -47,10 +48,10 @@ class SourceWindow:
         if tracking.last_completed_run is not None and tracking.last_completed_run > self.run_start:
             raise AudreError("Committed feed coverage is newer than the attempt boundary")
         self.cutoff = self.backstop
-        if tracking.newest_timestamp is not None:
+        if tracking.last_completed_run is not None:
             self.cutoff = max(
                 self.backstop,
-                tracking.newest_timestamp - timedelta(hours=settings.timestamp_overlap_hours),
+                tracking.last_completed_run - timedelta(hours=settings.timestamp_overlap_hours),
             )
         self.initial = tracking.last_completed_run is None
         self.coverage_gap = (
@@ -151,6 +152,63 @@ class ChronologicalTraversal:
             reason=self.reason,
             boundary_timestamp=self.boundary if self.reason == "cutoff_reached" else None,
             observations=list(self.observations.values()),
+        )
+
+
+class ActivityTraversal:
+    """Stop an activity refresh sample at its first older post, count cap or verified end."""
+
+    def __init__(self, window: SourceWindow, limit: int) -> None:
+        if limit < 1:
+            raise ValueError("Activity post limit must be positive")
+        self.window = window
+        self.limit = limit
+        self.observations: dict[str, FeedObservation] = {}
+        self.seen: dict[str, datetime] = {}
+        self.reason: (
+            Literal["activity_count_reached", "window_reached", "feed_exhausted"] | None
+        ) = None
+        self.boundary: datetime | None = None
+
+    def observe(self, entries: Sequence[FeedEntry], *, exhausted: bool = False) -> None:
+        """Apply the post-age stop without treating activity order as chronological coverage."""
+        if self.reason is not None:
+            raise AudreError("Activity refresh sample is already complete")
+        for entry in entries:
+            if entry.placement == "non_feed":
+                continue
+            instant = entry.created_at
+            if instant is None:
+                raise AudreError("Activity post lacks an exact source creation timestamp")
+            identifier = entry.source_identity
+            if identifier in self.seen and self.seen[identifier] != instant:
+                raise AudreError("Activity post has contradictory creation timestamps")
+            self.seen[identifier] = instant
+            if instant > self.window.run_start:
+                continue
+            if instant < self.window.cutoff:
+                self.reason = "window_reached"
+                self.boundary = instant
+                break
+            self.observations.setdefault(
+                identifier, FeedObservation(source_identity=identifier, created_at=instant)
+            )
+            if len(self.observations) == self.limit:
+                self.reason = "activity_count_reached"
+                break
+        if self.reason is None and exhausted:
+            self.reason = "feed_exhausted"
+
+    def completion(self) -> ActivityCompletion:
+        """Expose only eligible discussion IDs and the observed sample-ending evidence."""
+        if self.reason is None:
+            raise AudreError("Activity refresh sample remains incomplete")
+        return ActivityCompletion(
+            requested_posts=self.limit,
+            cutoff=self.window.cutoff,
+            reason=self.reason,
+            boundary_timestamp=self.boundary,
+            source_identities=list(self.observations),
         )
 
 

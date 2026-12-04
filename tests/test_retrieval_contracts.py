@@ -50,7 +50,10 @@ def test_confirmed_activity_exclusions_preserve_sample_membership_without_invent
         passes=[
             FeedCompletion(pass_name="posts", cutoff=CUTOFF, reason="feed_exhausted"),
             ActivityCompletion(
-                requested_posts=1, reason="activity_count_reached", source_identities=["missing"]
+                requested_posts=1,
+                cutoff=CUTOFF,
+                reason="activity_count_reached",
+                source_identities=["missing"],
             ),
         ],
         exclusions=[
@@ -180,7 +183,7 @@ def test_missing_or_wrong_pass_never_forms_successful_result() -> None:
         [result.completion.passes[0], result.completion.passes[0]],
         [
             result.completion.passes[0],
-            ActivityCompletion(requested_posts=25, reason="feed_exhausted"),
+            ActivityCompletion(requested_posts=25, cutoff=CUTOFF, reason="feed_exhausted"),
         ],
     ):
         with pytest.raises(ValidationError):
@@ -297,19 +300,32 @@ def test_facebook_sample_counts_distinct_posts_and_requires_both_passes() -> Non
         base.completion.passes[0],
         ActivityCompletion(
             requested_posts=2,
+            cutoff=CUTOFF,
             reason="activity_count_reached",
             source_identities=["new-post", "old-post"],
         ),
     ]
-    result = TargetCollection(
-        records=[record.model_copy(update={"target": target}) for record in base.records],
-        completion=CollectionCompletion.model_validate(evidence),
-    )
+    completion = CollectionCompletion.model_validate(evidence)
+    records = [record.model_copy(update={"target": target}) for record in base.records]
+    with pytest.raises(ValidationError, match="outside the source window"):
+        TargetCollection(records=records, completion=completion)
+    records = [
+        (
+            record.model_copy(update={"source_posted_at": CUTOFF})
+            if record.source_identity == "old-post"
+            else record
+        )
+        for record in records
+    ]
+    result = TargetCollection(records=records, completion=completion)
     assert len(result.records) == 4
     for identities in (["new-post"], ["new-post", "new-post"], ["a", "b", "c"]):
         with pytest.raises(ValidationError):
             ActivityCompletion(
-                requested_posts=2, reason="activity_count_reached", source_identities=identities
+                requested_posts=2,
+                cutoff=CUTOFF,
+                reason="activity_count_reached",
+                source_identities=identities,
             )
 
 
@@ -322,6 +338,39 @@ def test_target_evidence_cannot_cross_site_or_community_boundaries() -> None:
         CollectionCompletion.model_validate(
             result.completion.model_dump() | {"source_target_id": "other"}
         )
+
+
+@pytest.mark.parametrize(
+    "boundary,count",
+    [(None, 0), (CUTOFF, 0), (NOW, 0), (CUTOFF - timedelta(seconds=1), 2)],
+)
+def test_activity_window_requires_evidence_that_precedes_the_count_limit(
+    boundary: datetime | None,
+    count: int,
+) -> None:
+    """Neither an in-window post nor an already-full sample proves a window stop."""
+    with pytest.raises(ValidationError):
+        ActivityCompletion(
+            requested_posts=2,
+            cutoff=CUTOFF,
+            reason="window_reached",
+            boundary_timestamp=boundary,
+            source_identities=[str(index) for index in range(count)],
+        )
+
+
+def test_activity_window_completion_retains_the_observed_older_boundary() -> None:
+    """An explicit older post justifies a short sample without claiming feed exhaustion."""
+    completion = ActivityCompletion(
+        requested_posts=25,
+        cutoff=CUTOFF,
+        reason="window_reached",
+        boundary_timestamp=CUTOFF - timedelta(seconds=1),
+        source_identities=["eligible"],
+    )
+    assert len(completion.source_identities) == 1
+    with pytest.raises(ValidationError, match="requires window completion"):
+        ActivityCompletion.model_validate(completion.model_dump() | {"reason": "feed_exhausted"})
 
 
 def test_unavailable_parent_needs_known_ancestry_and_dated_evidence() -> None:

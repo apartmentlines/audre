@@ -170,6 +170,8 @@ class ControlledSite:
             self.barrier.wait(timeout=10)
         if self.mode == "transient" and self.calls == 1 or self.mode == "exhaust":
             raise AudreError("Controlled service unavailable", ErrorCategory.TRANSIENT, 0.001)
+        if self.mode == "read_exhausted":
+            raise AudreError("Read retry allowance exhausted", ErrorCategory.EXHAUSTED)
         if self.mode in {"transport", "driver"} and self.calls == 1:
             raise (
                 BrowserTransportError("body_evicted")
@@ -212,6 +214,7 @@ class ControlledSite:
         second = (
             ActivityCompletion(
                 requested_posts=options.recent_activity_posts,
+                cutoff=cutoff,
                 reason="feed_exhausted",
                 source_identities=[record.source_identity],
             )
@@ -367,6 +370,7 @@ def test_parallel_plans_have_distinct_worker_owners_and_independent_commits(
         ("hard", ErrorCategory.HARD),
         ("invalid_parent", ErrorCategory.HARD),
         ("exhaust", ErrorCategory.EXHAUSTED),
+        ("read_exhausted", ErrorCategory.EXHAUSTED),
     ],
 )
 def test_failed_target_discards_its_work_and_continues_unrelated_plan(
@@ -376,6 +380,9 @@ def test_failed_target_discards_its_work_and_continues_unrelated_plan(
     result = runner.service.run("default")
     assert [item.attempt.outcome for item in result.attempts] == [Outcome.FAILED, Outcome.SUCCEEDED]
     assert result.attempts[0].category == category
+    if mode != "exhaust":
+        assert runner.sites["facebook"].calls == 1
+        assert not any(event.operation == "retry.scheduled" for event in runner.events())
     assert (
         runner.count(RecordRow)
         == runner.count(PublicationRow)

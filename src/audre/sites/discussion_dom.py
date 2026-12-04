@@ -62,6 +62,26 @@ class DiscussionDOM:
             const url = new URL(link.href, location.href);
             return url.searchParams.get('reply_comment_id') || url.searchParams.get('comment_id');
         }).filter(Boolean))];
+        const ownLinks = article => [...article.querySelectorAll('a[href]')]
+            .filter(a=>a.closest('[role="article"]') === article);
+        const replyOwner = (container, identities) => {
+            const wrapper = parent(container);
+            if (!wrapper || roots.includes(wrapper)) return null;
+            const articles = [...wrapper.querySelectorAll('[role="article"]')];
+            if (wrapper.matches('[role="article"]')) articles.unshift(wrapper);
+            const links = articles.filter(article=>!container.contains(article)).flatMap(ownLinks);
+            const owners = commentIDs(links);
+            if (owners.length !== 1 || identities.includes(owners[0])) return null;
+            const sources = elements => elements.map(a=>new URL(a.href, location.href))
+                .filter(url=>url.searchParams.has('comment_id') || url.searchParams.has('reply_comment_id'));
+            const replies = sources([...container.querySelectorAll('[role="article"]')].flatMap(ownLinks));
+            if (!replies.length || replies.some(url=>!url.searchParams.get('comment_id') ||
+                !url.searchParams.get('reply_comment_id'))) return null;
+            const root = replies[0].searchParams.get('comment_id');
+            if (replies.some(url=>url.searchParams.get('comment_id') !== root) ||
+                sources(links).some(url=>url.searchParams.get('comment_id') !== root)) return null;
+            return owners[0];
+        };
         const source = e => {
             const replyControl = /repl(?:y|ies)/i.test(e.innerText || e.textContent);
             let current = e;
@@ -69,15 +89,17 @@ class DiscussionDOM:
                 if (current.hasAttribute('thingid')) return current.getAttribute('thingid');
                 if (current.matches('shreddit-post[id]')) return current.getAttribute('id');
                 if (current.getAttribute('role') === 'article') {
-                    const links = [...current.querySelectorAll('a[href]')].filter(
-                        a=>a.closest('[role="article"]') === current);
-                    const ids = commentIDs(links);
+                    const ids = commentIDs(ownLinks(current));
                     if (ids.length > 1) throw new Error('Ambiguous comment control identity');
                     if (ids.length) return ids[0];
                 } else if (replyControl && !roots.includes(current)) {
                     const ids = commentIDs([...current.querySelectorAll('[role="article"] a[href]')]);
-                    if (ids.length > 1) throw new Error('Ambiguous reply control identity');
-                    if (ids.length) return ids[0];
+                    if (ids.length) {
+                        const owner = replyOwner(current, ids);
+                        if (owner) return owner;
+                        if (ids.length > 1) throw new Error('Ambiguous reply control identity');
+                        return ids[0];
+                    }
                 }
                 if (roots.includes(current)) break;
                 current = parent(current);

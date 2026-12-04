@@ -25,7 +25,7 @@ class RedditRetrievalSettings(RetrievalSettings):
 
 
 class FacebookRetrievalSettings(RetrievalSettings):
-    """Bound only the distinct discussion sample from Recent Activity."""
+    """Cap the Recent Activity sample inside the chronological post window."""
 
     recent_activity_posts: int = Field(default=25, ge=1, le=1000, strict=True)
 
@@ -128,11 +128,13 @@ class FeedCompletion(Contract):
 
 
 class ActivityCompletion(Contract):
-    """Record the exact distinct Facebook activity sample, including cross-pass overlap."""
+    """Record a window-bounded Facebook refresh sample, including cross-pass overlap."""
 
     pass_name: Literal["activity"] = "activity"
     requested_posts: int = Field(ge=1, le=1000, strict=True)
-    reason: Literal["activity_count_reached", "feed_exhausted"]
+    cutoff: AwareDatetime
+    reason: Literal["activity_count_reached", "window_reached", "feed_exhausted"]
+    boundary_timestamp: AwareDatetime | None = None
     source_identities: list[Nonempty] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -145,6 +147,13 @@ class ActivityCompletion(Contract):
             raise ValueError("Activity sample exceeds the requested post count")
         if self.reason == "activity_count_reached" and count != self.requested_posts:
             raise ValueError("Activity count completion requires the requested distinct posts")
+        if self.reason == "window_reached":
+            if self.boundary_timestamp is None or self.boundary_timestamp >= self.cutoff:
+                raise ValueError("Activity window completion requires a strictly older post")
+            if count == self.requested_posts:
+                raise ValueError("Activity post limit was reached before the window boundary")
+        elif self.boundary_timestamp is not None:
+            raise ValueError("Activity post boundary requires window completion")
         return self
 
 
@@ -190,11 +199,16 @@ class CollectionCompletion(Contract):
         if len(excluded) != len(set(excluded)):
             raise ValueError("Confirmed individual exclusions must be deduplicated")
         for item in self.passes:
+            if item.cutoff > self.run_start:
+                raise ValueError("Feed cutoff exceeds the run boundary")
             if isinstance(item, FeedCompletion):
-                if item.cutoff > self.run_start:
-                    raise ValueError("Feed cutoff exceeds the run boundary")
                 if any(observed.created_at > self.run_start for observed in item.observations):
                     raise ValueError("Feed observation exceeds the run boundary")
+        if self.scope.site == "facebook":
+            posts = next(item for item in self.passes if item.pass_name == "posts")
+            activity = next(item for item in self.passes if item.pass_name == "activity")
+            if activity.cutoff != posts.cutoff:
+                raise ValueError("Facebook activity and posts require the same source window")
         return self
 
 
@@ -243,6 +257,11 @@ class TargetCollection(Contract):
                         continue
                     if record is None or record.payload.get("node_type") != "post":
                         raise ValueError("Activity sample lacks a matching staged post")
+                    if (
+                        record.source_posted_at is None
+                        or not item.cutoff <= record.source_posted_at <= self.completion.run_start
+                    ):
+                        raise ValueError("Activity post is outside the source window")
         return self
 
 

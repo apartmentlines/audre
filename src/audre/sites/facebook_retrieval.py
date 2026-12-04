@@ -29,6 +29,7 @@ from audre.sites.retrieval import SourceAccumulator, TargetReadContext
 from audre.sites.recovery import ReadRecovery
 from audre.domain.interfaces import CollectionBrowserOperations
 from audre.sites.traversal import (
+    ActivityTraversal,
     ChronologicalTraversal,
     SourceWindow,
     TraversalProgress,
@@ -195,14 +196,18 @@ class FacebookRetrieval:
                 self.target.post_url(identifier)
             )
 
-    def posts(self) -> FeedCompletion:
-        """Select New Posts to the source cutoff, then completely read every selected discussion."""
-        self.active_pass = "posts"
-        window = SourceWindow(
+    def post_window(self) -> SourceWindow:
+        """Share one checkpoint-derived post window across both Facebook passes."""
+        return SourceWindow(
             self.context.attempt.run_start,
             self.settings,
             self.context.feeds(self.scope).get("posts", FeedTracking()),
         )
+
+    def posts(self) -> FeedCompletion:
+        """Select New Posts to the source cutoff, then completely read every selected discussion."""
+        self.active_pass = "posts"
+        window = self.post_window()
         self.event(
             "collection.pass.started",
             "Required Facebook New Posts read started",
@@ -272,15 +277,20 @@ class FacebookRetrieval:
         return completion
 
     def activity(self) -> ActivityCompletion:
-        """Keep the first distinct activity discussions, counting completed cross-pass overlaps."""
+        """Refresh within the post window until its boundary or distinct-post cap is reached."""
         self.active_pass = "activity"
         limit = self.settings.recent_activity_posts
+        window = self.post_window()
+        traversal = ActivityTraversal(window, limit)
         self.event(
             "collection.pass.started",
             "Required Facebook Recent Activity read started",
             {
                 "pass": "activity",
                 "requested_posts": limit,
+                "cutoff": window.cutoff.isoformat(),
+                "run_start": window.run_start.isoformat(),
+                "initial_historical_limit": window.initial,
             },
         )
         selected: dict[str, JsonObject] = {}
@@ -291,16 +301,10 @@ class FacebookRetrieval:
             while True:
                 self.check()
                 self.feed_batches += 1
-                for entry in batch.entries:
-                    if entry.source_identity in selected:
-                        selected[entry.source_identity].update(
-                            batch.signals.get(entry.source_identity, {})
-                        )
-                    elif len(selected) < limit:
-                        selected[entry.source_identity] = dict(
-                            batch.signals.get(entry.source_identity, {})
-                        )
-                if len(selected) == limit or feed.true_end:
+                traversal.observe(batch.entries, exhausted=feed.true_end)
+                for identifier in traversal.observations:
+                    selected.setdefault(identifier, {}).update(batch.signals.get(identifier, {}))
+                if traversal.reason is not None:
                     break
                 progress.loaded(
                     [entry.source_identity for entry in batch.entries],
@@ -312,13 +316,13 @@ class FacebookRetrieval:
                 batch = feed.read()
         for identifier, signals in selected.items():
             self.discussion(identifier, signals)
-        completion = ActivityCompletion(
-            requested_posts=limit,
-            reason="activity_count_reached" if len(selected) == limit else "feed_exhausted",
-            source_identities=[
-                self.accumulator.identity(SourceReference(kind="post", id=identifier))
-                for identifier in selected
-            ],
+        completion = traversal.completion().model_copy(
+            update={
+                "source_identities": [
+                    self.accumulator.identity(SourceReference(kind="post", id=identifier))
+                    for identifier in selected
+                ]
+            },
         )
         self.event(
             "collection.pass.completed",
@@ -327,9 +331,15 @@ class FacebookRetrieval:
                 "pass": "activity",
                 "reason": completion.reason,
                 "selected_posts": len(selected),
+                "cutoff": completion.cutoff.isoformat(),
+                "boundary_timestamp": (
+                    completion.boundary_timestamp.isoformat()
+                    if completion.boundary_timestamp is not None
+                    else None
+                ),
                 "reused_discussions": self.reused,
                 "individual_exclusions": len(self.unavailable),
-                "coverage": "first distinct activity discussions; not all group comment activity",
+                "coverage": "window-bounded activity refresh sample",
             },
         )
         return completion
@@ -350,7 +360,7 @@ class FacebookRetrieval:
                 "expansion_actions": self.expansions,
                 "feed_batches": self.feed_batches,
                 "reused_discussions": self.reused,
-                "coverage": "first distinct activity discussions; not all group comment activity",
+                "coverage": "window-bounded activity refresh sample",
             },
         )
         return result

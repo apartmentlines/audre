@@ -92,8 +92,10 @@ class CollectionBrowserOperations(BrowserOperations, Protocol):
         """Read structured source data within a finite site-owned operation budget."""
         ...
 
-    def scroll(self, distance: int) -> None:
-        """Scroll using the active pacing policy."""
+    def scroll(
+        self, distance: int, *, selector: str | None = None, timeout_ms: float = 15_000
+    ) -> None:
+        """Scroll using the active pacing policy, optionally over a scoped element."""
         ...
 
     def count(self, selector: str) -> int:

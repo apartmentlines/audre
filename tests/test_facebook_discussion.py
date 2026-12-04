@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import Error as BrowserError, Route
+from playwright.sync_api import Error as BrowserError, Route, TimeoutError as BrowserTimeout
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.session import BrowserWorker
@@ -26,9 +26,108 @@ from audre.sites.traversal import TargetDeadline
 from test_facebook_data import (
     comment,
     disabled_notice_story,
+    final_comment_page,
     inclusive_empty_story,
     menu_less_story,
+    paginated_story,
 )
+
+
+class DelayedPaginationFixture:
+    """Delay a source-confirmed next-page control beyond the initial quiet DOM snapshot."""
+
+    def __init__(
+        self, available: bool = True, automatic: bool = False, scrolling: bool = False
+    ) -> None:
+        self.available = available
+        self.automatic = automatic
+        self.scrolling = scrolling
+        self.requests = 0
+
+    def route(self, route: Route) -> None:
+        """Serve initial feedback and a continuation reached only by its normal UI control."""
+        if "/api/graphql/" in route.request.url:
+            self.requests += 1
+            packet = final_comment_page()
+            if self.scrolling:
+                rendering = FacebookData.object(
+                    packet["comment_rendering_instance_for_feed_location"]
+                )
+                connection = FacebookData.object(rendering["comments"])
+                connection["edges"] = [{"node": comment(str(100 + self.requests))}]
+                connection["page_info"] = {
+                    "has_next_page": self.requests < 2,
+                    "has_previous_page": True,
+                }
+            route.fulfill(content_type="application/json", body=json.dumps(packet))
+            return
+        script = (
+            """let loaded = 0, loading = false;
+        async function loadNext(button) {
+            if (loading) return;
+            loading = true;
+            document.querySelector('#pagination').setAttribute('aria-busy', 'true');
+            await fetch('https://www.facebook.com/api/graphql/').then(r=>r.json());
+            loaded++;
+            document.querySelector('#comments').insertAdjacentHTML('beforeend',
+                (SCROLLING ? '<div style="height:1000px"></div>' : '') +
+                '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=' + (100 + loaded) + '">Comment</a><span>fixture comment</span></div>');
+            button.remove();
+            document.querySelector('#pagination').removeAttribute('aria-busy');
+            loading = false;
+        }
+        function menu() {
+            document.querySelector('#menu').innerHTML =
+                '<div role="menuitem" onclick="inclusive()"><span>All comments</span></div>';
+        }
+        function inclusive() {
+            document.querySelector('#sort').textContent = 'All comments';
+            document.querySelector('#menu').innerHTML = '';
+            document.querySelector('#source').textContent = JSON.stringify(INCLUSIVE_SOURCE);
+            if (SCROLLING) {
+                const pane = document.querySelector('#pane');
+                pane.style.cssText = 'height:200px;overflow:auto';
+                document.querySelector('#comments').insertAdjacentHTML('afterbegin', '<div style="height:1000px"></div>');
+                pane.onscroll = () => {
+                    if (loaded < 2 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 100)
+                        loadNext(document.createElement('button'));
+                };
+                return;
+            }
+            if (AVAILABLE) {
+                setTimeout(()=>{
+                    const button = document.createElement('button');
+                    button.textContent = 'View more comments';
+                    button.onclick = ()=>loadNext(button);
+                    if (AUTOMATIC) loadNext(button);
+                    else document.querySelector('#pagination').append(button);
+                }, 1200);
+            }
+        }""".replace("AVAILABLE", json.dumps(self.available))
+            .replace("AUTOMATIC", json.dumps(self.automatic))
+            .replace("SCROLLING", json.dumps(self.scrolling))
+            .replace("INCLUSIVE_SOURCE", json.dumps(paginated_story()))
+        )
+        initial = paginated_story()
+        rendering = FacebookData.object(
+            FacebookData.object(initial["feedback"])["comment_rendering_instance_for_feed_location"]
+        )
+        rendering["selected_intent"] = {"intent_token": "RANKED_FILTERED_INTENT_V1"}
+        route.fulfill(
+            content_type="text/html; charset=utf-8",
+            body=(
+                '<button aria-label="Account">Account</button><main><div role="dialog">'
+                '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                '<div id="sort" role="button" onclick="menu()">Most relevant</div><div id="menu"></div><div id="pane"><div id="comments">'
+                '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
+                '<span>fixture comment 100</span></div></div><div id="pagination"></div></div></div></main>'
+                '<script id="source" type="application/json">'
+                + json.dumps(initial)
+                + "</script><script>"
+                + script
+                + "</script>"
+            ),
+        )
 
 
 class CompleteFacebookFixture:
@@ -233,6 +332,70 @@ class CompleteFacebookFixture:
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("automatic", [False, True])
+def test_facebook_waits_for_source_confirmed_comment_pagination(
+    tmp_path: Path, automatic: bool
+) -> None:
+    """Read the next page even when its control appears after a quiet initial surface."""
+    fixture = DelayedPaginationFixture(automatic=automatic)
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-delayed-pagination", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(30)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+            assert [item.id for item in result.items] == ["10", "100", "101"]
+            assert fixture.requests == 1
+            assert result.expansions == (0 if automatic else 1)
+
+
+@pytest.mark.browser
+def test_facebook_scrolls_pending_comment_pages_inside_the_active_pane(tmp_path: Path) -> None:
+    """Drain multiple lazy pages in a nested pane without a continuation button."""
+    fixture = DelayedPaginationFixture(scrolling=True)
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-scroll-pagination", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(25)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+                assert not adapter.data.pending_comment_pages
+            assert [item.id for item in result.items] == ["10", "100", "101", "102"]
+            assert fixture.requests == 2
+            assert result.expansions == 0
+            assert browser.evaluate("scrollY") == 0
+
+
+@pytest.mark.browser
+def test_facebook_pending_pagination_cannot_finish_without_a_control(tmp_path: Path) -> None:
+    """Fail incomplete source work when the next-page control never becomes available."""
+    fixture = DelayedPaginationFixture(available=False)
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-missing-pagination", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(3)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                with pytest.raises((AudreError, BrowserTimeout)):
+                    DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                        target.post_url("10")
+                    )
+            assert fixture.requests == 0
+
+
+@pytest.mark.browser
 def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path: Path) -> None:
     """Resolve identical reply labels outside articles and reject an unscoped shared wrapper."""
     with BrowserWorker() as worker:
@@ -265,6 +428,98 @@ def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path
                     extra.querySelector('a').href += '&reply_comment_id=201';
                     section.firstElementChild.append(extra);
                 }""")
+            with pytest.raises(BrowserError, match="Ambiguous reply control identity"):
+                dom.read()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("owner", [100, 200])
+def test_facebook_expanded_reply_list_retains_its_sibling_owner(tmp_path: Path, owner: int) -> None:
+    """Keep a reply control bound to its owner as sibling reply articles accumulate."""
+    owner_query = f"comment_id=100&reply_comment_id={owner}" if owner != 100 else "comment_id=100"
+    prefix = "https://www.facebook.com/groups/123/posts/10/?"
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-expanded-controls", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().set_content(
+                '<main><section><div role="article">'
+                f'<a href="{prefix}{owner_query}">Owner</a></div><div id="replies">'
+                + "".join(
+                    f'<div role="article"><a href="{prefix}comment_id=100&reply_comment_id={identifier}">Reply</a></div>'
+                    for identifier in (201,)
+                )
+                + '<div><button id="more">View 13 replies</button></div></div></section></main>'
+            )
+            dom = DiscussionDOM(browser, FacebookDiscussion.roots, TargetDeadline(30))
+            assert [control.token for control in dom.read().controls] == [
+                f"{owner}:view 13 replies"
+            ]
+            for identifier in (202, 203):
+                browser._owned_page().evaluate(
+                    """identifier => {
+                        const replies = document.querySelector('#replies');
+                        const extra = replies.querySelector('[role=article]').cloneNode(true);
+                        const url = new URL(extra.querySelector('a').href);
+                        url.searchParams.set('reply_comment_id', String(identifier));
+                        extra.querySelector('a').href = url.href;
+                        replies.prepend(extra);
+                    }""",
+                    identifier,
+                )
+                assert [control.token for control in dom.read().controls] == [
+                    f"{owner}:view 13 replies"
+                ]
+            browser._owned_page().locator("#more").evaluate("e => e.remove()")
+            assert dom.read().controls == []
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "mixed_threads",
+        "different_owner_thread",
+        "multiple_owners",
+        "missing_owner",
+        "unidentified_reply",
+    ],
+)
+def test_facebook_expanded_reply_list_rejects_unverified_owners(
+    tmp_path: Path, variant: str
+) -> None:
+    """Reject partial or conflicting permalink proof instead of choosing a sibling article."""
+    prefix = "https://www.facebook.com/groups/123/posts/10/?"
+    owner_query = (
+        "comment_id=999&reply_comment_id=200"
+        if variant == "different_owner_thread"
+        else "comment_id=100&reply_comment_id=200"
+    )
+    if variant == "missing_owner":
+        owner_query = ""
+    second_query = (
+        "comment_id=999&reply_comment_id=202"
+        if variant == "mixed_threads"
+        else "comment_id=100&reply_comment_id=202"
+    )
+    if variant == "unidentified_reply":
+        second_query = "comment_id=100"
+    extra = (
+        f'<div role="article"><a href="{prefix}comment_id=100&reply_comment_id=250">Other owner</a></div>'
+        if variant == "multiple_owners"
+        else ""
+    )
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-unverified-controls", PacingPolicy("fast")
+        ) as browser:
+            browser._owned_page().set_content(
+                f'<main><section><div role="article"><a href="{prefix}{owner_query}">Owner</a></div>{extra}'
+                f'<div><div role="article"><a href="{prefix}comment_id=100&reply_comment_id=201">Reply</a></div>'
+                f'<div role="article"><a href="{prefix}{second_query}">Reply</a></div>'
+                "<div><button>View 13 replies</button></div></div></section></main>"
+            )
+            dom = DiscussionDOM(browser, FacebookDiscussion.roots, TargetDeadline(30))
             with pytest.raises(BrowserError, match="Ambiguous reply control identity"):
                 dom.read()
 

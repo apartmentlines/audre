@@ -49,7 +49,7 @@ class RecoveryFixture:
         self.pages += 1
         self.closed += 1
 
-    def recovery(self) -> ReadRecovery:
+    def recovery(self, *, fresh_page: bool = True) -> ReadRecovery:
         return ReadRecovery(
             cast(CollectionBrowserOperations, self),
             self.deadline,
@@ -58,6 +58,7 @@ class RecoveryFixture:
             site="facebook",
             target=self.scope.target,
             source_id="43",
+            fresh_page=fresh_page,
         )
 
 
@@ -75,13 +76,86 @@ def test_read_escalates_to_fresh_page_with_bounded_target_budget(
         return "complete"
 
     assert fixture.recovery().run(read) == "complete"
-    assert calls == 3 and fixture.pages == fixture.closed == 1
+    assert calls == 3 and fixture.pages == fixture.closed == 2
     assert fixture.deadline.read_retries == 2
     assert [event.details["recovery"] for event in fixture.events] == [
-        "reopen",
+        "fresh_page",
         "fresh_page",
     ]
     assert fixture.now == pytest.approx(3)
+
+
+@pytest.mark.parametrize("used_retries", [0, 5])
+def test_broken_page_is_replaced_on_the_next_allowed_retry(
+    monkeypatch: pytest.MonkeyPatch, used_retries: int
+) -> None:
+    """Recover an unreloadable document even when only one target retry remains."""
+    fixture = RecoveryFixture(monkeypatch)
+    fixture.deadline.read_retries = used_retries
+    calls = 0
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        nonlocal calls
+        calls += 1
+        if fixture.pages == 0:
+            raise BrowserTimeout("document remains broken across reloads")
+        return "complete"
+
+    assert fixture.recovery().run(read) == "complete"
+    assert calls == 2
+    assert fixture.pages == fixture.closed == 1
+    assert fixture.deadline.read_retries == used_retries + 1
+    assert [event.details["recovery"] for event in fixture.events] == ["fresh_page"]
+
+
+def test_exhausted_read_cannot_trigger_a_whole_target_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expose retry exhaustion as terminal to the outer execution policy."""
+    fixture = RecoveryFixture(monkeypatch)
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        raise BrowserTimeout("incomplete")
+
+    with pytest.raises(AudreError) as error:
+        fixture.recovery().run(read)
+    assert error.value.category == ErrorCategory.EXHAUSTED
+    assert fixture.deadline.read_retries == 2
+
+
+def test_feed_recovery_preserves_its_page_when_replacement_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retry the complete initial feed read without replacing its captured page."""
+    fixture = RecoveryFixture(monkeypatch)
+    calls = 0
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise BrowserTimeout("incomplete")
+        return "complete"
+
+    assert fixture.recovery(fresh_page=False).run(read) == "complete"
+    assert calls == 2 and fixture.pages == 0
+    assert fixture.events[0].details["recovery"] == "reopen"
+
+
+def test_retry_that_cannot_fit_the_deadline_is_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An almost-expired target cannot gain time by replaying its completed passes."""
+    fixture = RecoveryFixture(monkeypatch)
+    fixture.now = 99.5
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        raise BrowserTimeout("incomplete")
+
+    with pytest.raises(AudreError) as error:
+        fixture.recovery().run(read)
+    assert error.value.category == ErrorCategory.EXHAUSTED
+    assert fixture.deadline.read_retries == fixture.pages == 0
 
 
 def test_target_budget_survives_replays_and_aliases(
@@ -98,7 +172,7 @@ def test_target_budget_survives_replays_and_aliases(
     for expected in (2, 4, 6, 6):
         with pytest.raises(AudreError) as error:
             fixture.recovery().run(read)
-        assert error.value.category == ErrorCategory.TRANSIENT
+        assert error.value.category == ErrorCategory.EXHAUSTED
         assert fixture.deadline.read_retries == expected
         fixture.attempt.begin_replay()
         alias = fixture.scope.model_copy(update={"target": "https://www.facebook.com/groups/456/"})

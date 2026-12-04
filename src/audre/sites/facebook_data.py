@@ -80,6 +80,8 @@ class FacebookData:
         self.comment_totals: dict[str, int] = {}
         self.terminal_comment_ids: dict[str, set[str]] = {}
         self.disabled_comment_notices: dict[str, str] = {}
+        self.pending_comment_pages: set[str] = set()
+        self.unfiltered_comment_posts: set[str] = set()
 
     @staticmethod
     def objects(value: JsonValue) -> Iterator[JsonObject]:
@@ -345,12 +347,37 @@ class FacebookData:
             self.identifier(value.get("id")) in self.feedback_posts
             and "comment_rendering_instance_for_feed_location" in value
         ):
+            self._comment_pagination(
+                self.object(value.get("comment_rendering_instance_for_feed_location")), post_id
+            )
             self.terminal_comment_ids.pop(post_id, None)
             identities = self._terminal_comment_ids(
                 self.object(value.get("comment_rendering_instance_for_feed_location"))
             )
             if identities is not None:
                 self.terminal_comment_ids[post_id] = identities
+
+    def _comment_pagination(self, rendering: JsonObject, post_id: str) -> None:
+        """Retain positive page work until its known unfiltered connection reaches an end."""
+        intent = self.object(rendering.get("selected_intent"))
+        if intent:
+            token = intent.get("intent_token")
+            if isinstance(token, str) and token in {
+                "CHRONOLOGICAL_UNFILTERED_INTENT_V1",
+                "RANKED_UNFILTERED_INTENT_V1",
+            }:
+                self.unfiltered_comment_posts.add(post_id)
+            else:
+                self.unfiltered_comment_posts.discard(post_id)
+        page = self.object(self.object(rendering.get("comments")).get("page_info"))
+        if page.get("has_next_page") is True:
+            self.pending_comment_pages.add(post_id)
+        elif (
+            page.get("has_next_page") is False
+            and type(page.get("has_previous_page")) is bool
+            and post_id in self.unfiltered_comment_posts
+        ):
+            self.pending_comment_pages.discard(post_id)
 
     @classmethod
     def _terminal_comment_edges(cls, rendering: JsonObject) -> list[JsonValue] | None:

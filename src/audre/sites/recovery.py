@@ -16,7 +16,7 @@ from audre.sites.traversal import TargetDeadline
 
 
 class ReadRecovery:
-    """Own bounded same-page/fresh-page recovery beneath the target replay policy.
+    """Recover failed reads within bounded page and target allowances.
 
     Callers must create fresh parser and response capture state on each call and
     merge results only after the entire read returns. Browser-owned 429 recovery
@@ -48,13 +48,13 @@ class ReadRecovery:
         self.fresh_page = fresh_page
 
     def run[T](self, operation: Callable[[CollectionBrowserOperations], T]) -> T:
-        """Try the current page, reopen once, then replace the failed page."""
+        """Replace failed pages when allowed and report exhausted reads without outer replay."""
         retry = 0
         while True:
             self.check()
             self.deadline.check()
             try:
-                if self.fresh_page and retry == self.retries_per_read:
+                if self.fresh_page and retry:
                     self.browser.renew_page()
                 return self.browser.recover_read(lambda: operation(self.browser))
             except (AudreError, BrowserError) as exc:
@@ -67,10 +67,16 @@ class ReadRecovery:
                     retry >= self.retries_per_read
                     or self.deadline.read_retries >= self.retries_per_target
                 ):
-                    raise error from None
+                    raise AudreError(
+                        f"Read retry allowance exhausted for {self.source_id}: {error}",
+                        ErrorCategory.EXHAUSTED,
+                    ) from None
                 delay = max(2**retry, error.retry_after or 0)
                 if delay >= self.deadline.seconds - self.deadline.elapsed:
-                    raise error from None
+                    raise AudreError(
+                        f"Read retry cannot fit the remaining target deadline: {error}",
+                        ErrorCategory.EXHAUSTED,
+                    ) from None
                 retry += 1
                 self.deadline.read_retries += 1
                 self.emit(
@@ -84,11 +90,7 @@ class ReadRecovery:
                         details={
                             "target": self.target,
                             "source_id": self.source_id,
-                            "recovery": (
-                                "fresh_page"
-                                if self.fresh_page and retry == self.retries_per_read
-                                else "reopen"
-                            ),
+                            "recovery": ("fresh_page" if self.fresh_page else "reopen"),
                             "retry": retry,
                             "target_read_retries": self.deadline.read_retries,
                             "delay_seconds": delay,

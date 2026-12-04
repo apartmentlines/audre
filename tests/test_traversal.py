@@ -49,7 +49,7 @@ def test_cutoff_backstop_overlap_and_missing_coverage_are_independent() -> None:
         last_completed_run=NOW - timedelta(days=1),
         publication_id=1,
     )
-    assert SourceWindow(NOW, settings, recent).cutoff == NOW - timedelta(days=3)
+    assert SourceWindow(NOW, settings, recent).cutoff == NOW - timedelta(days=2)
     stale = FeedTracking(
         newest_timestamp=NOW - timedelta(days=20),
         last_completed_run=NOW - timedelta(days=10),
@@ -61,7 +61,7 @@ def test_cutoff_backstop_overlap_and_missing_coverage_are_independent() -> None:
     empty = FeedTracking(last_completed_run=NOW - timedelta(hours=1), publication_id=2)
     empty_window = SourceWindow(NOW, settings, empty)
     assert not empty_window.initial and empty_window.coverage_gap is None
-    assert empty_window.cutoff == initial.cutoff
+    assert empty_window.cutoff == NOW - timedelta(hours=25)
     with pytest.raises(AudreError, match="newer than"):
         SourceWindow(NOW - timedelta(days=2), settings, empty)
 

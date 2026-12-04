@@ -253,10 +253,14 @@ class BrowserPage:
             "wait_visible",
         )
 
-    def scroll(self, distance: int) -> None:
-        """Use bounded variable wheel increments in human mode, one wheel input in fast mode."""
+    def scroll(
+        self, distance: int, *, selector: str | None = None, timeout_ms: float = 15_000
+    ) -> None:
+        """Hover an optional source element and deliver paced native wheel input."""
         page = self._owned_page()
         self.pacing.action("scroll")
+        if selector is not None:
+            self._call(lambda: page.locator(selector).hover(timeout=timeout_ms), "hover")
         remaining = abs(distance)
         direction = 1 if distance >= 0 else -1
         while remaining:

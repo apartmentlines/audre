@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -22,7 +22,7 @@ from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
 from audre.domain.contracts import CollectedRecord, Event, JsonObject
 from audre.domain.errors import AudreError
-from audre.domain.retrieval import ActivityCompletion, FacebookRetrievalSettings
+from audre.domain.retrieval import ActivityCompletion, FacebookRetrievalSettings, FeedTracking
 from audre.sites.facebook import Facebook
 from audre.sites.facebook_retrieval import FacebookRetrieval
 from audre.sites.retrieval import TargetReadContext
@@ -43,6 +43,13 @@ class FacebookRetrievalFixture:
         self.activity_opens = 0
         self.discussions: dict[str, int] = {}
         self.events: list[Event] = []
+        self.post_dates = {
+            "10": self.now - timedelta(days=1),
+            "20": self.now - timedelta(days=1, hours=1),
+            "30": self.now - timedelta(days=1, hours=2),
+            "50": self.now - timedelta(days=1, hours=3),
+            "40": self.now - timedelta(days=27),
+        }
 
     def lookup(
         self, entity: str, target: str, identities: Sequence[str]
@@ -52,7 +59,9 @@ class FacebookRetrievalFixture:
 
     def story(self, identifier: str, *, full: bool = False) -> JsonObject:
         """Keep the same source post date across feed fragments and complete discussion views."""
-        instant = datetime(2026, 11, 27 if identifier == "10" else 1, 12, tzinfo=UTC)
+        instant = self.post_dates[identifier]
+        if self.mode == "window-boundary" and identifier == "20":
+            instant = self.now - timedelta(days=27)
         source = FacebookFeedPackets.story(identifier, int(instant.timestamp()))
         changed = self.mode == "changed" and identifier == "10" and self.activity_opens > 1
         feedback: JsonObject = {
@@ -62,9 +71,10 @@ class FacebookRetrievalFixture:
         if full:
             first, reply = identifier + "100", identifier + "101"
             ancestor = comment(first)
-            if identifier != "10":
-                ancestor["created_time"] = int(datetime(2026, 11, 2, 12, tzinfo=UTC).timestamp())
-            comments: list[JsonValue] = [ancestor, comment(reply, first, 1)]
+            ancestor["created_time"] = int((instant + timedelta(minutes=1)).timestamp())
+            child = comment(reply, first, 1)
+            child["created_time"] = int((instant + timedelta(minutes=2)).timestamp())
+            comments: list[JsonValue] = [ancestor, child]
             if changed:
                 comments.append(comment(identifier + "102", reply, 2))
             feedback["comments"] = comments
@@ -139,7 +149,9 @@ class FacebookRetrievalFixture:
             )
         route.fulfill(content_type="text/html", body="<html><body>" + body + "</body></html>")
 
-    def collector(self, browser: BrowserSession) -> FacebookRetrieval:
+    def collector(
+        self, browser: BrowserSession, tracking: FeedTracking | None = None
+    ) -> FacebookRetrieval:
         """Use actual entity schemas and source identity rules with a fixed attempt boundary."""
         entity = EntityLoader(PathResolver().resolve().paths.config_dir).load("facebook_groups")
         return FacebookRetrieval(
@@ -152,7 +164,11 @@ class FacebookRetrievalFixture:
                 identities=IdentityResolver(),
                 history=self,
                 attempt=CollectionAttempt(self.now),
-                tracking={},
+                tracking=(
+                    {(entity.name, "facebook", self.target): {"posts": tracking}}
+                    if tracking is not None
+                    else {}
+                ),
                 check=lambda: None,
                 emit=self.events.append,
             ),
@@ -208,7 +224,7 @@ def test_discussion_recovery_retains_completed_records_and_discards_failed_reads
                 event for event in fixture.events if event.operation == "collection.read.retry"
             ]
             assert [event.details["recovery"] for event in retries] == [
-                "reopen",
+                "fresh_page",
                 "fresh_page",
             ]
 
@@ -236,7 +252,7 @@ def test_unavailable_refresh_preserves_completed_discussion(
     monkeypatch.setattr(FacebookRetrieval, "read_discussion", read)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "unavailable-late", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser._owned_page().context.route("**/*", fixture.route)
             collector = fixture.collector(browser)
             result = collector.collect()
             assert {str(record.payload["id"]) for record in result.records} == {
@@ -269,21 +285,72 @@ def test_unavailable_refresh_preserves_completed_discussion(
 
 
 @pytest.mark.browser
+def test_facebook_activity_stops_at_the_post_window_before_expanding_old_threads(
+    tmp_path: Path,
+) -> None:
+    """A source post before the initial cutoff ends the additional activity sample."""
+    Initializer().initialize()
+    fixture = FacebookRetrievalFixture()
+    fixture.mode = "window-boundary"
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-window", PacingPolicy("fast")) as browser:
+            browser._owned_page().context.route("**/*", fixture.route)
+            result = fixture.collector(browser).collect()
+            assert fixture.discussions == {"10": 1}
+            assert all(
+                record.source_posted_at is not None
+                and record.source_posted_at >= fixture.now - timedelta(days=3)
+                for record in result.records
+                if record.payload["kind"] == "post"
+            )
+            activity = result.completion.passes[1]
+            assert isinstance(activity, ActivityCompletion)
+            assert activity.reason == "window_reached"
+            assert activity.source_identities == []
+
+
+@pytest.mark.browser
+def test_facebook_activity_uses_the_committed_posts_overlap_window(tmp_path: Path) -> None:
+    """A post eligible initially is excluded after the successful-run overlap advances."""
+    Initializer().initialize()
+    fixture = FacebookRetrievalFixture()
+    fixture.post_dates["20"] = fixture.now - timedelta(days=2)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-incremental", PacingPolicy("fast")) as browser:
+            browser._owned_page().context.route("**/*", fixture.route)
+            initial = fixture.collector(browser).collect()
+            assert "20" in fixture.discussions
+            assert initial.completion.passes[1].cutoff == fixture.now - timedelta(days=3)
+            fixture.reset("normal")
+            prior = fixture.now - timedelta(hours=2)
+            incremental = fixture.collector(
+                browser, FeedTracking(last_completed_run=prior, publication_id=1)
+            ).collect()
+            posts, activity = incremental.completion.passes
+            assert posts.cutoff == activity.cutoff == prior - timedelta(hours=24)
+            assert fixture.discussions == {"10": 1}
+            assert isinstance(activity, ActivityCompletion)
+            assert activity.reason == "window_reached" and activity.source_identities == []
+
+
+@pytest.mark.browser
 def test_facebook_coupled_collection_counts_overlap_and_refreshes_new_comment_evidence(
     tmp_path: Path,
 ) -> None:
-    """Old activity roots are complete, overlap occupies its slot, and new signals trigger a reread."""
+    """Eligible activity roots are complete, overlap occupies its slot, and new signals refresh it."""
     Initializer().initialize()
     fixture = FacebookRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser._owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
             records = {record.payload["id"]: record for record in result.records}
             assert len(records) == 9
             assert fixture.discussions == {"10": 1, "20": 1, "30": 1}
             assert records["20101"].source_parent_identity == records["20100"].source_identity
-            assert records["20100"].source_posted_at == datetime(2026, 11, 2, 12, tzinfo=UTC)
+            assert records["20100"].source_posted_at == fixture.post_dates["20"] + timedelta(
+                minutes=1
+            )
             activity = result.completion.passes[1]
             assert isinstance(activity, ActivityCompletion)
             assert activity.source_identities == [
@@ -304,7 +371,7 @@ def test_facebook_coupled_collection_distinguishes_exhaustion_exclusions_and_lat
     fixture = FacebookRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser._owned_page().context.route("**/*", fixture.route)
             for mode, message in (
                 ("mode-loss", "sorting mode"),
                 ("truncated", "before verified coverage"),

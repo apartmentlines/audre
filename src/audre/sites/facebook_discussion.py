@@ -5,8 +5,11 @@ from __future__ import annotations
 from contextlib import ExitStack
 from datetime import UTC, datetime
 import json
+from time import monotonic
 from typing import Self
 from urllib.parse import urlsplit
+
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from audre.domain.errors import AudreError, AuthenticationRequired
 from audre.domain.interfaces import CollectionBrowserOperations, ResponseMessages
@@ -176,6 +179,26 @@ class FacebookDiscussion:
         self.ready()
         state = self.dom.read()
         self.page.read(self.responses)
+        if self.post_id in self.data.pending_comment_pages and not state.controls:
+            ready_until = monotonic() + self.deadline.timeout_ms() / 1000
+            while self.post_id in self.data.pending_comment_pages and not state.controls:
+                self.deadline.check()
+                if monotonic() >= ready_until:
+                    raise BrowserTimeout(
+                        "Facebook pending comment pagination did not become available"
+                    )
+                observed = len(self.data.comments)
+                articles = f'{self.scope()} [role="article"]'
+                if self.browser.count(articles):
+                    self.browser.scroll(
+                        900,
+                        selector=f"{articles} >> nth=-1",
+                        timeout_ms=self.deadline.timeout_ms(),
+                    )
+                state = self.dom.read()
+                self.page.read(self.responses)
+                if len(self.data.comments) > observed:
+                    ready_until = monotonic() + self.deadline.timeout_ms() / 1000
         if self.post_id not in self.data.posts:
             raise AudreError("Facebook discussion source post was not recognized")
         links = self.browser.evaluate(

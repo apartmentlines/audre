@@ -113,6 +113,114 @@ def menu_less_story() -> JsonObject:
     }
 
 
+def paginated_story() -> JsonObject:
+    """Expose one supplied top-level comment and an explicit unfiltered next page."""
+    source = menu_less_story()
+    feedback = FacebookData.object(source["feedback"])
+    feedback["comment_rendering_instance"] = {"comments": {"total_count": 2}}
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    rendering["selected_intent"] = {"intent_token": "CHRONOLOGICAL_UNFILTERED_INTENT_V1"}
+    connection = FacebookData.object(rendering["comments"])
+    connection.update(
+        count=1, total_count=2, page_info={"has_next_page": True, "has_previous_page": False}
+    )
+    return source
+
+
+def final_comment_page() -> JsonObject:
+    """Supply a terminal continuation without repeating its initial selection metadata."""
+    return {
+        "id": "feedback:10",
+        "comment_rendering_instance_for_feed_location": {
+            "comments": {
+                "edges": [{"node": comment("101")}],
+                "page_info": {"has_next_page": False, "has_previous_page": True},
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "token", ["CHRONOLOGICAL_UNFILTERED_INTENT_V1", "RANKED_UNFILTERED_INTENT_V1"]
+)
+def test_comment_pagination_requires_a_terminal_unfiltered_continuation(token: str) -> None:
+    """Keep source-confirmed work pending until the inclusive connection closes."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    source = paginated_story()
+    rendering = FacebookData.object(
+        FacebookData.object(source["feedback"])["comment_rendering_instance_for_feed_location"]
+    )
+    rendering["selected_intent"] = {"intent_token": token}
+    data.consume(source)
+    assert data.pending_comment_pages == {"10"}
+    data.consume(final_comment_page())
+    assert not data.pending_comment_pages
+    assert [item.id for item in data.thread("10")] == ["10", "100", "101"]
+    data.consume(source)
+    assert data.pending_comment_pages == {"10"}
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        None,
+        {},
+        {"has_next_page": 0, "has_previous_page": True},
+        {"has_next_page": False},
+        {"has_next_page": False, "has_previous_page": 0},
+    ],
+)
+def test_comment_pagination_does_not_close_on_incomplete_page_metadata(page: JsonValue) -> None:
+    """Missing or malformed flags cannot revoke an observed next page."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(paginated_story())
+    packet = final_comment_page()
+    rendering = FacebookData.object(packet["comment_rendering_instance_for_feed_location"])
+    FacebookData.object(rendering["comments"])["page_info"] = page
+    data.consume(packet)
+    assert data.pending_comment_pages == {"10"}
+
+
+def test_filtered_comment_pagination_cannot_close_inclusive_work() -> None:
+    """Switching to filtered or unknown source intent cannot prove complete coverage."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(paginated_story())
+    packet = final_comment_page()
+    rendering = FacebookData.object(packet["comment_rendering_instance_for_feed_location"])
+    rendering["selected_intent"] = {"intent_token": "RANKED_FILTERED_INTENT_V1"}
+    data.consume(packet)
+    assert data.pending_comment_pages == {"10"}
+    data.consume(final_comment_page())
+    assert data.pending_comment_pages == {"10"}
+    data.consume(paginated_story())
+    data.consume(final_comment_page())
+    assert not data.pending_comment_pages
+
+
+@pytest.mark.parametrize("token", [None, {}, [], True, "UNKNOWN"])
+def test_malformed_comment_intent_cannot_close_pending_pages(token: JsonValue) -> None:
+    """Reject malformed mode evidence without interpreting or hashing arbitrary source values."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(paginated_story())
+    packet = final_comment_page()
+    FacebookData.object(packet["comment_rendering_instance_for_feed_location"])[
+        "selected_intent"
+    ] = {"intent_token": token}
+    data.consume(packet)
+    assert data.pending_comment_pages == {"10"}
+
+
+def test_comment_pagination_is_scoped_to_its_feedback_post() -> None:
+    """A different discussion cannot close the selected post's pending page."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(paginated_story())
+    data.consume(story("30"))
+    packet = final_comment_page()
+    packet["id"] = "feedback:30"
+    data.consume(packet)
+    assert data.pending_comment_pages == {"10"}
+
+
 def inclusive_empty_story() -> JsonObject:
     """Supply complete unfiltered zero-comment evidence without a sort control."""
     source = menu_less_story()

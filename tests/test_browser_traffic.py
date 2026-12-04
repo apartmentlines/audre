@@ -228,9 +228,9 @@ def test_empty_429_resumes_same_navigation_with_no_background_traffic(
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("renewed", [False, True])
+@pytest.mark.parametrize("replacement", ["none", "page", "browser"])
 def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
-    tmp_path: Path, traffic_server: TrafficServer, renewed: bool
+    tmp_path: Path, traffic_server: TrafficServer, replacement: str
 ) -> None:
     clock = FakeTime()
     origin = f"http://127.0.0.1:{traffic_server.server_port}"
@@ -247,12 +247,17 @@ def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
         browser = worker.session(tmp_path / "fetch-browser", PacingPolicy("fast"))
         browser.traffic = BrowserTraffic(circuit, "127.0.0.1")
         with browser:
-            if renewed:
+            if replacement != "none":
                 original = browser._owned_page()
                 traffic = browser.traffic
-                browser.renew_page()
+                if replacement == "page":
+                    browser.renew_page()
+                else:
+                    browser.restart()
                 assert original.is_closed()
-                assert browser._owned_page().context is original.context
+                assert (browser._owned_page().context is original.context) == (
+                    replacement == "page"
+                )
                 assert browser.traffic is traffic
 
             def read() -> str:

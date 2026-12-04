@@ -276,6 +276,25 @@ def test_source_confirmed_target_alias_preserves_discovery_and_retry_budget() ->
         attempt.resolve_target(requested, canonical.model_copy(update={"entity": "other"}))
 
 
+def test_resolving_two_known_aliases_combines_both_recovery_allowances() -> None:
+    """Canonicalization cannot refill read retries or browser restarts already consumed."""
+    clock = MonotonicClock()
+    attempt = CollectionAttempt(NOW, clock)
+    requested = CollectionScope(
+        entity="facebook", site="facebook", target="https://www.facebook.com/groups/vanity/"
+    )
+    canonical = requested.model_copy(update={"target": "https://www.facebook.com/groups/123/"})
+    first = attempt.target(requested, 100)
+    first.read_retries, first.browser_restarts = 2, 1
+    clock.advance(10)
+    second = attempt.target(canonical, 100)
+    second.read_retries, second.browser_restarts = 3, 1
+    resolved = attempt.resolve_target(requested, canonical)
+    assert resolved.read_retries == 5 and resolved.browser_restarts == 2
+    assert resolved.elapsed == 10
+    assert attempt.target(requested, 100) is attempt.target(canonical, 100) is resolved
+
+
 def test_target_created_during_site_cooldown_starts_with_a_paused_clock() -> None:
     """A startup response can throttle a site before its first target reader is constructed."""
     clock = MonotonicClock()

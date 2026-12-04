@@ -39,6 +39,9 @@ class BrowserPage:
         self.traffic: BrowserTraffic | None = None
         self.trace: BrowserActionTrace | None = None
         self.failure_capture: BrowserFailureCapture | None = None
+        self._response_captures: set[ResponseBuffer] = set()
+        self._parent: BrowserPage | None = None
+        self._page_generation = 0
 
     def recover_read[T](self, operation: Callable[[], T], *, label: str = "read") -> T:
         """Replay only a caller-defined read unit after trusted browser rate-limit evidence."""
@@ -83,8 +86,23 @@ class BrowserPage:
         if self.failure_capture is not None:
             self.failure_capture.detach()
         self._page = replacement
+        self._page_generation += 1
         self._owned_page()
         previous.close()
+
+    def restart(self) -> None:
+        """Ask the session owner to restart, then rebind this secondary page."""
+        self._owned_page()
+        if self._parent is None:
+            raise AudreError("Browser restart requires the owning persistent session")
+        self._parent.restart()
+        self._owned_page()
+
+    @property
+    def page_generation(self) -> int:
+        """Identify page replacement so source adapters can restore their verified view."""
+        self._owned_page()
+        return self._page_generation
 
     @contextmanager
     def new_page(self) -> Iterator[BrowserPage]:
@@ -98,6 +116,8 @@ class BrowserPage:
         page = context.new_page()
         child = BrowserPage(self.worker, self.pacing, page)
         child.traffic = self.traffic
+        child._response_captures = self._response_captures
+        child._parent = self
         child.trace = self.trace
         if self.failure_capture is not None:
             child.failure_capture = self.failure_capture.fork()
@@ -122,6 +142,13 @@ class BrowserPage:
         self.pacing.check()
         if self._page is None:
             raise AudreError("Browser session is closed")
+        if self._parent is not None:
+            context = self._parent._owned_page().context
+            if self._page.context is not context:
+                if self.failure_capture is not None:
+                    self.failure_capture.detach()
+                self._page = context.new_page()
+                self._page_generation += 1
         if self.traffic is not None:
             self.traffic.active_page = self._page
         if self.failure_capture is not None:
@@ -312,6 +339,7 @@ class BrowserPage:
         """Observe one endpoint during owned browser actions; never issue independent requests."""
         page = self._owned_page()
         buffer = ResponseBuffer(endpoint, self.worker.check_owner, max_bytes=max_bytes)
+        self._response_captures.add(buffer)
         if self.traffic is not None:
             self.traffic.buffers.append(buffer)
         page.on("request", buffer.started)
@@ -326,5 +354,6 @@ class BrowserPage:
             page.remove_listener("requestfinished", buffer.finished)
             page.remove_listener("requestfailed", buffer.failed)
             buffer.clear()
+            self._response_captures.remove(buffer)
             if self.traffic is not None:
                 self.traffic.buffers.remove(buffer)

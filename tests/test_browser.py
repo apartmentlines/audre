@@ -108,6 +108,45 @@ class LocalSite:
         return False
 
 
+@pytest.mark.browser
+def test_restart_requires_detached_captures_and_restores_authenticated_source_reads(
+    tmp_path: Path,
+    local_page: str,
+) -> None:
+    """Keep profile ownership and login while discarding old page listeners and buffers."""
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "restart-capture", PacingPolicy("fast")) as browser:
+            browser.navigate(local_page + "/accept")
+            old_page = browser._owned_page()
+            lease = browser._lease.stream
+            with browser.capture_responses(local_page + "/data") as old_capture:
+                browser.click("#load")
+                browser.wait_until("document.body.dataset.loaded === '1'")
+                with pytest.raises(AudreError, match="released response captures"):
+                    browser.restart()
+            with browser.new_page() as child:
+                with child.capture_responses(local_page + "/data"):
+                    with pytest.raises(AudreError, match="released response captures"):
+                        browser.restart()
+                generation = child.page_generation
+                child.restart()
+                assert child.page_generation == generation + 1
+                child.navigate(local_page)
+                assert child.visible("#authenticated")
+            browser.restart()
+            assert old_page.is_closed() and browser._owned_page().context is not old_page.context
+            assert browser._lease.stream is lease and browser.headless
+            assert old_capture.drain() == []
+            with browser.capture_responses(local_page + "/data") as current:
+                browser.navigate(local_page)
+                assert browser.visible("#authenticated")
+                browser.click("#load")
+                browser.wait_until("document.body.dataset.loaded === '1'")
+                assert len(current.drain()) == 1
+                assert old_capture.drain() == []
+            assert not browser._response_captures
+
+
 @pytest.fixture
 def local_page() -> Iterator[str]:
     """Run a real loopback HTTP server and reliably release its thread/socket."""

@@ -88,6 +88,15 @@ class CollectionBrowserOperations(BrowserOperations, Protocol):
         """Replace this read's page while preserving session ownership and site cooldowns."""
         ...
 
+    def restart(self) -> None:
+        """Restart the owned session after all page-dependent read state has been released."""
+        ...
+
+    @property
+    def page_generation(self) -> int:
+        """Identify replaced pages whose source view must be restored before reading."""
+        ...
+
     def evaluate(self, expression: str, *, timeout_ms: float = 15_000) -> JsonValue:
         """Read structured source data within a finite site-owned operation budget."""
         ...

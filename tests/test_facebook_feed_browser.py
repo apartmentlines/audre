@@ -7,16 +7,71 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from playwright.sync_api import Route
+from playwright.sync_api import Route, TimeoutError as BrowserTimeout
 
 from audre.browser.pacing import PacingPolicy
-from audre.browser.session import BrowserWorker
+from audre.browser.session import BrowserSession, BrowserWorker
 from audre.domain.errors import AudreError
 from audre.sites.facebook import Facebook
 from audre.sites.facebook_data import FacebookTarget
 from audre.sites.facebook_feed_browser import FacebookFeedBrowser
+from audre.sites.facebook_feeds import FacebookFeedBatch, FacebookFeedMode
 from audre.sites.traversal import TargetDeadline
 from test_facebook_feeds import FacebookFeedPackets
+from audre.domain.interfaces import ResponseMessages
+
+
+@pytest.mark.browser
+def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Detach failed initial captures before restart, then capture fresh pagination responses."""
+    fixture = FacebookFeedFixture()
+    launch = BrowserSession._launch
+    read_open = FacebookFeedBrowser._read_open
+    calls = 0
+    captures: list[ResponseMessages] = []
+
+    def routed_launch(session: BrowserSession) -> None:
+        launch(session)
+        session._owned_page().context.route("**/*", fixture.route)
+        session._owned_page().set_viewport_size({"width": 1280, "height": 720})
+
+    def read(feed: FacebookFeedBrowser, mode: FacebookFeedMode) -> FacebookFeedBatch:
+        nonlocal calls
+        calls += 1
+        result = read_open(feed, mode)
+        assert feed.responses is not None
+        captures.append(feed.responses)
+        if calls <= 3:
+            raise BrowserTimeout("incomplete source page")
+        return result
+
+    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(FacebookFeedBrowser, "_read_open", read)
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    deadline = TargetDeadline(120)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "restart-feed", PacingPolicy("fast")) as browser:
+            original = browser._owned_page()
+            with FacebookFeedBrowser(browser, Facebook(), target, deadline) as feed:
+                assert feed.open("CHRONOLOGICAL").entries[0].source_identity == "10"
+                assert (
+                    original.is_closed() and browser._owned_page().context is not original.context
+                )
+                assert deadline.read_retries == 2 and deadline.browser_restarts == 1
+                assert len({id(capture) for capture in captures}) == 4
+                assert all(capture.drain() == [] for capture in captures[:-1])
+                batch = feed.read()
+                for _ in range(4):
+                    feed.advance()
+                    batch = feed.read()
+                    if batch.cursor == "second":
+                        break
+                assert [entry.source_identity for entry in batch.entries] == ["20"]
+                assert fixture.responses == 1
+            assert not browser._response_captures
 
 
 class FacebookFeedFixture:

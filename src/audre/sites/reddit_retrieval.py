@@ -6,6 +6,7 @@ from audre.diagnostics.progress import CollectionProgress
 
 from datetime import UTC, datetime
 from copy import deepcopy
+from collections.abc import Callable
 import json
 from typing import Literal
 
@@ -13,6 +14,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import AudreError
+from audre.domain.interfaces import CollectionBrowserOperations
 from audre.domain.retrieval import (
     CollectionCompletion,
     CollectionScope,
@@ -36,11 +38,12 @@ from audre.sites.reddit_feeds import (
     RedditPostsPage,
 )
 from audre.sites.retrieval import SourceAccumulator, TargetReadContext
+from audre.sites.recovery import ReadRecovery
 from audre.sites.traversal import ChronologicalTraversal, FeedEntry, SourceWindow, TraversalProgress
 
 
 class RedditRetrieval:
-    """Own coupled feed state without database mutation or an independent retry policy."""
+    """Keep source-specific feed and hierarchy state under shared browser read recovery."""
 
     def __init__(
         self,
@@ -82,6 +85,23 @@ class RedditRetrieval:
         self.context.check()
         self.deadline.check()
         self.progress.observe(self.accumulator.progress_counts())
+
+    def recover[T](
+        self,
+        source_id: str,
+        operation: Callable[[], T],
+        browser: CollectionBrowserOperations | None = None,
+    ) -> T:
+        """Retry a reconstructible source read without replaying completed target work."""
+        return ReadRecovery(
+            browser or self.browser,
+            self.deadline,
+            self.check,
+            self.context.emit,
+            site="reddit",
+            target=self.target.url,
+            source_id=source_id,
+        ).run(lambda page: operation())
 
     def event(
         self, operation: str, message: str, details: JsonObject, *, warning: bool = False
@@ -171,7 +191,7 @@ class RedditRetrieval:
             result = DiscussionTraversal(adapter, self.deadline, self.check).collect(url)
             return adapter, result
 
-        return self.browser.recover_read(read)
+        return self.recover(post_id, read)
 
     def comment_context(
         self, comment: RedditFeedComment, post_id: str, observed: datetime
@@ -456,7 +476,7 @@ class RedditRetrieval:
         saved = feed.comments_url()
         while True:
             self.check()
-            feed.browser.recover_read(lambda: feed.ready("comments"))
+            self.recover("comments", lambda: feed.ready("comments"), feed.browser)
             observed = datetime.now(UTC)
             self.feed_batches += 1
             eligible = traversal.observe(
@@ -472,7 +492,7 @@ class RedditRetrieval:
                 if item.id not in selected:
                     continue
                 self.comment(item, observed)
-                feed.browser.recover_read(feed.comments)
+                self.recover("comments", feed.comments, feed.browser)
             if traversal.reason is not None:
                 break
             progress.loaded([item.id for item in page.comments], cursor=saved)
@@ -482,7 +502,7 @@ class RedditRetrieval:
                 )
             saved = feed.comments_url(page.next_urls[0])
             self.progress.traversal("comments.next_page")
-            page = feed.browser.recover_read(lambda: feed.open_comments(saved))
+            page = self.recover("comments", lambda: feed.open_comments(saved), feed.browser)
         if traversal.reason == "feed_exhausted" and page.comments:
             self.event(
                 "collection.feed.exhausted",
@@ -561,13 +581,15 @@ class RedditRetrieval:
         self.event(
             "collection.pass.started", "Required target metadata read started", {"pass": "metadata"}
         )
-        metadata = self.browser.recover_read(
-            lambda: RedditMetadata.read(self.browser, self.target, self.deadline)
+        metadata = self.recover(
+            "metadata", lambda: RedditMetadata.read(self.browser, self.target, self.deadline)
         )
         self.event("collection.pass.completed", "Target metadata validated", {"pass": "metadata"})
         self.active_pass = "preflight"
-        initial_posts = post_feed.browser.recover_read(post_feed.open_posts)
-        initial_comments = comment_feed.browser.recover_read(comment_feed.open_comments)
+        initial_posts = self.recover("posts", post_feed.open_posts, post_feed.browser)
+        initial_comments = self.recover(
+            "comments", comment_feed.open_comments, comment_feed.browser
+        )
         pending_posts: RedditPostsPage | None = initial_posts
 
         def read_posts() -> FeedCompletion:
@@ -576,7 +598,7 @@ class RedditRetrieval:
             pending_posts = None
             return self.posts(post_feed, page if page is not None else post_feed.open_posts())
 
-        posts = post_feed.browser.recover_read(read_posts)
+        posts = self.recover("posts", read_posts, post_feed.browser)
         comments = self.comments(comment_feed, initial_comments)
         self.check()
         result = TargetCollection(

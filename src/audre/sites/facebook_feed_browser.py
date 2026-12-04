@@ -69,10 +69,7 @@ class FacebookFeedBrowser:
         self.true_end = False
 
     def __enter__(self) -> Self:
-        """Attach capture before navigation and detach it before browser shutdown."""
-        self.responses = self.stack.enter_context(
-            self.browser.capture_responses("https://www.facebook.com/api/graphql/")
-        )
+        """Own each initial-page capture until the feed read completes or unwinds."""
         return self
 
     def __exit__(self, *args: object) -> None:
@@ -122,6 +119,20 @@ class FacebookFeedBrowser:
         ).run(lambda browser: self._open(mode))
 
     def _open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
+        """Detach failed captures before recovery and bind a new capture before navigation."""
+        self.stack.close()
+        self.responses = None
+        try:
+            self.responses = self.stack.enter_context(
+                self.browser.capture_responses("https://www.facebook.com/api/graphql/")
+            )
+            return self._read_open(mode)
+        except BaseException:
+            self.stack.close()
+            self.responses = None
+            raise
+
+    def _read_open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
         """Recreate all feed parsing state for a verified initial-page retry."""
         if self.responses is None:
             raise AudreError("Facebook feed requires active source response capture")

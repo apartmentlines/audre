@@ -189,6 +189,7 @@ class BrowserSession(BrowserPage):
         self._context.set_default_timeout(15_000)
         self._context.set_default_navigation_timeout(45_000)
         self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+        self._page_generation += 1
         if self.traffic is not None:
             self.traffic.attach(self._context)
             self._context.set_offline(False)
@@ -196,11 +197,21 @@ class BrowserSession(BrowserPage):
     def relaunch(self, *, headless: bool) -> None:
         """Close/reopen the persistent context while retaining exclusive storage ownership."""
         self._owned_page()
+        if self._response_captures:
+            raise AudreError("Browser restart requires released response captures")
+        if self.failure_capture is not None:
+            self.failure_capture.detach()
         if self._context is not None:
             self._context.close()
         self._context, self._page = None, None
         self.headless = headless
         self._launch()
+
+    def restart(self) -> None:
+        """Retain profile ownership and traffic policy after every capture has detached."""
+        self.worker.check_owner()
+        self.pacing.check()
+        self.relaunch(headless=self.headless)
 
     def close(self) -> None:
         """Close context and release storage ownership even after a browser failure."""

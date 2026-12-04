@@ -18,13 +18,14 @@ from audre.sites.traversal import TargetDeadline
 class ReadRecovery:
     """Recover failed reads within bounded page and target allowances.
 
-    Callers must create fresh parser and response capture state on each call and
-    merge results only after the entire read returns. Browser-owned 429 recovery
-    runs inside this boundary and never consumes ordinary retry allowances.
+    Callers rebuild page-bound parsers and response capture on each call, retaining
+    only completed independent read results. Browser-owned 429 recovery runs
+    inside this boundary and never consumes ordinary retry allowances.
     """
 
-    retries_per_read = 2
+    retries_before_restart = 2
     retries_per_target = 6
+    browser_restarts_per_target = 2
 
     def __init__(
         self,
@@ -48,14 +49,20 @@ class ReadRecovery:
         self.fresh_page = fresh_page
 
     def run[T](self, operation: Callable[[CollectionBrowserOperations], T]) -> T:
-        """Replace failed pages when allowed and report exhausted reads without outer replay."""
+        """Escalate only the incomplete read while sharing finite target-wide allowances."""
         retry = 0
+        page_retries = 0
+        recovery = "initial"
         while True:
             self.check()
             self.deadline.check()
             try:
-                if self.fresh_page and retry:
+                if recovery == "browser_restart":
+                    self.browser.restart()
+                elif recovery == "fresh_page":
                     self.browser.renew_page()
+                self.check()
+                self.deadline.check()
                 return self.browser.recover_read(lambda: operation(self.browser))
             except (AudreError, BrowserError) as exc:
                 error = BrowserFailures.normalize(exc)
@@ -63,22 +70,33 @@ class ReadRecovery:
                     raise
                 self.check()
                 self.deadline.check()
-                if (
-                    retry >= self.retries_per_read
+                restart = (
+                    page_retries >= self.retries_before_restart
                     or self.deadline.read_retries >= self.retries_per_target
-                ):
+                ) and self.deadline.browser_restarts < self.browser_restarts_per_target
+                if not restart and self.deadline.read_retries >= self.retries_per_target:
                     raise AudreError(
                         f"Read retry allowance exhausted for {self.source_id}: {error}",
                         ErrorCategory.EXHAUSTED,
                     ) from None
-                delay = max(2**retry, error.retry_after or 0)
+                delay = max(
+                    2 ** (self.deadline.browser_restarts + 1 if restart else page_retries),
+                    error.retry_after or 0,
+                )
                 if delay >= self.deadline.seconds - self.deadline.elapsed:
                     raise AudreError(
                         f"Read retry cannot fit the remaining target deadline: {error}",
                         ErrorCategory.EXHAUSTED,
                     ) from None
                 retry += 1
-                self.deadline.read_retries += 1
+                if restart:
+                    self.deadline.browser_restarts += 1
+                    page_retries = 0
+                    recovery = "browser_restart"
+                else:
+                    self.deadline.read_retries += 1
+                    page_retries += 1
+                    recovery = "fresh_page" if self.fresh_page else "reopen"
                 self.emit(
                     Event(
                         occurred_at=datetime.now(UTC),
@@ -90,9 +108,10 @@ class ReadRecovery:
                         details={
                             "target": self.target,
                             "source_id": self.source_id,
-                            "recovery": ("fresh_page" if self.fresh_page else "reopen"),
+                            "recovery": recovery,
                             "retry": retry,
                             "target_read_retries": self.deadline.read_retries,
+                            "target_browser_restarts": self.deadline.browser_restarts,
                             "delay_seconds": delay,
                             "reason": str(error),
                         },

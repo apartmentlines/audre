@@ -125,6 +125,8 @@ class RedditFeeds:
         self.site = site
         self.target = target
         self.deadline = deadline
+        self.view: tuple[Literal["posts", "comments"], str] | None = None
+        self.generation = browser.page_generation
 
     def comments_url(
         self, url: str | None = None, *, direction: Literal["after", "before"] = "after"
@@ -154,6 +156,10 @@ class RedditFeeds:
     def ready(self, feed: Literal["posts", "comments"]) -> None:
         """Fail mode/target loss independently from recoverable authentication handoff."""
         self.deadline.check()
+        generation = self.browser.page_generation
+        if generation != self.generation and self.view is not None and self.view[0] == feed:
+            self.generation = generation
+            self.browser.navigate(self.view[1])
         expected = self.target.url + ("new/" if feed == "posts" else "comments/")
         location = urlsplit(self.browser.url)
         if self.target.valid_origin(self.browser.url) and (
@@ -171,7 +177,9 @@ class RedditFeeds:
 
     def open_posts(self) -> RedditPostsPage:
         """Open New Posts and verify returned source metadata before any collection work."""
-        self.browser.navigate(self.target.url + "new/")
+        self.view = "posts", self.target.url + "new/"
+        self.generation = self.browser.page_generation
+        self.browser.navigate(self.view[1])
         self.ready("posts")
         self.browser.wait_visible("shreddit-feed", timeout_ms=self.deadline.timeout_ms())
         return self.posts()
@@ -228,7 +236,9 @@ class RedditFeeds:
 
     def open_comments(self, url: str | None = None) -> RedditCommentsPage:
         """Restore a verified source cursor and wait for the legacy comments listing."""
-        self.browser.navigate(self.comments_url(url))
+        self.view = "comments", self.comments_url(url)
+        self.generation = self.browser.page_generation
+        self.browser.navigate(self.view[1])
         self.ready("comments")
         self.browser.wait_visible("#siteTable", timeout_ms=self.deadline.timeout_ms())
         return self.comments()

@@ -32,6 +32,7 @@ class RecoveryFixture:
         self.deadline = self.attempt.target(self.scope, 100)
         self.pages = 0
         self.closed = 0
+        self.restarts = 0
         self.cancelled = False
         monkeypatch.setattr("audre.sites.recovery.sleep", self.advance)
 
@@ -48,6 +49,9 @@ class RecoveryFixture:
     def renew_page(self) -> None:
         self.pages += 1
         self.closed += 1
+
+    def restart(self) -> None:
+        self.restarts += 1
 
     def recovery(self, *, fresh_page: bool = True) -> ReadRecovery:
         return ReadRecovery(
@@ -78,6 +82,7 @@ def test_read_escalates_to_fresh_page_with_bounded_target_budget(
     assert fixture.recovery().run(read) == "complete"
     assert calls == 3 and fixture.pages == fixture.closed == 2
     assert fixture.deadline.read_retries == 2
+    assert fixture.restarts == 0
     assert [event.details["recovery"] for event in fixture.events] == [
         "fresh_page",
         "fresh_page",
@@ -120,7 +125,8 @@ def test_exhausted_read_cannot_trigger_a_whole_target_retry(
     with pytest.raises(AudreError) as error:
         fixture.recovery().run(read)
     assert error.value.category == ErrorCategory.EXHAUSTED
-    assert fixture.deadline.read_retries == 2
+    assert fixture.deadline.read_retries == 6
+    assert fixture.restarts == 2
 
 
 def test_feed_recovery_preserves_its_page_when_replacement_is_disabled(
@@ -169,7 +175,7 @@ def test_target_budget_survives_replays_and_aliases(
         calls += 1
         raise BrowserTimeout("incomplete")
 
-    for expected in (2, 4, 6, 6):
+    for expected in (6, 6, 6, 6):
         with pytest.raises(AudreError) as error:
             fixture.recovery().run(read)
         assert error.value.category == ErrorCategory.EXHAUSTED
@@ -177,7 +183,63 @@ def test_target_budget_survives_replays_and_aliases(
         fixture.attempt.begin_replay()
         alias = fixture.scope.model_copy(update={"target": "https://www.facebook.com/groups/456/"})
         assert fixture.attempt.resolve_target(fixture.scope, alias) is fixture.deadline
-    assert calls == 10
+    assert calls == 12
+    assert fixture.restarts == 2
+
+
+@pytest.mark.parametrize("failures", [3, 8])
+def test_browser_restart_recovers_the_same_read_with_the_full_target_allowance(
+    monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    """Use browser escalation without asking the caller to replay completed reads."""
+    fixture = RecoveryFixture(monkeypatch)
+    completed = ["earlier discussion"]
+    calls = 0
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            raise BrowserTimeout("incomplete")
+        return "current discussion"
+
+    completed.append(fixture.recovery().run(read))
+    assert completed == ["earlier discussion", "current discussion"]
+    assert calls == failures + 1
+    recoveries = [event.details["recovery"] for event in fixture.events]
+    assert (
+        recoveries
+        == [
+            "fresh_page",
+            "fresh_page",
+            "browser_restart",
+            "fresh_page",
+            "fresh_page",
+            "browser_restart",
+            "fresh_page",
+            "fresh_page",
+        ][:failures]
+    )
+    assert fixture.deadline.read_retries + fixture.restarts == failures
+
+
+def test_separate_failed_reads_share_browser_restart_and_local_retry_allowances(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new discussion cannot refill either target-wide recovery counter."""
+    fixture = RecoveryFixture(monkeypatch)
+    for _ in range(2):
+        calls = 0
+
+        def read(browser: CollectionBrowserOperations) -> str:
+            nonlocal calls
+            calls += 1
+            if calls <= 3:
+                raise BrowserTimeout("incomplete")
+            return "complete"
+
+        assert fixture.recovery().run(read) == "complete"
+    assert fixture.deadline.read_retries == 4 and fixture.restarts == 2
 
 
 @pytest.mark.parametrize(
@@ -187,6 +249,7 @@ def test_target_budget_survives_replays_and_aliases(
         ErrorCategory.AUTHENTICATION,
         ErrorCategory.CANCELLATION,
         ErrorCategory.RATE_LIMIT,
+        ErrorCategory.EXHAUSTED,
     ],
 )
 def test_nontransient_failures_never_enter_ordinary_recovery(
@@ -229,3 +292,24 @@ def test_recovery_stops_on_cancellation_and_preserves_deadline(
     with pytest.raises(AudreError):
         fixture.recovery().run(read)
     assert fixture.deadline.read_retries == 1
+
+
+def test_browser_restart_time_is_charged_before_the_next_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow restart cannot let a read bypass the original target deadline."""
+    fixture = RecoveryFixture(monkeypatch)
+    calls = 0
+
+    def restart() -> None:
+        fixture.advance(100)
+
+    def read(browser: CollectionBrowserOperations) -> str:
+        nonlocal calls
+        calls += 1
+        raise BrowserTimeout("incomplete")
+
+    monkeypatch.setattr(fixture, "restart", restart)
+    with pytest.raises(AudreError, match="deadline exhausted"):
+        fixture.recovery().run(read)
+    assert calls == 3 and fixture.deadline.browser_restarts == 1

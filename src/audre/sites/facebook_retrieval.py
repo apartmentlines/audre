@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from audre.diagnostics.progress import CollectionProgress
 
 from datetime import UTC, datetime
@@ -71,6 +73,18 @@ class FacebookRetrieval:
         self.context.check()
         self.deadline.check()
         self.progress.observe(self.accumulator.progress_counts())
+
+    def recover[T](self, source_id: str, operation: Callable[[], T]) -> T:
+        """Rebuild an incomplete source read under the target's shared recovery policy."""
+        return ReadRecovery(
+            self.browser,
+            self.deadline,
+            self.check,
+            self.context.emit,
+            site="facebook",
+            target=self.target.url,
+            source_id=source_id,
+        ).run(lambda page: operation())
 
     def event(
         self, operation: str, message: str, details: JsonObject, *, warning: bool = False
@@ -372,17 +386,18 @@ class FacebookRetrieval:
         self.event(
             "collection.pass.started", "Required target metadata read started", {"pass": "metadata"}
         )
-        metadata = self.browser.recover_read(
-            lambda: FacebookMetadata.read(self.browser, self.site, self.target, self.deadline)
+        metadata = self.recover(
+            "metadata",
+            lambda: FacebookMetadata.read(self.browser, self.site, self.target, self.deadline),
         )
         scope = CollectionScope(entity=self.scope.entity, site="facebook", target=self.target.url)
         self.deadline = self.context.attempt.resolve_target(self.scope, scope)
         self.scope = scope
         self.event("collection.pass.completed", "Target metadata validated", {"pass": "metadata"})
         self.active_pass = "preflight"
-        self.browser.recover_read(self.preflight)
-        posts = self.browser.recover_read(self.posts)
-        activity = self.browser.recover_read(self.activity)
+        self.recover("preflight", self.preflight)
+        posts = self.recover("posts", self.posts)
+        activity = self.recover("activity", self.activity)
         self.check()
         result = TargetCollection(
             records=self.accumulator.records(),

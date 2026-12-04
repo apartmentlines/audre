@@ -425,6 +425,61 @@ def test_coupled_reddit_rate_limits_preserve_completed_threads_and_unread_cursor
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("failed_reads", [3, 8])
+@pytest.mark.parametrize("failed_unit", ["discussion", "comments"])
+def test_shared_recovery_restarts_reddit_without_replaying_completed_threads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failed_reads: int,
+    failed_unit: str,
+) -> None:
+    """Rebind closed feed pages and restore the saved listing cursor after a discussion restart."""
+    Initializer().initialize()
+    fixture = RedditRetrievalFixture()
+    launch = BrowserSession._launch
+    failures = 0
+
+    def route(request: Route) -> None:
+        nonlocal failures
+        location = urlsplit(request.request.url)
+        selected = (
+            "/comments/other/" in location.path
+            if failed_unit == "discussion"
+            else location.path == "/r/fixture/comments/" and bool(location.query)
+        )
+        if selected and failures < failed_reads:
+            failures += 1
+            request.fulfill(status=500, body="")
+        else:
+            fixture.route(request)
+
+    def routed_launch(session: BrowserSession) -> None:
+        launch(session)
+        fixture.comment_page = None
+        session._owned_page().context.route("**/*", route)
+
+    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit-shared-recovery", PacingPolicy("fast")) as browser:
+            collector = fixture.collector(browser)
+            result = collector.collect()
+            assert failures == failed_reads and len(result.records) == 8
+            assert set(collector.expanded) == {"t3_old", "t3_other"}
+            assert fixture.visited.count("/r/fixture/new/") == 1
+            assert fixture.visited.count("/r/fixture/comments/old/?sort=new") == 1
+            assert fixture.visited.count("/r/fixture/comments/other/?sort=new") == 1
+            assert fixture.visited.count("/r/fixture/comments/?count=25&after=t1_a") == (
+                2 if failed_unit == "discussion" else 1
+            )
+            assert result.completion.run_start == fixture.now
+            assert (
+                collector.deadline.read_retries + collector.deadline.browser_restarts
+                == failed_reads
+            )
+            assert len(browser._owned_page().context.pages) == 1
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("mode", ["success", "removed-context", "deleted", "unexplained"])
 def test_bodyless_reddit_feed_items_require_readable_content_or_explicit_exclusion(
     tmp_path: Path,

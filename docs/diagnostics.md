@@ -109,8 +109,8 @@ or `capture_errors` indicate incomplete evidence.
 Use `page_health` in `browser.failure` to check whether the page had text or visible
 application elements. An unavailable snapshot does not prove the page was blank.
 
-Check `collection.read.retry` for local read retries and `retry.scheduled` for
-target restarts; see [retry limits](runs.md#retries-and-rate-limits).
+Check `collection.read.retry` for read recovery, including browser restarts, and
+`retry.scheduled` for target replays; see [retry limits](runs.md#retries-and-rate-limits).
 
 ## Export evidence
 

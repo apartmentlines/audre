@@ -91,12 +91,13 @@ deferred logins and failures; a scheduler cannot complete browser challenges.
 
 ## Retries and rate limits
 
-Transient failures while opening a Facebook feed or reading a discussion retry
-without repeating completed discussions. At most two local retries are allowed
-per read and six across a target's execution, including target restarts. These
-retries consume the target's collection deadline.
+Transient failures in reconstructible Facebook and Reddit reads retry without
+repeating completed discussions. Each target shares six local read retries and
+two browser restarts. An available browser restart follows two unsuccessful local
+retries of a read, or exhaustion of the local allowance. Recovery consumes the
+same collection deadline. Once both allowances are exhausted, the target fails.
 
-Ordinary transient failures can retry the affected target from the beginning
+Other transient failures can retry the affected target from the beginning
 when its steps are safe to repeat. Completed targets are not repeated by that
 retry. Model calls for the retried target may be charged again. The `[execution]`
 table in `audre.toml` controls:

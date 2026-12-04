@@ -51,11 +51,6 @@ markers = [
   "live: requires explicitly authorized live services",
 ]
 
-[tool.basedpyright]
-include = ["src", "tests"]
-pythonVersion = "3.14"
-typeCheckingMode = "standard"
-
 [tool.black]
 line-length = 100
 target-version = ["py314"]

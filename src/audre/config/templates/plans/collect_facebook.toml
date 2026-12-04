@@ -12,9 +12,52 @@ implementation = "facebook_collect"
 input_schema = "collection_request"
 output_schema = "collected_records"
 inputs = { targets = "$plan.targets", entity = "facebook_groups" }
+tools = []
+# provider = "openai"
+# model = "YOUR_MODEL_ID"
+# objective = "YOUR_AI_STEP_OBJECTIVE" # Used with kind = "ai".
+
+# Optional workflow controls; conditions reference a preceding step.
+# [steps.condition]
+# step = "previous_step"
+# field = "complete"
+# equals = true
+
+# [steps.loop]
+# max_iterations = 3
+# until_field = "complete"
+# equals = true
 
 [steps.settings]
 historical_backstop_days = 3
 timestamp_overlap_hours = 24
 collection_timeout_seconds = 3600
 recent_activity_posts = 25
+
+# AI alternative: set kind = "ai", implementation = "ai_collect", and
+# set tools = ["facebook_collect"] and objective above, then replace steps.settings:
+# [steps.settings]
+# max_model_requests = 8
+# max_tool_calls = 32
+# max_conversation_bytes = 4194304
+
+# [steps.settings.model_settings]
+# max_tokens = 4096
+# timeout = 60 # Omit to inherit the provider timeout.
+# The remaining inference values are optional examples, not provider defaults.
+# temperature = 1.0
+# top_p = 1.0
+# seed = 0
+# stop_sequences = []
+# parallel_tool_calls = true
+# Choose only the selected provider's option; model support varies.
+# openai_reasoning_effort = "medium"
+# anthropic_thinking = { type = "enabled", budget_tokens = 1024 }
+# google_thinking_config = { thinking_budget = 1024 }
+# openrouter_reasoning = { effort = "medium" }
+
+# [steps.settings.tool_settings.facebook_collect]
+# historical_backstop_days = 3
+# timestamp_overlap_hours = 24
+# collection_timeout_seconds = 3600
+# recent_activity_posts = 25

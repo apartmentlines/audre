@@ -19,6 +19,22 @@ traces = false
 # provider = "openai"
 # model = "YOUR_MODEL_ID"
 
+[models.openai]
+# base_url = "https://YOUR_COMPATIBLE_ENDPOINT"
+timeout_seconds = 60
+
+[models.anthropic]
+# base_url = "https://YOUR_COMPATIBLE_ENDPOINT"
+timeout_seconds = 60
+
+[models.google]
+# base_url = "https://YOUR_COMPATIBLE_ENDPOINT"
+timeout_seconds = 60
+
+[models.openrouter]
+# base_url = "https://YOUR_COMPATIBLE_ENDPOINT"
+timeout_seconds = 60
+
 [execution]
 max_workers = 4
 max_attempts = 3
@@ -37,6 +53,17 @@ server_margin_seconds = 30
 recovery_successes = 5
 recovery_window_seconds = 600
 
+[rate_limits.sites]
+# Optional per-site overrides; omitted fields inherit rate_limits.defaults.
+# [rate_limits.sites.reddit]
+# initial_cooldown_seconds = 900
+# multiplier = 2
+# max_cooldown_seconds = 3600
+# jitter_fraction = 0.1
+# server_margin_seconds = 30
+# recovery_successes = 5
+# recovery_window_seconds = 600
+
 [mcp]
 listen_address = "127.0.0.1"
 port = 8000
@@ -48,6 +75,7 @@ port = 8001
 page_size = 50
 max_context_records = 2000
 max_response_bytes = 4000000
+
 [meilisearch]
 enabled = false
 http_address = "http://localhost:7700"

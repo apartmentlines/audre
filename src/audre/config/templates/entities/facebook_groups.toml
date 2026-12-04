@@ -3,13 +3,20 @@ name = "facebook_groups"
 display_name = "Facebook groups"
 schema_version = "3"
 tracking_policy = "update"
+clear = []
+# parent = "YOUR_PARENT_ENTITY"
+# base_url = "https://www.facebook.com/"
+# schema_ref = "YOUR_REGISTERED_SCHEMA" # Use instead of payload_schema.
 
 [presentation]
 site = "facebook"
+# adapter = "YOUR_REGISTERED_ADAPTER"
+# analytics = "YOUR_REGISTERED_ANALYTICS"
 
 [identity]
 fields = ["node_type", "id"]
 include_target = true
+# rule = "YOUR_REGISTERED_RULE" # Use instead of fields.
 
 [field_descriptions]
 id = "Source item identifier within the target and item type"

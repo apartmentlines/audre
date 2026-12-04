@@ -85,6 +85,10 @@ collection_timeout_seconds = 3600
 
 For Facebook, the table also supports `recent_activity_posts = 25`.
 
+For Reddit, `confirm_mature_content = true` authorizes clicking “Yes, I'm over 18”
+when Reddit prompts. It defaults to `false`; enable it only with the adult account
+owner's authorization, since Reddit also enables mature content in that account.
+
 | Setting | Effect |
 | --- | --- |
 | `historical_backstop_days` | Maximum age considered by chronological feeds and Facebook activity selection, measured from the run boundary |

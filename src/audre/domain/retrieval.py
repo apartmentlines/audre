@@ -23,6 +23,8 @@ class RetrievalSettings(Contract):
 class RedditRetrievalSettings(RetrievalSettings):
     """Require both subreddit feeds within the configured time window."""
 
+    confirm_mature_content: bool = Field(default=False, strict=True)
+
 
 class FacebookRetrievalSettings(RetrievalSettings):
     """Cap the Recent Activity sample inside the chronological post window."""

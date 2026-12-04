@@ -12,7 +12,7 @@ from playwright.sync_api import Error as BrowserError, Route, TimeoutError as Br
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.session import BrowserWorker
-from audre.domain.errors import AudreError
+from audre.domain.errors import AudreError, AuthenticationRequired, ConfigurationError
 from audre.sites.discussion import DiscussionTraversal, IndividualUnavailable
 from audre.sites.discussion_dom import DiscussionDOM
 from audre.sites.reddit import Reddit
@@ -167,6 +167,69 @@ class FocusedRedditFixture:
                 + content
             ),
         )
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("authorized,authenticated", [(False, True), (True, True), (True, False)])
+def test_reddit_mature_confirmation_requires_authorization_and_reads_discussion(
+    tmp_path: Path, authorized: bool, authenticated: bool
+) -> None:
+    """Confirm the observed gate only when enabled, then verify real discussion extraction."""
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    source = (
+        '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+        + "<style>shreddit-post,shreddit-comment-tree{display:block}</style>"
+        + '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+        + 'permalink="/r/fixture/comments/abc/title/" post-title="Confirmed discussion">'
+        + '<div slot="text-body">Accessible source text</div></shreddit-post>'
+        + '<shreddit-comment-tree post-id="t3_abc" total-comments="0"></shreddit-comment-tree>'
+    )
+    handler = (
+        "document.body.dataset.confirmations=String(Number(document.body.dataset.confirmations)+1);"
+        + "setTimeout(()=>{document.body.innerHTML="
+        + json.dumps(source)
+        + "},100)"
+    )
+    gate = (
+        '<body data-confirmations="0">'
+        + (
+            '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+            if authenticated
+            else '<input name="password" type="password">'
+        )
+        + "<h1>Mature Content</h1><p>To continue, confirm you are over 18.</p>"
+        + f'<button onclick="{html.escape(handler, quote=True)}">'
+        + "<span><span>Yes, I'm over 18</span></span></button>"
+        + "</body>"
+    )
+    site = Reddit()
+    site.confirm_mature_content = authorized
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "mature", PacingPolicy("fast")) as browser:
+            browser.owned_page().route(
+                "**/*", lambda route: route.fulfill(content_type="text/html", body=gate)
+            )
+            deadline = TargetDeadline(5)
+            adapter = RedditDiscussion(browser, site, target, "t3_abc", deadline)
+            traversal = DiscussionTraversal(adapter, deadline, lambda: None)
+            url = target.url + "comments/abc/"
+            if not authenticated:
+                with pytest.raises(AuthenticationRequired):
+                    traversal.collect(url)
+                assert browser.evaluate("Number(document.body.dataset.confirmations)") == 0
+                return
+            if not authorized:
+                with pytest.raises(ConfigurationError, match="confirm_mature_content"):
+                    traversal.collect(url)
+                assert browser.evaluate("Number(document.body.dataset.confirmations)") == 0
+                return
+            result = traversal.collect(url)
+            assert browser.evaluate("Number(document.body.dataset.confirmations)") == 1
+            assert len(result.items) == 1
+            assert result.items[0].id == "t3_abc"
+            assert result.items[0].payload["content"] == (
+                "Confirmed discussion\n\nAccessible source text"
+            )
 
 
 @pytest.mark.browser

@@ -36,8 +36,8 @@ class TrackingFixture:
     def __init__(
         self, database: Database, entity: str = "discussion", community: str = "fixture"
     ) -> None:
-        self.database = database
-        self.entity = Entity(
+        self.database: Database = database
+        self.entity: Entity = Entity(
             name=entity,
             display_name=entity,
             identity=IdentityDefinition(fields=["id"], include_target=True),
@@ -51,10 +51,10 @@ class TrackingFixture:
                 "additionalProperties": False,
             },
         )
-        self.scope = CollectionScope(
+        self.scope: CollectionScope = CollectionScope(
             entity=entity, site="reddit", target=f"https://www.reddit.com/r/{community}/"
         )
-        self.community = community
+        self.community: str = community
 
     def collection(self, *, run_start: datetime = NOW, empty: bool = False) -> TargetCollection:
         """Build two verified feeds, optionally with no new records at all."""

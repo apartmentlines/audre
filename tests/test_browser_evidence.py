@@ -32,7 +32,7 @@ def test_real_capture_masks_inputs_and_secrets_and_refuses_login(tmp_path: Path)
     with BrowserWorker() as worker:
         browser = worker.session(tmp_path / "browser", PacingPolicy("fast"))
         with browser:
-            page = browser._owned_page()
+            page = browser.owned_page()
             page.context.route(
                 "**/*",
                 lambda route: route.fulfill(

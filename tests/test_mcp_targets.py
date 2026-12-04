@@ -23,9 +23,9 @@ from audre.storage.tables import FeedTrackingRow, TargetResolutionRow
 from audre.storage.target_observations import TargetObservations
 from audre.users.observation import AuthorizedObservation
 from audre.users.service import AuthorizationDenied, UserService
-from browse_support import BrowseFixture
-from test_mcp_transport import HTTPServer, MCPClient
-from test_retrieval_tracking import NOW, TrackingFixture
+from .browse_support import BrowseFixture
+from .test_mcp_transport import HTTPServer, MCPClient
+from .test_retrieval_tracking import NOW, TrackingFixture
 
 
 def test_mcp_target_discovery_records_and_history(database: Database) -> None:

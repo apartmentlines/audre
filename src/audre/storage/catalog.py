@@ -37,7 +37,7 @@ class EntityCatalog:
             if existing.definition_digest != digest or existing.definition != definition:
                 raise ConfigurationError(
                     f"Entity {entity.name}: schema version {entity.schema_version} changed; "
-                    "use a new schema_version"
+                    + "use a new schema_version"
                 )
             return existing
         snapshot = EntitySchemaRow(

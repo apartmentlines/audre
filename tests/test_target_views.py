@@ -14,9 +14,9 @@ from audre.storage.target_queries import TargetQueries
 from audre.storage.tables import FeedTrackingRow, TargetResolutionRow
 from audre.web.app import create_app
 from audre.web.charts import Charts
-from browse_support import BrowseFixture
-from test_retrieval_tracking import NOW, TrackingFixture
-from test_web import Links
+from .browse_support import BrowseFixture
+from .test_retrieval_tracking import NOW, TrackingFixture
+from .test_web import Links
 
 
 def test_web_history_pages_do_not_change_current_metadata(database: Database) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from flask import Flask
 from sqlalchemy.exc import OperationalError
 import pytest
@@ -15,10 +17,10 @@ from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
 from audre.web.address import WebAddress
 from audre.web.app import create_app
-from browse_support import BrowseFixture
+from .browse_support import BrowseFixture
 from audre.presentation.contracts import SchemaContext
 from audre.presentation.registry import PresentationRegistry
-from test_presentation import BrokenAdapter
+from .test_presentation import BrokenAdapter
 
 
 @pytest.fixture
@@ -193,6 +195,7 @@ class Links(HTMLParser):
         self.links: list[str] = []
         self.feed(html)
 
+    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Collect anchor destinations with HTML entities decoded by the parser."""
         if tag == "a":
@@ -283,6 +286,7 @@ def test_empty_installation_has_a_useful_start(database: Database) -> None:
 class FailingSourceAdapter(BrokenAdapter):
     """Exercise isolated adapter failure through actual HTML routes."""
 
+    @override
     def supports(self, schema: SchemaContext) -> bool:
         """Claim support so the intentionally failing presenter is invoked."""
         return True

@@ -46,9 +46,9 @@ class EventReader:
     """Share selection, authorization and continuations across all event consumers."""
 
     def __init__(self, database: Database, state_dir: Path | None = None) -> None:
-        self.database = database
+        self.database: Database = database
         root = state_dir.resolve() / "diagnostics" / "artifacts" if state_dir else None
-        self.projection = EventProjection(root)
+        self.projection: EventProjection = EventProjection(root)
 
     def events(
         self,

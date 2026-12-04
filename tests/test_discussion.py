@@ -10,18 +10,18 @@ from audre.domain.errors import AudreError, ErrorCategory
 from audre.sites.collection import SourceItem, SourceReference
 from audre.sites.discussion import DiscussionControl, DiscussionSnapshot, DiscussionTraversal
 from audre.sites.traversal import TargetDeadline
-from test_traversal import MonotonicClock
+from .test_traversal import MonotonicClock
 
 
 class DiscussionFixture:
     """Expose settled page states and deterministic expansions while retaining observed IDs."""
 
-    post_id = "root"
+    post_id: str = "root"
 
     def __init__(self, pages: dict[str, list[DiscussionSnapshot]]) -> None:
-        self.pages = pages
-        self.page = ""
-        self.position = 0
+        self.pages: dict[str, list[DiscussionSnapshot]] = pages
+        self.page: str = ""
+        self.position: int = 0
         self.opened: list[str] = []
         self.observed: dict[str, None] = {}
         self.on_expand: Callable[[], None] = lambda: None

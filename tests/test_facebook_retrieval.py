@@ -27,23 +27,23 @@ from audre.sites.facebook import Facebook
 from audre.sites.facebook_retrieval import FacebookRetrieval
 from audre.sites.retrieval import TargetReadContext
 from audre.sites.traversal import CollectionAttempt
-from test_facebook_data import comment
-from test_facebook_feeds import FacebookFeedPackets
-from metadata_support import MetadataFixture
+from .test_facebook_data import comment
+from .test_facebook_feeds import FacebookFeedPackets
+from .metadata_support import MetadataFixture
 
 
 class FacebookRetrievalFixture:
     """Serve new and old discussions, cross-pass duplicates and source-confirmed exclusions."""
 
-    target = "https://www.facebook.com/groups/123/"
-    now = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    target: str = "https://www.facebook.com/groups/123/"
+    now: datetime = datetime(2026, 11, 28, 12, tzinfo=UTC)
 
     def __init__(self) -> None:
-        self.mode = "normal"
-        self.activity_opens = 0
+        self.mode: str = "normal"
+        self.activity_opens: int = 0
         self.discussions: dict[str, int] = {}
         self.events: list[Event] = []
-        self.post_dates = {
+        self.post_dates: dict[str, datetime] = {
             "10": self.now - timedelta(days=1),
             "20": self.now - timedelta(days=1, hours=1),
             "30": self.now - timedelta(days=1, hours=2),
@@ -55,6 +55,7 @@ class FacebookRetrievalFixture:
         self, entity: str, target: str, identities: Sequence[str]
     ) -> dict[str, CollectedRecord]:
         """Supply empty committed history; every selected discussion is read through the browser."""
+        del entity, identities, target
         return {}
 
     def story(self, identifier: str, *, full: bool = False) -> JsonObject:
@@ -194,13 +195,13 @@ def test_discussion_recovery_retains_completed_records_and_discards_failed_reads
     fixture = FacebookRetrievalFixture()
     original = FacebookRetrieval.read_discussion
     failures = 0
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
 
     def routed_launch(session: BrowserSession) -> None:
         launch(session)
-        session._owned_page().context.route("**/*", fixture.route)
+        session.owned_page().context.route("**/*", fixture.route)
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
 
     def read(
         collector: FacebookRetrieval,
@@ -220,7 +221,7 @@ def test_discussion_recovery_retains_completed_records_and_discards_failed_reads
     monkeypatch.setattr(FacebookRetrieval, "read_discussion", read)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "recovery", PacingPolicy("fast")) as browser:
-            original_page = browser._owned_page()
+            original_page = browser.owned_page()
             original_context = original_page.context
             collector = fixture.collector(browser)
             result = collector.collect()
@@ -228,11 +229,11 @@ def test_discussion_recovery_retains_completed_records_and_discards_failed_reads
             assert fixture.discussions == {"10": 1, "20": failures_before_success + 1, "30": 1}
             assert collector.deadline.read_retries == 2
             assert collector.deadline.browser_restarts == failures_before_success - 2
-            assert (browser._owned_page().context is original_context) == (
+            assert (browser.owned_page().context is original_context) == (
                 failures_before_success == 2
             )
-            assert len(browser._owned_page().context.pages) == 1
-            assert original_page.is_closed() and browser._owned_page() is not original_page
+            assert len(browser.owned_page().context.pages) == 1
+            assert original_page.is_closed() and browser.owned_page() is not original_page
             retries = [
                 event for event in fixture.events if event.operation == "collection.read.retry"
             ]
@@ -268,7 +269,7 @@ def test_unavailable_refresh_preserves_completed_discussion(
     monkeypatch.setattr(FacebookRetrieval, "read_discussion", read)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "unavailable-late", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             collector = fixture.collector(browser)
             result = collector.collect()
             assert {str(record.payload["id"]) for record in result.records} == {
@@ -310,7 +311,7 @@ def test_facebook_activity_stops_at_the_post_window_before_expanding_old_threads
     fixture.mode = "window-boundary"
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-window", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
             assert fixture.discussions == {"10": 1}
             assert all(
@@ -333,7 +334,7 @@ def test_facebook_activity_uses_the_committed_posts_overlap_window(tmp_path: Pat
     fixture.post_dates["20"] = fixture.now - timedelta(days=2)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-incremental", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             initial = fixture.collector(browser).collect()
             assert "20" in fixture.discussions
             assert initial.completion.passes[1].cutoff == fixture.now - timedelta(days=3)
@@ -358,7 +359,7 @@ def test_facebook_coupled_collection_counts_overlap_and_refreshes_new_comment_ev
     fixture = FacebookRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
             records = {record.payload["id"]: record for record in result.records}
             assert len(records) == 9
@@ -387,7 +388,7 @@ def test_facebook_coupled_collection_distinguishes_exhaustion_exclusions_and_lat
     fixture = FacebookRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             for mode, message in (
                 ("mode-loss", "sorting mode"),
                 ("truncated", "before verified coverage"),

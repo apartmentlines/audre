@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from collections.abc import Sequence
 from datetime import datetime
 
@@ -30,9 +32,9 @@ from audre.storage.tables import (
     TargetMetricRow,
 )
 from audre.storage.tracking import CollectionTracking
-from test_pipeline import ScriptedProvider
-from test_runner import ControlledSite, MemoryBrowser, RunnerFixture
-import test_runner
+from .test_pipeline import ScriptedProvider
+from .test_runner import ControlledSite, MemoryBrowser, RunnerFixture
+from . import test_runner
 
 runner = test_runner.runner
 
@@ -42,8 +44,9 @@ class CollectionProvider(ScriptedProvider):
 
     def __init__(self, behavior: str) -> None:
         super().__init__()
-        self.behavior = behavior
+        self.behavior: str = behavior
 
+    @override
     def request(self, request: ModelRequest) -> ModelResult:
         """Return source tool results intact, corrupted, omitted, or without calling the tool."""
         if self.behavior == "skip":
@@ -236,10 +239,12 @@ def test_manual_login_excludes_handoff_but_charges_automatic_checks(
     def login(
         site: ControlledSite, browser: BrowserOperations, credentials: dict[str, str]
     ) -> bool:
+        del browser, credentials, site
         clock[0] += 3
         return False
 
     def manual(browser: MemoryBrowser, url: str) -> None:
+        del url
         assert all(
             deadline.pause_started is not None for deadline in attempts[-1].deadlines.values()
         )

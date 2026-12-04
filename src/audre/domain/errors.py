@@ -34,8 +34,8 @@ class AudreError(Exception):
         super().__init__(message)
         if retry_after is not None and retry_after < 0:
             raise ValueError("retry_after must be nonnegative")
-        self.category = category
-        self.retry_after = retry_after
+        self.category: ErrorCategory = category
+        self.retry_after: float | None = retry_after
 
 
 class ConfigurationError(AudreError):
@@ -57,4 +57,4 @@ class AuthenticationRequired(AudreError):
 
     def __init__(self, message: str, *, site: str | None = None) -> None:
         super().__init__(message, ErrorCategory.AUTHENTICATION)
-        self.site = site
+        self.site: str | None = site

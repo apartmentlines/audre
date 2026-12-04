@@ -11,9 +11,9 @@ from playwright.sync_api import Page, expect, sync_playwright
 import pytest
 
 from audre.storage.database import Database
-from web_support import ReaderServer, WebShowcase
+from .web_support import ReaderServer, WebShowcase
 from datetime import timedelta
-from test_retrieval_tracking import NOW, TrackingFixture
+from .test_retrieval_tracking import NOW, TrackingFixture
 
 pytestmark = pytest.mark.browser
 

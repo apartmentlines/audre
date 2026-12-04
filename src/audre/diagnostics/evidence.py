@@ -20,11 +20,11 @@ from audre.storage.tables import ArtifactRow, AttemptEntityRow, AttemptRow, Even
 class EvidenceObservations:
     """Perform no captures, exports, maintenance or database writes."""
 
-    CAPTURE_LIMIT = 16_777_216
+    CAPTURE_LIMIT: int = 16_777_216
 
     def __init__(self, database: Database, state_dir: Path) -> None:
-        self.database = database
-        self.root = state_dir.resolve() / "diagnostics" / "artifacts"
+        self.database: Database = database
+        self.root: Path = state_dir.resolve() / "diagnostics" / "artifacts"
 
     @staticmethod
     def authorized(session: Session, row: ArtifactRow, allowed: frozenset[str] | None) -> bool:

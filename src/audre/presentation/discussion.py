@@ -13,8 +13,8 @@ class DiscussionAdapter:
     """Reuse the explicitly shared payload shape of Facebook and Reddit starters."""
 
     def __init__(self, name: str, version: str | tuple[str, ...]) -> None:
-        self.name = name
-        self.versions = (version,) if isinstance(version, str) else version
+        self.name: str = name
+        self.versions: tuple[str, ...] = (version,) if isinstance(version, str) else version
 
     def supports(self, schema: SchemaContext) -> bool:
         """Version alone is insufficient because versions belong to entity namespaces."""

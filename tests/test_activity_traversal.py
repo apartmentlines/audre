@@ -14,7 +14,7 @@ from audre.sites.traversal import ActivityTraversal, FeedEntry, SourceWindow
 class ActivityFixture:
     """Provide the actual initial and incremental window policies with exact source dates."""
 
-    now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    now: datetime = datetime(2026, 12, 4, 12, tzinfo=UTC)
 
     @classmethod
     def selection(cls, *, incremental: bool = False, limit: int = 25) -> ActivityTraversal:

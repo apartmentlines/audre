@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from flask import Flask
+
 from collections.abc import Callable
 from pathlib import Path
 import socket
@@ -31,9 +33,9 @@ class WebService:
     def __init__(
         self, setup: Setup, database: Database, *, credentials: Credentials | None = None
     ) -> None:
-        self.setup = setup
-        self.database = database
-        self.address = WebAddress.resolve(setup.settings.web)
+        self.setup: Setup = setup
+        self.database: Database = database
+        self.address: WebAddress = WebAddress.resolve(setup.settings.web)
         if not (setup.paths.config_dir / "audre.toml").is_file():
             raise ConfigurationError("Installation is not initialized; run audre init")
         self.validate_database()
@@ -44,7 +46,7 @@ class WebService:
         }
         search = SearchService(setup, database, credentials)
         search.backend.available()
-        self.app = create_app(database, entities, setup.settings.web, search=search)
+        self.app: Flask = create_app(database, entities, setup.settings.web, search=search)
 
     def validate_database(self) -> None:
         """Require a real initialized database at packaged migration head without creating it."""
@@ -54,7 +56,7 @@ class WebService:
         ):
             raise ConfigurationError(
                 "Database file does not exist; initialization is required. "
-                "Run audre init with the same directory flags"
+                + "Run audre init with the same directory flags"
             )
         try:
             scripts = ScriptDirectory.from_config(self.database.migration_config())
@@ -75,7 +77,7 @@ class WebService:
         if not current:
             raise ConfigurationError(
                 "Database has no migration revision recorded; initialization cannot be verified. "
-                "Run audre init with the same directory flags"
+                + "Run audre init with the same directory flags"
             )
         recorded = ", ".join(sorted(current))
         required = ", ".join(sorted(expected))
@@ -83,11 +85,11 @@ class WebService:
         if not current <= known:
             raise ConfigurationError(
                 f"Database revision {recorded} is not recognized by this Audre version "
-                f"(required: {required}). Use an Audre version that supports this database"
+                + f"(required: {required}). Use an Audre version that supports this database"
             )
         raise ConfigurationError(
             f"Database upgrade required (current revision: {recorded}; required: {required}). "
-            "Run audre init with the same directory flags to apply pending database migrations"
+            + "Run audre init with the same directory flags to apply pending database migrations"
         )
 
     def run(self, starting: Callable[[], None] | None = None) -> None:

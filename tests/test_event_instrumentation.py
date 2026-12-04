@@ -14,15 +14,15 @@ from audre.domain.contracts import Event, Outcome
 from audre.domain.errors import AudreError
 from audre.domain.event_queries import EventQuery
 from audre.domain.retrieval import CollectionScope
-from test_pipeline import PipelineFixture
-from test_runner import RunnerFixture
+from .test_pipeline import PipelineFixture
+from .test_runner import RunnerFixture
 
 
 class ProgressFixture:
     """Advance a monotonic clock explicitly instead of sleeping through throttling tests."""
 
     def __init__(self) -> None:
-        self.time = 0.0
+        self.time: float = 0.0
         self.events: list[Event] = []
 
     def clock(self) -> float:

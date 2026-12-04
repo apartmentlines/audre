@@ -27,11 +27,11 @@ class LogResources:
     """Own a viewer's database separately from a short-lived REPL command context."""
 
     def __init__(self, setup: Setup, redactor: SecretRedactor, request: LocalEventQuery) -> None:
-        self.setup = setup
-        self.redactor = redactor
-        self.database = Database(setup.paths.database_url(setup.settings))
+        self.setup: Setup = setup
+        self.redactor: SecretRedactor = redactor
+        self.database: Database = Database(setup.paths.database_url(setup.settings))
         writer = EventWriter(self.database, redactor, setup.settings.diagnostics.record_level)
-        self.follower = EventFollower(
+        self.follower: EventFollower = EventFollower(
             EventReader(self.database, setup.paths.state_dir),
             request,
             reconcile=DiagnosticService(setup, writer).reconcile,
@@ -52,12 +52,12 @@ class AlertBatch:
         valid: Callable[[], bool],
         acknowledge: Callable[[], None] | None = None,
     ) -> None:
-        self.render = render
-        self.valid = valid
-        self.acknowledge = acknowledge
-        self.done = Signal()
-        self.accepted = False
-        self.failed = False
+        self.render: Callable[[], RenderableType] = render
+        self.valid: Callable[[], bool] = valid
+        self.acknowledge: Callable[[], None] | None = acknowledge
+        self.done: Signal = Signal()
+        self.accepted: bool = False
+        self.failed: bool = False
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         """Render only while current; never let a renderer exception kill cmd2's alerter."""
@@ -93,7 +93,7 @@ class ReplView:
 class ReplLogController:
     """Replace/refine one viewer while cmd2 remains responsible for the input prompt."""
 
-    mutable = frozenset(
+    mutable: frozenset[str] = frozenset(
         {
             "entities",
             "profiles",
@@ -108,10 +108,10 @@ class ReplLogController:
     )
 
     def __init__(self, app: Cmd) -> None:
-        self.app = app
+        self.app: Cmd = app
         self.view: ReplView | None = None
-        self.lock = RLock()
-        self.queued = False
+        self.lock: RLock = RLock()
+        self.queued: bool = False
         self.pending: AlertBatch | None = None
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:

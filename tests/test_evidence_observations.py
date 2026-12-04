@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.domain.contracts import ProfileRun
+
 import base64
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,19 +25,21 @@ from audre.mcp.service import MCPService
 from audre.storage.database import Database
 from audre.storage.tables import ArtifactRow
 from audre.users.service import UserService
-from test_mcp_transport import HTTPServer, MCPClient, OAuthFlow
+from .test_mcp_transport import HTTPServer, MCPClient, OAuthFlow
 
 
 class EvidenceFixture:
     """Attach actual managed artifacts to explicit event and attempt ownership."""
 
     def __init__(self, database: Database, state_dir: Path) -> None:
-        self.database = database
-        self.writer = EventWriter(database, SecretRedactor())
-        self.lifecycle = AuditLifecycle(self.writer)
-        self.now = datetime.now(UTC)
-        self.run = self.lifecycle.start_run("default", "test", 1, "test", "owner", self.now)
-        self.store = ArtifactStore(
+        self.database: Database = database
+        self.writer: EventWriter = EventWriter(database, SecretRedactor())
+        self.lifecycle: AuditLifecycle = AuditLifecycle(self.writer)
+        self.now: datetime = datetime.now(UTC)
+        self.run: ProfileRun = self.lifecycle.start_run(
+            "default", "test", 1, "test", "owner", self.now
+        )
+        self.store: ArtifactStore = ArtifactStore(
             state_dir,
             database,
             DiagnosticsSettings(snapshots=True, traces=True, screenshots=True),
@@ -111,7 +115,9 @@ def test_evidence_availability_bounds_ownership_and_read_only(
     (tmp_path / "private.txt").write_text("private browser credentials")
     before_files = {str(path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     with database.read() as session:
-        before_rows = [dict(row._mapping) for row in session.execute(select(ArtifactRow.__table__))]
+        before_rows = [
+            dict(row) for row in session.execute(select(ArtifactRow.__table__)).mappings()
+        ]
     reader = EvidenceObservations(database, tmp_path)
     allowed = frozenset({"reddit_subreddits"})
     good = reader.query(EvidenceQuery(artifact_id=ids["good"]), allowed_entities=allowed)
@@ -143,7 +149,7 @@ def test_evidence_availability_bounds_ownership_and_read_only(
     }
     with database.read() as session:
         assert before_rows == [
-            dict(row._mapping) for row in session.execute(select(ArtifactRow.__table__))
+            dict(row) for row in session.execute(select(ArtifactRow.__table__)).mappings()
         ]
 
 

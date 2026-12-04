@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from sqlalchemy.sql.base import ReadOnlyColumnCollection
+
 import copy
 import hashlib
 import json
@@ -20,14 +22,20 @@ depends_on = None
 class DiscussionIdentityMigration:
     """Transform only the exact starter representation and preserve permanent record IDs."""
 
-    entities = ("facebook_groups", "reddit_subreddits")
+    entities: tuple[str, ...] = ("facebook_groups", "reddit_subreddits")
 
     def __init__(self, connection: Connection) -> None:
-        self.connection = connection
+        self.connection: Connection = connection
         metadata = sa.MetaData()
-        self.records = sa.Table("records", metadata, autoload_with=connection)
-        self.schemas = sa.Table("entity_schemas", metadata, autoload_with=connection)
-        self.revisions = sa.Table("record_revisions", metadata, autoload_with=connection)
+        self.records: sa.Table[ReadOnlyColumnCollection[str, sa.Column[Any]]] = sa.Table(
+            "records", metadata, autoload_with=connection
+        )
+        self.schemas: sa.Table[ReadOnlyColumnCollection[str, sa.Column[Any]]] = sa.Table(
+            "entity_schemas", metadata, autoload_with=connection
+        )
+        self.revisions: sa.Table[ReadOnlyColumnCollection[str, sa.Column[Any]]] = sa.Table(
+            "record_revisions", metadata, autoload_with=connection
+        )
 
     @staticmethod
     def definition(entity: str, version: str) -> dict[str, Any]:

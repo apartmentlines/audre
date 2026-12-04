@@ -25,10 +25,7 @@ from audre.domain.errors import AuthenticationRequired, ConfigurationError
 from audre.domain.interfaces import Site, StepContext, StepImplementation
 from audre.domain.registry import Registry
 from audre.domain.retrieval import CollectionCompletion, TargetCollection
-
-
-class EmptySettings(Contract):
-    """Explicitly declare that an operation accepts no settings."""
+from audre.plans.tools import EmptySettings, RegisteredTool
 
 
 class CollectionRequest(Contract):
@@ -56,11 +53,11 @@ class CollectedRecords(Contract):
 class CollectSiteStep:
     """Use one registered site's read-only mechanics within the plan's declared scope."""
 
-    input_type = CollectionRequest
-    output_type = CollectedRecords
+    input_type: type[CollectionRequest] = CollectionRequest
+    output_type: type[CollectedRecords] = CollectedRecords
 
     def __init__(self, site: Site) -> None:
-        self.site = site
+        self.site: Site = site
 
     def validate_scope(self, inputs: BaseModel, plan: Plan) -> None:
         """Check collection scope during preflight and again for dynamically supplied tool inputs."""
@@ -174,24 +171,13 @@ class RegisteredStep:
     retry_safe: bool = False
 
 
-@dataclass(frozen=True)
-class RegisteredTool:
-    """Expose an explicitly registered operation with its description and typed settings."""
-
-    implementation: StepImplementation
-    description: str
-    settings_type: type[BaseModel] = EmptySettings
-    sites: frozenset[str] = frozenset()
-    retry_safe: bool = False
-
-
 class StepLibrary:
     """Keep schema, implementation and tool registrations explicit and independently replaceable."""
 
     def __init__(self) -> None:
-        self.schemas = Registry[type[BaseModel]]("step schema")
-        self.steps = Registry[RegisteredStep]("step implementation")
-        self.tools = Registry[RegisteredTool]("step tool")
+        self.schemas: Registry[type[BaseModel]] = Registry[type[BaseModel]]("step schema")
+        self.steps: Registry[RegisteredStep] = Registry[RegisteredStep]("step implementation")
+        self.tools: Registry[RegisteredTool] = Registry[RegisteredTool]("step tool")
 
     @classmethod
     def builtins(cls, sites: Registry[Site]) -> StepLibrary:

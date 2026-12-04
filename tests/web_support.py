@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from werkzeug.serving import BaseWSGIServer
+
+from typing import override
+
 from datetime import timedelta
 from importlib.resources import files
 from threading import Thread
@@ -23,13 +27,14 @@ from audre.presentation.registry import PresentationRegistry
 from audre.storage.database import Database
 from audre.web.address import WebAddress
 from audre.web.app import WebApplication, create_app
-from browse_support import BrowseFixture
-from test_presentation import SampleAdapter, SampleProvider
+from .browse_support import BrowseFixture
+from .test_presentation import SampleAdapter, SampleProvider
 
 
 class QuietRequestHandler(WSGIRequestHandler):
     """Keep synthetic request logs out of browser-test output."""
 
+    @override
     def log(self, type: str, message: str, *args: object) -> None:
         """Suppress test-only access logging, including query strings."""
 
@@ -38,13 +43,13 @@ class ReaderServer:
     """Own a live local HTTP server on an OS-selected port with deterministic cleanup."""
 
     def __init__(self, app: Flask) -> None:
-        self.server = make_server(
+        self.server: BaseWSGIServer = make_server(
             "127.0.0.1", 0, app, threaded=True, request_handler=QuietRequestHandler
         )
         application = cast(WebApplication, app.extensions["audre"])
         application.address = WebAddress("127.0.0.1", self.server.server_port)
-        self.origin = application.address.origin
-        self.thread = Thread(target=self.server.serve_forever, daemon=True)
+        self.origin: str = application.address.origin
+        self.thread: Thread = Thread(target=self.server.serve_forever, daemon=True)
 
     def start(self) -> None:
         """Start handling requests after the listener has already bound successfully."""
@@ -61,15 +66,15 @@ class WebShowcase:
     """Include source, extension, generic, empty and stored-only browsing states."""
 
     def __init__(self, database: Database) -> None:
-        self.data = BrowseFixture(database)
+        self.data: BrowseFixture = BrowseFixture(database)
         self.data.entity.display_name = "Neighborhood conversations"
         root = self.data.record(
             "community",
             posted=self.data.now - timedelta(days=1),
             content=(
                 "What makes a neighborhood feel like home?\n\n"
-                "We’re collecting ideas for a shared courtyard: comfortable seating, native plants, "
-                "and a place to meet your neighbors. What would you add?"
+                + "We’re collecting ideas for a shared courtyard: comfortable seating, native plants, "
+                + "and a place to meet your neighbors. What would you add?"
             ),
         )
         root.payload["author"] = {"name": "Maya Chen", "url": "https://example.test/maya"}
@@ -106,9 +111,9 @@ class WebShowcase:
             )
             records.append(child)
             parent = child.source_identity
-        self.deep_id = len(records)
+        self.deep_id: int = len(records)
         self.data.publish(records, empty_target="A target with verified empty feed evidence")
-        self.entities = dict(self.data.entities)
+        self.entities: dict[str, Entity] = dict(self.data.entities)
         reddit = BrowseFixture(database)
         reddit.entity = Entity.model_validate(
             tomllib.loads(
@@ -181,4 +186,4 @@ class WebShowcase:
         registry.adapters.register("sample", SampleAdapter())
         registry.analytics.register("sample_metrics", SampleProvider())
         registry.register_site("linkedin", "sample", "sample_metrics")
-        self.app = create_app(database, self.entities, registry=registry)
+        self.app: Flask = create_app(database, self.entities, registry=registry)

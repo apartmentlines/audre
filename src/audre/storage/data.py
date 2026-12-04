@@ -52,7 +52,7 @@ class DataService:
     """Keep inspection and transactional cleanup independent of CLI presentation."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     def inspect(self, entity: str, target: str | None = None) -> DataInspection:
         """Read scope counts and current target metadata in the same snapshot."""
@@ -214,7 +214,7 @@ class DataService:
                 if active is not None:
                     raise OwnershipUnavailable(
                         "Collection is active in this database; wait for it to finish. "
-                        "Use audre status to inspect runs and reconcile abandoned local runs."
+                        + "Use audre status to inspect runs and reconcile abandoned local runs."
                     )
                 summary = self._summary(session, entity, target)
                 records = self.records(entity, summary.target)
@@ -233,10 +233,10 @@ class DataService:
                 "Clearing stored entity %s, target %s", entity, summary.target
             )
             with self.database.transaction() as session:
-                self._delete(session, entity, summary.target)
+                self.delete_scope(session, entity, summary.target)
             return summary
 
-    def _delete(self, session: Session, entity: str, target: str | None) -> None:
+    def delete_scope(self, session: Session, entity: str, target: str | None) -> None:
         """Delete dependents first and detach internal parents before removing records."""
         records = self.records(entity, target)
         from audre.search.state import SearchState

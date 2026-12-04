@@ -23,7 +23,7 @@ class CollectionTracking:
     """Keep database sessions out of browsing and leave commit authority to the publisher."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     @staticmethod
     def digest(target: str) -> str:

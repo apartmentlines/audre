@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
+from typing import override
+
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 import logging
 import sys
 import traceback
-from typing import TYPE_CHECKING
 
 from audre.domain.contracts import Event, JsonObject
 from audre.domain.interfaces import EventSink
 from audre.domain.severity import Severity
-
-if TYPE_CHECKING:
-    from audre.diagnostics.redaction import SecretRedactor
+from audre.diagnostics.redaction import RedactingFilter, SecretRedactor
 
 
 class EventLogging:
@@ -27,7 +27,7 @@ class EventLogging:
 
     @classmethod
     @contextmanager
-    def bind(cls, sink: EventSink | None) -> Iterator[None]:
+    def bind(cls, sink: EventSink | None) -> Generator[None]:
         """Select event recording or console fallback, restoring the caller on exit."""
         token = cls.sink.set(sink)
         try:
@@ -50,10 +50,11 @@ class EventLogHandler(logging.Handler):
 
     def __init__(self, redactor: SecretRedactor, fallback: logging.Handler, debug: bool) -> None:
         super().__init__()
-        self.redactor = redactor
-        self.fallback = fallback
-        self.minimum = logging.DEBUG if debug else logging.INFO
+        self.redactor: SecretRedactor = redactor
+        self.fallback: logging.Handler = fallback
+        self.minimum: int = logging.DEBUG if debug else logging.INFO
 
+    @override
     def handle(self, record: logging.LogRecord) -> bool:
         """Do not hold a shared handler lock across independent worker transactions."""
         if not self.filter(record):
@@ -61,6 +62,7 @@ class EventLogHandler(logging.Handler):
         self.emit(record)
         return True
 
+    @override
     def emit(self, record: logging.LogRecord) -> None:
         """Translate selected records without recursively reporting storage failures."""
         if EventLogging.emitting.get():
@@ -105,7 +107,25 @@ class EventLogHandler(logging.Handler):
         except OSError, ValueError:
             pass
 
+    @override
     def close(self) -> None:
         """Release the fallback handler with the bridge."""
         self.fallback.close()
         super().close()
+
+
+class LoggingSetup:
+    """Configure one redacted AUDRE log handler without collecting secret configuration."""
+
+    @staticmethod
+    def configure(debug: bool, redactor: SecretRedactor) -> None:
+        """Replace AUDRE handlers when each shell command resolves its credentials."""
+        logger = logging.getLogger("audre")
+        for existing in logger.handlers:
+            existing.close()
+        handler = logging.StreamHandler()
+        handler.addFilter(RedactingFilter(redactor))
+        handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        logger.handlers = [EventLogHandler(redactor, handler, debug)]
+        logger.setLevel(logging.DEBUG)
+        logger.propagate = False

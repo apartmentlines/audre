@@ -27,7 +27,7 @@ from audre.storage.database import Database
 from audre.storage.tables import EventRow
 from audre.users.observation import AuthorizedObservation
 from audre.users.service import UserService
-from test_mcp_transport import HTTPServer, MCPClient
+from .test_mcp_transport import HTTPServer, MCPClient
 
 
 def test_actual_mcp_discovery_paging_resume_filters_and_no_subscription(
@@ -57,6 +57,7 @@ def test_actual_mcp_discovery_paging_resume_filters_and_no_subscription(
     )
 
     def unavailable(*args: object) -> None:
+        del args
         raise AssertionError("MCP history must not connect to the notification service")
 
     try:

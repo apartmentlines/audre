@@ -17,9 +17,9 @@ class ConfigurationEditor:
     """Resolve a small file catalog independently of database and credential loading."""
 
     def __init__(self, resolver: PathResolver, options: InvocationOptions) -> None:
-        self.resolver = resolver
-        self.options = options
-        self.root = resolver.absolute(
+        self.resolver: PathResolver = resolver
+        self.options: InvocationOptions = options
+        self.root: Path = resolver.absolute(
             options.directories.config_dir or resolver.defaults.config_dir
         )
 

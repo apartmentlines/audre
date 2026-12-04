@@ -21,8 +21,8 @@ class ModelService:
         *,
         settings: ModelsSettings | None = None,
     ) -> None:
-        self.providers = providers or Registry[Provider]("provider")
-        self.settings = settings or ModelsSettings()
+        self.providers: Registry[Provider] = providers or Registry[Provider]("provider")
+        self.settings: ModelsSettings = settings or ModelsSettings()
         if providers is None:
             from audre.models.pydantic_backend.provider import PydanticProvider
 

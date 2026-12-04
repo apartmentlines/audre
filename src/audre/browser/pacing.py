@@ -24,11 +24,11 @@ class PacingPolicy:
         random_source: Random | None = None,
         waiter: Callable[[float], bool] | None = None,
     ) -> None:
-        self.mode = mode
-        self.cancellation = cancellation or Event()
-        self.random = random_source or Random()
-        self.waiter = waiter or self.cancellation.wait
-        self.actions = 0
+        self.mode: Literal["human", "fast"] = mode
+        self.cancellation: Event = cancellation or Event()
+        self.random: Random = random_source or Random()
+        self.waiter: Callable[[float], bool] = waiter or self.cancellation.wait
+        self.actions: int = 0
         EventLogging.event(
             DiagnosticEvent(
                 occurred_at=datetime.now(UTC),

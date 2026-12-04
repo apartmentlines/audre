@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import io
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -13,20 +16,21 @@ from audre.cli.options import InvocationOptions
 from audre.cli.shell import AudreShell
 from audre.config.initialize import Initializer
 from audre.config.paths import PathResolver
-from audre.diagnostics.logging import EventLogging
+from audre.diagnostics.logging import EventLogHandler, EventLogging
+from audre.diagnostics.redaction import SecretRedactor
 from audre.domain.contracts import Event
 from audre.search.backend import SearchUnavailable
 from audre.search.progress import SearchProgress
 from audre.storage.database import Database
 from audre.storage.tables import EventRow, SearchIndexRow, SearchRecordRow
-from test_search import SearchFixture
+from .test_search import SearchFixture
 
 
 class ProgressClock:
     """Capture events and advance polling time without wall-clock sleeps."""
 
     def __init__(self) -> None:
-        self.time = 0.0
+        self.time: float = 0.0
         self.events: list[Event] = []
 
     def clock(self) -> float:
@@ -42,9 +46,14 @@ class ProgressClock:
         """Keep the operation deadline and progress clock on the same timeline."""
         monkeypatch.setattr("audre.search.writer.monotonic", self.clock)
         monkeypatch.setattr("audre.search.writer.sleep", self.sleep)
+
+        def timed_progress(notify: Callable[[Event], None] | None) -> SearchProgress:
+            """Keep progress reporting on the controlled polling clock."""
+            return SearchProgress(notify, clock=self.clock)
+
         monkeypatch.setattr(
             "audre.search.writer.SearchProgress",
-            lambda notify: SearchProgress(notify, clock=self.clock),
+            timed_progress,
         )
 
 
@@ -80,6 +89,7 @@ def test_slow_sync_reports_unconfirmed_task_then_success(
     clock.install(monkeypatch)
 
     def task(uid: int) -> SimpleNamespace:
+        del uid
         status = "enqueued" if clock.time < 6 else "processing" if clock.time < 12 else "succeeded"
         return SimpleNamespace(status=status, enqueued_at=fixture.stamp)
 
@@ -145,15 +155,21 @@ def test_reconciliation_counts_unchanged_oversized_and_deleted(database: Databas
 def test_automatic_indexing_keeps_its_time_budget_without_sync_progress(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the deadline and omit sync progress while allowing ordinary library warnings."""
     fixture = SearchFixture(database)
     fixture.publication.publish([fixture.publication.record("one")])
     fixture.status = "processing"
     clock = ProgressClock()
     clock.install(monkeypatch)
+    monkeypatch.setattr(
+        logging.getLogger("audre"),
+        "handlers",
+        [EventLogHandler(SecretRedactor(), logging.NullHandler(), debug=False)],
+    )
     with EventLogging.bind(clock):
         fixture.writer.after_publication()
     assert 8 <= clock.time < 8.1
-    assert not clock.events
+    assert not any(event.operation == "search.sync.progress" for event in clock.events)
     with database.read() as session:
         state = session.scalar(select(SearchRecordRow))
         assert state is not None and state.confirmed is None
@@ -184,12 +200,19 @@ def test_foreground_progress_is_immediate_and_recorded(
     try:
         fixture = SearchFixture(database)
         fixture.publication.publish([fixture.publication.record("one")])
-        monkeypatch.setattr("audre.cli.shell.SearchService", lambda *args: fixture)
+
+        def selected_search_fixture(*args: object) -> SearchFixture:
+            """Use the isolated search fixture for foreground commands."""
+            del args
+            return fixture
+
+        monkeypatch.setattr("audre.cli.shell.SearchService", selected_search_fixture)
         output = io.StringIO()
         shell = AudreShell(InvocationOptions(machine=machine), stdout=output)
         observed: list[str] = []
 
         def task(uid: int) -> SimpleNamespace:
+            del uid
             observed.append(capsys.readouterr().err if machine else output.getvalue())
             return SimpleNamespace(status="succeeded", enqueued_at=fixture.stamp)
 

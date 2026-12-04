@@ -67,7 +67,7 @@ class PublicationResult(Contract):
 class Publisher:
     """Reconcile temporary records against current committed values under ownership."""
 
-    metadata_fields = (
+    metadata_fields: tuple[str, ...] = (
         "source_url",
         "source_posted_at",
         "source_modified_at",
@@ -78,9 +78,9 @@ class Publisher:
     )
 
     def __init__(self, database: Database, identities: IdentityResolver | None = None) -> None:
-        self.database = database
-        self.ownership = Ownership(database)
-        self.identities = identities or IdentityResolver()
+        self.database: Database = database
+        self.ownership: Ownership = Ownership(database)
+        self.identities: IdentityResolver = identities or IdentityResolver()
 
     def committed(self, attempt_id: AttemptId) -> PublicationResult | None:
         """Recover the committed receipt when subsequent diagnostic work raises an error."""
@@ -194,7 +194,7 @@ class Publisher:
                 result = PublicationResult(publication_id=publication.id)
                 for record in observed:
                     self._check_cancelled(cancellation)
-                    self._reconcile(session, record, definitions[record.entity], result, now)
+                    self.reconcile(session, record, definitions[record.entity], result, now)
                 self._resolve_available_parents(session, definitions, result, now)
                 resolutions = [
                     TargetResolution(
@@ -204,7 +204,7 @@ class Publisher:
                     )
                     for item in completions
                 ]
-                self._targets(
+                self.publish_targets(
                     session,
                     [*targets, *resolutions],
                     observed,
@@ -261,7 +261,7 @@ class Publisher:
             )
         )
 
-    def _targets(
+    def publish_targets(
         self,
         session: Session,
         targets: Sequence[TargetResolution],
@@ -312,7 +312,7 @@ class Publisher:
             raise AudreError("Source identity digest collision; publication refused")
         return row
 
-    def _reconcile(
+    def reconcile(
         self,
         session: Session,
         record: CollectedRecord,

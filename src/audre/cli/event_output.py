@@ -25,14 +25,14 @@ from audre.domain.event_queries import EventNotice, ViewerRecord
 class EventRenderer:
     """Separate human presentation from event storage, selection and transport."""
 
-    ansi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
-    colors = {
+    ansi: re.Pattern[str] = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+    colors: dict[str, str] = {
         "debug": "dim cyan",
         "info": "bold blue",
         "warning": "bold yellow",
         "error": "bold red",
     }
-    count_fields = frozenset(
+    count_fields: frozenset[str] = frozenset(
         {
             "inserted",
             "updated",
@@ -51,8 +51,8 @@ class EventRenderer:
     )
 
     def __init__(self, *, debug: bool = False, plain: bool = False) -> None:
-        self.debug = debug
-        self.plain = plain
+        self.debug: bool = debug
+        self.plain: bool = plain
 
     @classmethod
     def clean(cls, value: object) -> str:
@@ -141,15 +141,15 @@ class EventOutput:
         debug: bool = False,
         redactor: SecretRedactor | None = None,
     ) -> None:
-        self.output = output
-        self.notices = notices
-        self.machine = machine
-        self.renderer = EventRenderer(debug=debug, plain=not output.isatty())
-        self.notice_renderer = EventRenderer(plain=not notices.isatty())
-        self.redactor = redactor or SecretRedactor()
+        self.output: TextIO = output
+        self.notices: TextIO = notices
+        self.machine: bool = machine
+        self.renderer: EventRenderer = EventRenderer(debug=debug, plain=not output.isatty())
+        self.notice_renderer: EventRenderer = EventRenderer(plain=not notices.isatty())
+        self.redactor: SecretRedactor = redactor or SecretRedactor()
         self.seen_notices: deque[str] = deque(maxlen=128)
-        self.event_count = 0
-        self.lock = RLock()
+        self.event_count: int = 0
+        self.lock: RLock = RLock()
 
     def fresh_notices(self, scan: EventScan) -> list[EventNotice]:
         """Coalesce repeated evidence notices with a bounded local cache."""

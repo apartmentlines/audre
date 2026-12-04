@@ -25,12 +25,12 @@ class MigrationFixture:
     """Publish first-version data, then restore the migration's starting schema."""
 
     def __init__(self, database: Database, entity: str = "reddit_subreddits") -> None:
-        self.database = database
+        self.database: Database = database
         module = importlib.import_module(
             "audre.storage.migrations.versions.0006_discussion_identity"
         )
         definition = module.DiscussionIdentityMigration.definition(entity, "1")
-        self.entity = Entity(
+        self.entity: Entity = Entity(
             name=entity,
             display_name=entity,
             identity=IdentityDefinition(fields=["kind", "id"], include_target=True),
@@ -38,8 +38,8 @@ class MigrationFixture:
             field_descriptions=definition["field_descriptions"],
             tracking_policy="version",
         )
-        self.target = "https://www.reddit.com/r/fixture/"
-        self.now = datetime(2026, 11, 28, tzinfo=UTC)
+        self.target: str = "https://www.reddit.com/r/fixture/"
+        self.now: datetime = datetime(2026, 11, 28, tzinfo=UTC)
 
     def downgrade(self) -> None:
         """Restore revision 0005 after seeding data with the current publisher."""
@@ -91,6 +91,7 @@ def test_starter_migration_preserves_history_and_matches_generated_schema(
     database: Database, tmp_path: Path
 ) -> None:
     """Rewrite source namespaces and current payload schemas while preserving historical meaning."""
+    del tmp_path
     fixture = MigrationFixture(database)
     records = fixture.thread()
     fixture.publish(*records)

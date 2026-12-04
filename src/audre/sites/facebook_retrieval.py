@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.sites.traversal import TargetDeadline
+
 from collections.abc import Callable
 
 from audre.diagnostics.progress import CollectionProgress
@@ -48,25 +50,27 @@ class FacebookRetrieval:
         settings: FacebookRetrievalSettings,
         context: TargetReadContext,
     ) -> None:
-        self.site = site
-        self.requested_target = target
-        self.target = FacebookTarget(target)
-        self.settings = settings
-        self.context = context
-        self.browser = context.browser
-        self.scope = CollectionScope(
+        self.site: FormLoginSite = site
+        self.requested_target: str = target
+        self.target: FacebookTarget = FacebookTarget(target)
+        self.settings: FacebookRetrievalSettings = settings
+        self.context: TargetReadContext = context
+        self.browser: CollectionBrowserOperations = context.browser
+        self.scope: CollectionScope = CollectionScope(
             entity=context.entity.name, site="facebook", target=self.target.url
         )
-        self.deadline = context.attempt.target(self.scope, settings.collection_timeout_seconds)
-        self.accumulator = SourceAccumulator(context, self.target.url)
+        self.deadline: TargetDeadline = context.attempt.target(
+            self.scope, settings.collection_timeout_seconds
+        )
+        self.accumulator: SourceAccumulator = SourceAccumulator(context, self.target.url)
         self.expanded: dict[str, JsonObject] = {}
         self.unavailable: dict[str, IndividualUnavailable] = {}
-        self.expansions = 0
-        self.reused = 0
-        self.progress = CollectionProgress(context.emit, self.scope)
-        self.active_pass = "preflight"
-        self.feed_batches = 0
-        self.context_fetches = 0
+        self.expansions: int = 0
+        self.reused: int = 0
+        self.progress: CollectionProgress = CollectionProgress(context.emit, self.scope)
+        self.active_pass: str = "preflight"
+        self.feed_batches: int = 0
+        self.context_fetches: int = 0
 
     def check(self) -> None:
         """Retain cancellation, ownership and the target clock across both feed and discussion reads."""

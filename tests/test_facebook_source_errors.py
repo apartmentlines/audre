@@ -13,15 +13,15 @@ from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError
 from audre.sites.facebook_data import FacebookData, FacebookTarget
 from audre.sites.facebook_feeds import FacebookFeedData
-from test_facebook_data import story
-from test_facebook_feeds import FacebookFeedPackets
+from .test_facebook_data import story
+from .test_facebook_feeds import FacebookFeedPackets
 
 
 class PartialCommentResponse:
     """Reproduce the observed field exception using synthetic comments and feed positions."""
 
     def __init__(self, streamed: bool = True, absolute: bool = False) -> None:
-        self.story = story()
+        self.story: JsonObject = story()
         path: list[JsonValue] = [
             "node",
             "comet_sections",
@@ -43,7 +43,7 @@ class PartialCommentResponse:
                 assert isinstance(node, list) and isinstance(key, int)
                 node = cast(list[JsonValue], node)[key]
         assert isinstance(node, dict)
-        self.comment = node
+        self.comment: dict[str, JsonValue] = node
         self.comment["attached_story"] = None
         prefix: list[JsonValue] = ["node", "group_feed", "edges", 1]
         if streamed:
@@ -65,7 +65,7 @@ class PartialCommentResponse:
                 }
             }
             error_path = prefix + path
-        self.path = error_path
+        self.path: list[JsonValue] = error_path
         self.error: JsonObject = {
             "message": "A server error field_exception occured. Check server logs for details.",
             "severity": "ERROR",

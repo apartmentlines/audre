@@ -21,7 +21,7 @@ from audre.sites.traversal import TargetDeadline
 class RedditDiscussion:
     """Own one thread's temporary source state while the shared queue drives traversal."""
 
-    mode = """() => {
+    mode: str = """() => {
         const tree = document.querySelector('shreddit-comment-tree');
         const sort = document.querySelector('shreddit-comments-sort-dropdown');
         const dropdown = document.querySelector('shreddit-sort-dropdown[telemetry-source="comment_sort"]');
@@ -51,17 +51,17 @@ class RedditDiscussion:
     ) -> None:
         if re.fullmatch(r"t3_[a-z0-9]+", post_id) is None:
             raise AudreError("Invalid Reddit discussion source identifier")
-        self.browser = browser
-        self.site = site
-        self.target = target
-        self.post_id = post_id
-        self.deadline = deadline
-        self.data = RedditData(target)
+        self.browser: CollectionBrowserOperations = browser
+        self.site: FormLoginSite = site
+        self.target: RedditTarget = target
+        self.post_id: str = post_id
+        self.deadline: TargetDeadline = deadline
+        self.data: RedditData = RedditData(target)
         self.continuation_urls: set[str] = set()
         self.context_urls: set[str] = set()
         self.read_urls: set[str] = set()
         self.discarded_comments: dict[str, str | None] = {}
-        self.dom = DiscussionDOM(
+        self.dom: DiscussionDOM = DiscussionDOM(
             browser,
             "[...document.querySelectorAll('shreddit-post, shreddit-comment-tree')]",
             deadline,

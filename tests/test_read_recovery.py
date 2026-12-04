@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.sites.traversal import TargetDeadline
+
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import cast
@@ -21,19 +23,21 @@ class RecoveryFixture:
     """Provide deterministic time and distinct page lifetimes without any source traffic."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.now = 0.0
+        self.now: float = 0.0
         self.events: list[Event] = []
-        self.attempt = CollectionAttempt(datetime.now(UTC), clock=lambda: self.now)
-        self.scope = CollectionScope(
+        self.attempt: CollectionAttempt = CollectionAttempt(
+            datetime.now(UTC), clock=lambda: self.now
+        )
+        self.scope: CollectionScope = CollectionScope(
             entity="facebook_groups",
             site="facebook",
             target="https://www.facebook.com/groups/123/",
         )
-        self.deadline = self.attempt.target(self.scope, 100)
-        self.pages = 0
-        self.closed = 0
-        self.restarts = 0
-        self.cancelled = False
+        self.deadline: TargetDeadline = self.attempt.target(self.scope, 100)
+        self.pages: int = 0
+        self.closed: int = 0
+        self.restarts: int = 0
+        self.cancelled: bool = False
         monkeypatch.setattr("audre.sites.recovery.sleep", self.advance)
 
     def advance(self, seconds: float) -> None:
@@ -55,7 +59,7 @@ class RecoveryFixture:
 
     def recovery(self, *, fresh_page: bool = True) -> ReadRecovery:
         return ReadRecovery(
-            cast(CollectionBrowserOperations, self),
+            cast(CollectionBrowserOperations, cast(object, self)),
             self.deadline,
             self.check,
             self.events.append,
@@ -73,6 +77,7 @@ def test_read_escalates_to_fresh_page_with_bounded_target_budget(
     calls = 0
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         if calls < 3:
@@ -100,6 +105,7 @@ def test_broken_page_is_replaced_on_the_next_allowed_retry(
     calls = 0
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         if fixture.pages == 0:
@@ -120,6 +126,7 @@ def test_exhausted_read_cannot_trigger_a_whole_target_retry(
     fixture = RecoveryFixture(monkeypatch)
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         raise BrowserTimeout("incomplete")
 
     with pytest.raises(AudreError) as error:
@@ -137,6 +144,7 @@ def test_feed_recovery_preserves_its_page_when_replacement_is_disabled(
     calls = 0
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -156,6 +164,7 @@ def test_retry_that_cannot_fit_the_deadline_is_terminal(
     fixture.now = 99.5
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         raise BrowserTimeout("incomplete")
 
     with pytest.raises(AudreError) as error:
@@ -171,6 +180,7 @@ def test_target_budget_survives_replays_and_aliases(
     calls = 0
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         raise BrowserTimeout("incomplete")
@@ -197,6 +207,7 @@ def test_browser_restart_recovers_the_same_read_with_the_full_target_allowance(
     calls = 0
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         if calls <= failures:
@@ -232,6 +243,7 @@ def test_separate_failed_reads_share_browser_restart_and_local_retry_allowances(
         calls = 0
 
         def read(browser: CollectionBrowserOperations) -> str:
+            del browser
             nonlocal calls
             calls += 1
             if calls <= 3:
@@ -258,6 +270,7 @@ def test_nontransient_failures_never_enter_ordinary_recovery(
     fixture = RecoveryFixture(monkeypatch)
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         raise (
             AuthenticationRequired("Login needed")
             if category == ErrorCategory.AUTHENTICATION
@@ -276,6 +289,7 @@ def test_recovery_stops_on_cancellation_and_preserves_deadline(
     fixture = RecoveryFixture(monkeypatch)
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         raise BrowserTimeout("incomplete")
 
     def cancel(seconds: float) -> None:
@@ -305,6 +319,7 @@ def test_browser_restart_time_is_charged_before_the_next_read(
         fixture.advance(100)
 
     def read(browser: CollectionBrowserOperations) -> str:
+        del browser
         nonlocal calls
         calls += 1
         raise BrowserTimeout("incomplete")

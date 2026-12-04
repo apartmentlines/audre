@@ -34,8 +34,8 @@ class ProviderResults(Contract):
 class ProviderAggregation:
     """Run pure per-request accumulators without giving them database or presentation access."""
 
-    BATCH_SIZE = 300
-    MAX_METRICS = 32
+    BATCH_SIZE: int = 300
+    MAX_METRICS: int = 32
 
     def __init__(
         self,
@@ -44,10 +44,10 @@ class ProviderAggregation:
         *,
         registered_name: str | None = None,
     ) -> None:
-        self.provider = provider
-        self.provider_name = registered_name or type(provider).__name__
-        self.context = context.model_copy(deep=True)
-        self.result = ProviderResults()
+        self.provider: AnalyticsProvider | None = provider
+        self.provider_name: str = registered_name or type(provider).__name__
+        self.context: AggregationContext = context.model_copy(deep=True)
+        self.result: ProviderResults = ProviderResults()
         self.accumulator: MetricAccumulator | None = None
         if not isinstance(provider, AggregatingProvider):
             return

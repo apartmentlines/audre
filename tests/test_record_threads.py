@@ -12,7 +12,7 @@ from audre.domain.errors import ConfigurationError
 from audre.domain.queries import RecordQuery, ThreadQuery
 from audre.storage.database import Database
 from audre.storage.queries import RecordQueries
-from browse_support import BrowseFixture
+from .browse_support import BrowseFixture
 
 
 @pytest.mark.parametrize("order", ["asc", "desc"])

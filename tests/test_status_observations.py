@@ -17,7 +17,7 @@ from audre.domain.event_queries import EventQuery, StatusPageQuery
 from audre.domain.target_queries import TargetIdentity
 from audre.storage.database import Database
 from audre.storage.tables import PublicationRow
-from test_retrieval_tracking import TrackingFixture
+from .test_retrieval_tracking import TrackingFixture
 
 
 def test_target_diagnostics_aliases_and_mixed_scope(database: Database) -> None:

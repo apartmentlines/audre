@@ -50,8 +50,8 @@ class CrashRecovery:
     """Inspect only the profile whose exclusive lease is held by the new invocation."""
 
     def __init__(self, writer: EventWriter) -> None:
-        self.writer = writer
-        self.audit = AuditLifecycle(writer)
+        self.writer: EventWriter = writer
+        self.audit: AuditLifecycle = AuditLifecycle(writer)
 
     def reconcile(self, config_reference: str, host: str, now: datetime) -> None:
         """Finish stale statuses without reconstructing steps or changing committed source data."""
@@ -98,7 +98,12 @@ class CrashRecovery:
                 snapshots.append((run.id, run.profile, values))
         for identifier, profile, attempts in snapshots:
             run_id = RunId(value=UUID(identifier))
-            for attempt in sorted(attempts, key=lambda item: item.parent_attempt_id is None):
+
+            def parent_last(item: ExecutionSnapshot) -> bool:
+                """Reconcile child attempts before their parent plan."""
+                return item.parent_attempt_id is None
+
+            for attempt in sorted(attempts, key=parent_last):
                 if attempt.outcome.terminal:
                     continue
                 outcome = attempt.resolved(attempts)

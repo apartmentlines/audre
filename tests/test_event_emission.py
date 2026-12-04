@@ -135,6 +135,7 @@ def test_bridge_storage_failure_propagates_without_recursive_logging(
 
         def emit(self, event: Event) -> None:
             """Attempt recursive logging and then fail the accepted write."""
+            del event
             logger.error("recursive secret content")
             raise RuntimeError("database unavailable")
 

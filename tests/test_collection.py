@@ -19,6 +19,7 @@ from audre.sites.collection import RecordNormalizer, SourceItem, SourceReference
 @pytest.fixture
 def discussion_entity(tmp_path: Path) -> Entity:
     """Use the installed starter schema and identity rules without site-specific storage."""
+    del tmp_path
     Initializer().initialize()
     return EntityLoader(PathResolver().resolve().paths.config_dir).load("facebook_groups")
 

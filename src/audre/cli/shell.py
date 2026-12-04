@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from typing import override
+
 import argparse
 import json
 import logging
 import shlex
 import sys
 from pathlib import Path
-from collections.abc import Iterator
+
 from contextlib import contextmanager
 from typing import TextIO, cast
 
@@ -52,10 +55,10 @@ from audre.config.credentials import CredentialResolver, Credentials
 from audre.config.initialize import InitializationResult, Initializer
 from audre.config.paths import DirectoryOverrides, PathResolver, Setup
 from audre.config.runtime import RunOverrides
-from audre.diagnostics.redaction import LoggingSetup, SecretRedactor
+from audre.diagnostics.logging import EventLogging, LoggingSetup
+from audre.diagnostics.redaction import SecretRedactor
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.context import EventContext
-from audre.diagnostics.logging import EventLogging
 from audre.diagnostics.service import DiagnosticService
 from audre.diagnostics.follow import EventFollower
 from audre.diagnostics.reader import EventReader
@@ -94,7 +97,7 @@ def login_parser() -> CommandParser:
 class AudreShell(Cmd):
     """Present library results; keep business logic in services."""
 
-    prompt = "audre> "
+    prompt: str = "audre> "
 
     def __init__(
         self,
@@ -126,17 +129,17 @@ class AudreShell(Cmd):
         ):
             setattr(self, f"do_{command}", None)
         self.remove_settable("scripts_add_to_history")
-        self.editor = ""
+        self.editor: str = ""
         self.settables["editor"].description = "Editor command override; empty uses VISUAL/EDITOR"
-        self.defaults = defaults or InvocationOptions()
+        self.defaults: InvocationOptions = defaults or InvocationOptions()
         self.main_session.completer = TargetCompleter(self)
         self.prompt = "audre> "
-        self.resolver = PathResolver(cwd=cwd)
-        self.command_status = 0
-        self.machine_output = self.defaults.machine
-        self.redactor = SecretRedactor()
-        self.repl_active = False
-        self.log_controller = ReplLogController(self)
+        self.resolver: PathResolver = PathResolver(cwd=cwd)
+        self.command_status: int = 0
+        self.machine_output: bool = self.defaults.machine
+        self.redactor: SecretRedactor = SecretRedactor()
+        self.repl_active: bool = False
+        self.log_controller: ReplLogController = ReplLogController(self)
         self.register_preloop_hook(self.enter_repl)
         self.register_postloop_hook(self.leave_repl)
         self.exclude_from_history.append("users")
@@ -260,6 +263,7 @@ class AudreShell(Cmd):
             and not self.in_pyscript()
         )
 
+    @override
     def onecmd(self, statement: Statement | str, *, add_to_history: bool = True) -> bool:
         """Capture command outcomes, including parser errors, for direct callers."""
         self.command_status = 0
@@ -293,6 +297,7 @@ class AudreShell(Cmd):
             self.present("error", {"message": "Command failed; inspect local diagnostics"})
         return False
 
+    @override
     def default(self, statement: Statement) -> None:
         """Reject unimplemented or unknown commands with a nonzero status."""
         self.command_status = 2
@@ -319,6 +324,7 @@ class AudreShell(Cmd):
 
     def do_exit(self, statement: Statement) -> bool:
         """Exit the AUDRE shell."""
+        del statement
         self.log_controller.stop()
         return True
 
@@ -343,7 +349,7 @@ class AudreShell(Cmd):
             if not options.non_interactive and self.stdin.isatty():
                 self.perror(
                     "Complete login privately in standalone Camoufox, then close its window. "
-                    "AUDRE will verify the saved session headlessly after it closes.",
+                    + "AUDRE will verify the saved session headlessly after it closes.",
                     apply_style=False,
                 )
             writer = EventWriter(database, self.redactor, setup.settings.diagnostics.record_level)
@@ -366,7 +372,7 @@ class AudreShell(Cmd):
     @contextmanager
     def configured(
         self, args: argparse.Namespace
-    ) -> Iterator[tuple[InvocationOptions, Setup, Credentials, EventWriter]]:
+    ) -> Generator[tuple[InvocationOptions, Setup, Credentials, EventWriter]]:
         """Resolve command-specific paths and credentials and close the private database afterward."""
         options = InvocationOptions.from_namespace(args, self.defaults)
         self.machine_output = options.machine

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +25,7 @@ from audre.domain.errors import AudreError, ErrorCategory
 from audre.domain.retrieval import CollectionScope
 from audre.sites.traversal import CollectionAttempt
 from audre.sites.reddit import Reddit
-from test_rate_limits import FakeTime
+from .test_rate_limits import FakeTime
 
 
 class TrafficServer(ThreadingHTTPServer):
@@ -32,7 +34,7 @@ class TrafficServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), TrafficPage)
         self.paths: list[str] = []
-        self.remaining = 2
+        self.remaining: int = 2
 
 
 class TrafficPage(BaseHTTPRequestHandler):
@@ -67,7 +69,7 @@ class TrafficPage(BaseHTTPRequestHandler):
                 '<shreddit-app user-logged-in="true">Account</shreddit-app>'
                 if "auth=yes" in self.headers.get("Cookie", "")
                 else '<form method="post" action="/login"><input name="username">'
-                '<input name="password" type="password"><button type="submit">Sign in</button></form>'
+                + '<input name="password" type="password"><button type="submit">Sign in</button></form>'
             )
         else:
             body = '<p id="ready">Complete</p>'
@@ -87,6 +89,7 @@ class TrafficPage(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Suppress raw fixture request output."""
 
@@ -129,6 +132,7 @@ def test_cooldown_settles_pending_document_before_reopening_traffic(
     committed = False
 
     def commit(url: str, *, wait_until: str, timeout: int) -> None:
+        del timeout
         nonlocal committed
         assert url == response.url and wait_until == "commit"
         if aborted:
@@ -197,7 +201,7 @@ def test_empty_429_resumes_same_navigation_with_no_background_traffic(
         with browser:
             with browser.new_page() as background:
                 background.navigate(origin + "/poll")
-                raw_page = browser._owned_page()
+                raw_page = browser.owned_page()
                 checked: set[int] = set()
 
                 def wait(seconds: float) -> None:
@@ -248,16 +252,14 @@ def test_fetch_throttling_replays_read_unit_without_replaying_completed_work(
         browser.traffic = BrowserTraffic(circuit, "127.0.0.1")
         with browser:
             if replacement != "none":
-                original = browser._owned_page()
+                original = browser.owned_page()
                 traffic = browser.traffic
                 if replacement == "page":
                     browser.renew_page()
                 else:
                     browser.restart()
                 assert original.is_closed()
-                assert (browser._owned_page().context is original.context) == (
-                    replacement == "page"
-                )
+                assert (browser.owned_page().context is original.context) == (replacement == "page")
                 assert browser.traffic is traffic
 
             def read() -> str:

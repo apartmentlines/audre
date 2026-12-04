@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from importlib.resources import files
 from pathlib import Path
@@ -24,13 +26,13 @@ if TYPE_CHECKING:
 class Database:
     """Share an engine across services while giving every operation its own session."""
 
-    SQLITE_BUSY_TIMEOUT_MS = 30_000
+    SQLITE_BUSY_TIMEOUT_MS: int = 30_000
 
     def __init__(self, url: str | URL) -> None:
         self.engine: Engine = create_engine(url, hide_parameters=True)
         self.observe_transaction: Callable[[], AbstractContextManager[None]] | None = None
-        self._event_notifications: EventNotifications | None = None
-        self._notification_lock = Lock()
+        self.event_notifications: EventNotifications | None = None
+        self._notification_lock: Lock = Lock()
         if self.engine.dialect.name == "sqlite":
             event.listen(self.engine, "connect", self._configure_sqlite)
             event.listen(self.engine, "begin", self._begin_sqlite)
@@ -38,6 +40,7 @@ class Database:
     @staticmethod
     def _configure_sqlite(connection: sqlite3.Connection, entry: ConnectionPoolEntry) -> None:
         """Enable constraints and bounded contention on every SQLite connection."""
+        del entry
         connection.isolation_level = None
         cursor = connection.cursor()
         try:
@@ -54,7 +57,7 @@ class Database:
         )
 
     @contextmanager
-    def transaction(self) -> Iterator[Session]:
+    def transaction(self) -> Generator[Session]:
         """Commit successful short work and rollback failures in a private session."""
         observation = self.observe_transaction() if self.observe_transaction else nullcontext()
         with observation:
@@ -72,12 +75,12 @@ class Database:
         from audre.diagnostics.notifications import EventNotifications
 
         with self._notification_lock:
-            if self._event_notifications is None:
-                self._event_notifications = EventNotifications(self)
-            return self._event_notifications.transaction()
+            if self.event_notifications is None:
+                self.event_notifications = EventNotifications(self)
+            return self.event_notifications.transaction()
 
     @contextmanager
-    def read(self) -> Iterator[Session]:
+    def read(self) -> Generator[Session]:
         """Close read transactions before any long-running browser/model work."""
         with self.engine.connect() as connection:
             if self.engine.dialect.name in {"postgresql", "mysql", "mariadb"}:
@@ -102,9 +105,9 @@ class Database:
 
     def close(self) -> None:
         """Release pooled connections when the owning service shuts down."""
-        if self._event_notifications is not None:
-            self._event_notifications.close()
-            self._event_notifications = None
+        if self.event_notifications is not None:
+            self.event_notifications.close()
+            self.event_notifications = None
         self.engine.dispose()
 
     def cursor_identity(self) -> str:

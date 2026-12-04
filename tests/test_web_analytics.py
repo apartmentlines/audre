@@ -12,9 +12,9 @@ from audre.domain.contracts import PresentationBinding
 from audre.presentation.registry import PresentationRegistry
 from audre.storage.database import Database
 from audre.web.app import create_app
-from browse_support import BrowseFixture
-from test_analytics import FailingDiscussion, FailingReadingClassification
-from test_web import Links
+from .browse_support import BrowseFixture
+from .test_analytics import FailingDiscussion, FailingReadingClassification
+from .test_web import Links
 
 
 @pytest.fixture
@@ -192,7 +192,7 @@ def test_global_dashboard_and_entity_shortcuts(database: Database) -> None:
     """Aggregate sources once, preserve unknown records, and link shortcuts to the shared page."""
     from audre.analytics.contracts import AnalyticsRequest
     from audre.analytics.service import AnalyticsService
-    from web_support import WebShowcase
+    from .web_support import WebShowcase
 
     showcase = WebShowcase(database)
     showcase.entities["reddit_subreddits"].presentation = None

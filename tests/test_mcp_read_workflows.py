@@ -14,8 +14,8 @@ from audre.mcp.address import ServiceAddress
 from audre.mcp.observations import ObservationTools
 from audre.mcp.transport import ObservationTransport
 from audre.storage.database import Database
-from test_mcp_transport import HTTPServer, MCPClient
-from test_retrieval_tracking import TrackingFixture
+from .test_mcp_transport import HTTPServer, MCPClient
+from .test_retrieval_tracking import TrackingFixture
 
 
 def test_discover_threads_and_target_diagnostics(database: Database) -> None:

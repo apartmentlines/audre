@@ -12,6 +12,7 @@ from playwright.sync_api import Error as BrowserError, Route, TimeoutError as Br
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.session import BrowserWorker
+from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError, AuthenticationRequired
 from audre.domain.interfaces import ResponseMessages
 from audre.sites.discussion import DiscussionTraversal, IndividualUnavailable
@@ -23,7 +24,7 @@ from audre.sites.recovery import ReadRecovery
 from audre.domain.interfaces import CollectionBrowserOperations
 from audre.sites.discussion import DiscussionResult
 from audre.sites.traversal import TargetDeadline
-from test_facebook_data import (
+from .test_facebook_data import (
     comment,
     disabled_notice_story,
     final_comment_page,
@@ -39,10 +40,10 @@ class DelayedPaginationFixture:
     def __init__(
         self, available: bool = True, automatic: bool = False, scrolling: bool = False
     ) -> None:
-        self.available = available
-        self.automatic = automatic
-        self.scrolling = scrolling
-        self.requests = 0
+        self.available: bool = available
+        self.automatic: bool = automatic
+        self.scrolling: bool = scrolling
+        self.requests: int = 0
 
     def route(self, route: Route) -> None:
         """Serve initial feedback and a continuation reached only by its normal UI control."""
@@ -117,11 +118,11 @@ class DelayedPaginationFixture:
             content_type="text/html; charset=utf-8",
             body=(
                 '<button aria-label="Account">Account</button><main><div role="dialog">'
-                '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
-                '<div id="sort" role="button" onclick="menu()">Most relevant</div><div id="menu"></div><div id="pane"><div id="comments">'
-                '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
-                '<span>fixture comment 100</span></div></div><div id="pagination"></div></div></div></main>'
-                '<script id="source" type="application/json">'
+                + '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                + '<div id="sort" role="button" onclick="menu()">Most relevant</div><div id="menu"></div><div id="pane"><div id="comments">'
+                + '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
+                + '<span>fixture comment 100</span></div></div><div id="pagination"></div></div></div></main>'
+                + '<script id="source" type="application/json">'
                 + json.dumps(initial)
                 + "</script><script>"
                 + script
@@ -134,9 +135,9 @@ class CompleteFacebookFixture:
     """Expose inclusive sorting, incremental deep replies and isolated active-dialog controls."""
 
     def __init__(self) -> None:
-        self.mode = "success"
+        self.mode: str = "success"
         self.actions: list[str] = []
-        self.navigations = 0
+        self.navigations: int = 0
 
     def route(self, route: Route) -> None:
         """Serve only source-generated requests and annotate loading while replies arrive."""
@@ -181,15 +182,15 @@ class CompleteFacebookFixture:
                 content_type="text/html",
                 body=(
                     '<button aria-label="Account">Account</button>'
-                    '<main><div role="feed"><div role="article">Background post</div></div></main>'
-                    '<div role="dialog"><div role="dialog">'
-                    "<span>This page isn't available right now</span>"
-                    "<p>This may be because of a technical error. Try reloading this page.</p>"
-                    '<button role="button">Go back</button></div></div>'
+                    + '<main><div role="feed"><div role="article">Background post</div></div></main>'
+                    + '<div role="dialog"><div role="dialog">'
+                    + "<span>This page isn't available right now</span>"
+                    + "<p>This may be because of a technical error. Try reloading this page.</p>"
+                    + '<button role="button">Go back</button></div></div>'
                 ),
             )
             return
-        source = {
+        source: JsonObject = {
             "post_id": "10",
             "permalink_url": "https://www.facebook.com/groups/123/posts/10/",
             "creation_time": 1795820400,
@@ -217,7 +218,7 @@ class CompleteFacebookFixture:
                 content_type="text/html; charset=utf-8",
                 body=(
                     '<button aria-label="Account">Account</button><main>'
-                    '<div role="dialog"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                    + '<div role="dialog"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
                     + marker
                     + "</div></main>"
                     + (f"<span>{message}</span>" if outside else "")
@@ -234,15 +235,17 @@ class CompleteFacebookFixture:
                 content_type="text/html",
                 body=(
                     '<button aria-label="Account">Account</button><main><div role="dialog">'
-                    '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                    + '<a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
                     + (
                         "<span>Request to participate submitted for Fixture group</span>"
                         if empty
                         else '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
-                        "<span>fixture comment 100</span></div>"
+                        + "<span>fixture comment 100</span></div>"
                     )
                     + "</div></main>"
-                    '<script type="application/json">' + json.dumps(source) + "</script>"
+                    + '<script type="application/json">'
+                    + json.dumps(source)
+                    + "</script>"
                 ),
             )
             return
@@ -318,15 +321,15 @@ class CompleteFacebookFixture:
             content_type="text/html",
             body=(
                 f'<html><body>{notification}<button aria-label="{account_label}">Account</button><main>'
-                '<div role="dialog" hidden><button role="button">View 99 replies</button></div>'
-                '<div role="dialog"><div role="dialog" aria-modal="true"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
-                '<button role="button" id="sort" onclick="menu()"><span>Most relevant</span></button>'
-                '<button role="button" onclick="load(\'text\',this)">See more</button>'
-                '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=179">Comment</a>'
-                '<button role="button" onclick="load(\'reply\',this)"><span>View 1 reply</span></button></div>'
-                "</div></div></main>"
-                f'<script type="application/json">{json.dumps(source)}</script><script>{script}</script>'
-                f"{asset}</body></html>"
+                + '<div role="dialog" hidden><button role="button">View 99 replies</button></div>'
+                + '<div role="dialog"><div role="dialog" aria-modal="true"><a href="https://www.facebook.com/groups/123/posts/10/">Source post</a>'
+                + '<button role="button" id="sort" onclick="menu()"><span>Most relevant</span></button>'
+                + '<button role="button" onclick="load(\'text\',this)">See more</button>'
+                + '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=179">Comment</a>'
+                + '<button role="button" onclick="load(\'reply\',this)"><span>View 1 reply</span></button></div>'
+                + "</div></div></main>"
+                + f'<script type="application/json">{json.dumps(source)}</script><script>{script}</script>'
+                + f"{asset}</body></html>"
             ),
         )
 
@@ -343,7 +346,7 @@ def test_facebook_waits_for_source_confirmed_comment_pagination(
         with worker.session(
             tmp_path / "facebook-delayed-pagination", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(30)
             with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                 result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
@@ -363,7 +366,7 @@ def test_facebook_scrolls_pending_comment_pages_inside_the_active_pane(tmp_path:
         with worker.session(
             tmp_path / "facebook-scroll-pagination", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(25)
             with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                 result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
@@ -385,7 +388,7 @@ def test_facebook_pending_pagination_cannot_finish_without_a_control(tmp_path: P
         with worker.session(
             tmp_path / "facebook-missing-pagination", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(3)
             with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                 with pytest.raises((AudreError, BrowserTimeout)):
@@ -400,12 +403,12 @@ def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path
     """Resolve identical reply labels outside articles and reject an unscoped shared wrapper."""
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-controls", PacingPolicy("fast")) as browser:
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 "<main><button>See more</button>"
                 + "".join(
                     '<section><div><div role="article"><a href="https://www.facebook.com/'
-                    f'groups/123/posts/10/?comment_id={identifier}">Comment</a></div></div>'
-                    '<div><button onclick="this.remove()">View 1 reply</button></div></section>'
+                    + f'groups/123/posts/10/?comment_id={identifier}">Comment</a></div></div>'
+                    + '<div><button onclick="this.remove()">View 1 reply</button></div></section>'
                     for identifier in (100, 200)
                 )
                 + "</main>"
@@ -422,7 +425,7 @@ def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path
                 "post:see more",
                 "200:view 1 reply",
             ]
-            browser._owned_page().evaluate("""() => {
+            browser.owned_page().evaluate("""() => {
                     const section = document.querySelectorAll('section')[1];
                     const extra = section.querySelector('[role=article]').cloneNode(true);
                     extra.querySelector('a').href += '&reply_comment_id=201';
@@ -442,9 +445,9 @@ def test_facebook_expanded_reply_list_retains_its_sibling_owner(tmp_path: Path, 
         with worker.session(
             tmp_path / "facebook-expanded-controls", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<main><section><div role="article">'
-                f'<a href="{prefix}{owner_query}">Owner</a></div><div id="replies">'
+                + f'<a href="{prefix}{owner_query}">Owner</a></div><div id="replies">'
                 + "".join(
                     f'<div role="article"><a href="{prefix}comment_id=100&reply_comment_id={identifier}">Reply</a></div>'
                     for identifier in (201,)
@@ -456,7 +459,7 @@ def test_facebook_expanded_reply_list_retains_its_sibling_owner(tmp_path: Path, 
                 f"{owner}:view 13 replies"
             ]
             for identifier in (202, 203):
-                browser._owned_page().evaluate(
+                browser.owned_page().evaluate(
                     """identifier => {
                         const replies = document.querySelector('#replies');
                         const extra = replies.querySelector('[role=article]').cloneNode(true);
@@ -470,7 +473,7 @@ def test_facebook_expanded_reply_list_retains_its_sibling_owner(tmp_path: Path, 
                 assert [control.token for control in dom.read().controls] == [
                     f"{owner}:view 13 replies"
                 ]
-            browser._owned_page().locator("#more").evaluate("e => e.remove()")
+            browser.owned_page().locator("#more").evaluate("e => e.remove()")
             assert dom.read().controls == []
 
 
@@ -513,11 +516,11 @@ def test_facebook_expanded_reply_list_rejects_unverified_owners(
         with worker.session(
             tmp_path / "facebook-unverified-controls", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 f'<main><section><div role="article"><a href="{prefix}{owner_query}">Owner</a></div>{extra}'
-                f'<div><div role="article"><a href="{prefix}comment_id=100&reply_comment_id=201">Reply</a></div>'
-                f'<div role="article"><a href="{prefix}{second_query}">Reply</a></div>'
-                "<div><button>View 13 replies</button></div></div></section></main>"
+                + f'<div><div role="article"><a href="{prefix}comment_id=100&reply_comment_id=201">Reply</a></div>'
+                + f'<div role="article"><a href="{prefix}{second_query}">Reply</a></div>'
+                + "<div><button>View 13 replies</button></div></div></section></main>"
             )
             dom = DiscussionDOM(browser, FacebookDiscussion.roots, TargetDeadline(30))
             with pytest.raises(BrowserError, match="Ambiguous reply control identity"):
@@ -538,7 +541,7 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             deadline = TargetDeadline(120)
             adapters: list[FacebookDiscussion] = []
 
@@ -567,12 +570,12 @@ def test_complete_facebook_discussion_uses_all_comments_and_captures_deep_replie
             assert last.root is not None and last.root.id == "10"
             assert fixture.actions == ["sort", "text", "reply"]
             assert fixture.navigations == (2 if mode == "blank-first" else 1)
-            browser._owned_page().evaluate(
+            browser.owned_page().evaluate(
                 "document.body.insertAdjacentHTML('beforeend','<div role=dialog>Unrelated dialog</div>')"
             )
             with pytest.raises(AudreError, match="ambiguous"):
                 adapter.scope()
-            browser._owned_page().evaluate("document.body.lastElementChild.remove()")
+            browser.owned_page().evaluate("document.body.lastElementChild.remove()")
             if mode == "background-loading":
                 assert browser.evaluate("document.readyState") == "interactive"
                 assert Facebook().authenticated(browser)
@@ -588,7 +591,7 @@ def test_facebook_unavailable_dialog_excludes_current_discussion(tmp_path: Path)
         with worker.session(
             tmp_path / "facebook-unavailable-dialog", PacingPolicy("fast")
         ) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             with FacebookDiscussion(
                 browser, Facebook(), target, "10", TargetDeadline(30)
             ) as adapter:
@@ -609,8 +612,10 @@ def test_facebook_unavailable_dialog_preserves_other_visible_discussions(tmp_pat
         '<div role="dialog" hidden>'
         + message
         + '</div><main><div role="article">Post</div></main>',
-        '<main><div role="feed">' + message + "</div></main>"
-        '<div role="dialog"><div role="article">Active post</div></div>',
+        '<main><div role="feed">'
+        + message
+        + "</div></main>"
+        + '<div role="dialog"><div role="article">Active post</div></div>',
         '<main><div role="dialog"><div role="article">' + message + "</div></div></main>",
         '<main><div role="article">Post</div></main><div role="dialog">'
         + message
@@ -618,13 +623,13 @@ def test_facebook_unavailable_dialog_preserves_other_visible_discussions(tmp_pat
     ]
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-error-scope", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             with FacebookDiscussion(
                 browser, Facebook(), target, "10", TargetDeadline(30)
             ) as adapter:
                 browser.navigate(target.post_url("10"))
                 for body in cases:
-                    browser._owned_page().set_content(
+                    browser.owned_page().set_content(
                         '<button aria-label="Account">Account</button>' + body
                     )
                     adapter.ready()
@@ -638,7 +643,7 @@ def test_facebook_menu_less_discussion_retains_comment_despite_zero_summary(tmp_
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-menu-less", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(30)
             with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                 result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
@@ -664,7 +669,7 @@ def test_facebook_source_disabled_notice_proves_empty_only_inside_active_discuss
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-disabled-notice", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             for suffix in ("", "-unicode", "-hidden", "-outside", "-missing", "-comment"):
                 fixture.mode = f"source-disabled-notice{suffix}"
                 deadline = TargetDeadline(30)
@@ -692,7 +697,7 @@ def test_facebook_inclusive_empty_discussion_completes_without_sorter_or_empty_m
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-inclusive-empty", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(30)
             with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
                 result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
@@ -714,7 +719,7 @@ def test_facebook_empty_discussion_requires_scoped_zero_and_visible_marker(
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook-empty", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             for mode in (
                 marker,
                 f"{marker}-positive-total",
@@ -748,7 +753,7 @@ def test_facebook_discussion_distinguishes_stall_mode_loss_and_individual_unavai
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             for mode, message in [
                 ("stalled", "three completed loads"),
                 ("mode-loss", "inclusive comment mode"),
@@ -781,6 +786,7 @@ def test_facebook_discussion_distinguishes_stall_mode_loss_and_individual_unavai
                 endpoint: str, *, max_bytes: int = 16_777_216
             ) -> AbstractContextManager[ResponseMessages]:
                 """Exercise actual browser response overflow with a small controlled byte allowance."""
+                del max_bytes
                 return capture(endpoint, max_bytes=256)
 
             with monkeypatch.context() as patch:

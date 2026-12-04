@@ -41,6 +41,7 @@ def isolated_search_tests(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
         return
 
     def reject_request(*args: object, **kwargs: object) -> NoReturn:
+        del args, kwargs
         pytest.fail("Mock/stub Meilisearch in tests; live search requires explicit opt-in")
 
     monkeypatch.setattr(HttpRequests, "send_request", reject_request)
@@ -49,22 +50,22 @@ def isolated_search_tests(request: pytest.FixtureRequest, monkeypatch: pytest.Mo
 @pytest.fixture(autouse=True)
 def headless_browser_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject any automated browser launch or relaunch that could open a window."""
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
 
     def checked_launch(session: BrowserSession) -> None:
         assert session.headless, "Automated tests must launch browsers headlessly"
         launch(session)
 
-    monkeypatch.setattr(BrowserSession, "_launch", checked_launch)
-    native_start = BrowserSession._start_native
+    monkeypatch.setattr(BrowserSession, "launch", checked_launch)
+    native_start = BrowserSession.start_native
 
     def checked_native_start(session: BrowserSession, url: str) -> subprocess.Popen[bytes]:
-        assert "--headless" in session._native_command(
+        assert "--headless" in session.native_command(
             url
         ), "Automated native browser tests must be headless"
         return native_start(session, url)
 
-    monkeypatch.setattr(BrowserSession, "_start_native", checked_native_start)
+    monkeypatch.setattr(BrowserSession, "start_native", checked_native_start)
 
 
 @pytest.fixture(autouse=True)

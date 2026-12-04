@@ -12,7 +12,7 @@ class Chronology:
 
     @staticmethod
     def after(
-        timestamp: ColumnElement[datetime | None],
+        timestamp: ColumnElement[datetime | None] | ColumnElement[datetime],
         identity: ColumnElement[int],
         value: datetime | None,
         last: int,

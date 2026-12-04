@@ -38,9 +38,9 @@ class PublicationFixture:
     """Build canonical generic records and provenance for publication scenarios."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
-        self.publisher = Publisher(database)
-        self.entity = Entity(
+        self.database: Database = database
+        self.publisher: Publisher = Publisher(database)
+        self.entity: Entity = Entity(
             name="sample",
             display_name="Sample",
             identity=IdentityDefinition(fields=["id"]),
@@ -55,7 +55,7 @@ class PublicationFixture:
                 "additionalProperties": False,
             },
         )
-        self.now = datetime.now(UTC)
+        self.now: datetime = datetime.now(UTC)
 
     def context(self, profile: str = "default") -> PublicationContext:
         """Return a fresh attempt in a fresh run without creating audit dependencies."""
@@ -105,7 +105,7 @@ class Worker:
     """Manage child processes with bounded observations and guaranteed cleanup."""
 
     def __init__(self, database: Database, action: str, *arguments: str) -> None:
-        self.process = subprocess.Popen(
+        self.process: subprocess.Popen[bytes] = subprocess.Popen(
             [
                 sys.executable,
                 str(Path(__file__).parent / "workers" / "storage_worker.py"),
@@ -269,7 +269,13 @@ def test_digest_collision_and_cancellation(
     publication: PublicationFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A bounded identity index cannot silently conflate records; cancellation publishes nothing."""
-    monkeypatch.setattr(publication.publisher, "digest", lambda identity: "a" * 64)
+
+    def colliding_digest(identity: str) -> str:
+        """Force distinct identities to share one digest."""
+        del identity
+        return "a" * 64
+
+    monkeypatch.setattr(publication.publisher, "digest", colliding_digest)
     publication.publish([publication.record("one")])
     with pytest.raises(AudreError, match="digest collision"):
         publication.publish([publication.record("two")])
@@ -290,7 +296,7 @@ def test_cancellation_after_staged_write_rolls_back(
 ) -> None:
     """A cancellation observed after a real INSERT discards the complete transaction."""
     cancellation = Cancellation()
-    reconcile = publication.publisher._reconcile
+    reconcile = publication.publisher.reconcile
 
     def cancel_after_write(
         session: Session,
@@ -303,7 +309,7 @@ def test_cancellation_after_staged_write_rolls_back(
         reconcile(session, record, entity, result, now)
         cancellation.set()
 
-    monkeypatch.setattr(publication.publisher, "_reconcile", cancel_after_write)
+    monkeypatch.setattr(publication.publisher, "reconcile", cancel_after_write)
     with pytest.raises(AudreError, match="cancelled"):
         publication.publisher.publish(
             [publication.record("cancelled")],

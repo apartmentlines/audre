@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from datetime import UTC, datetime
 from collections.abc import Sequence
 import json
@@ -33,7 +35,8 @@ from audre.diagnostics.queries import DiagnosticQueries
 from audre.domain.event_queries import StatusQuery
 from audre.domain.queries import RecordQuery
 from audre.storage.queries import RecordQueries
-from audre.plans.steps import CollectedRecords, EmptySettings, RegisteredStep
+from audre.plans.steps import CollectedRecords, RegisteredStep
+from audre.plans.tools import EmptySettings
 from audre.config.credentials import Credentials
 from audre.config.settings import ModelsSettings
 from audre.config.runtime import RunOverrides
@@ -41,9 +44,9 @@ from audre.domain.interfaces import Provider
 from audre.domain.registry import Registry
 from audre.models.service import ModelService
 from audre.domain.models import ModelRequest, ModelResult, ToolCall
-from test_pipeline import ScriptedProvider
-from test_runner import ControlledSite, RunnerFixture
-import test_runner
+from .test_pipeline import ScriptedProvider
+from .test_runner import ControlledSite, RunnerFixture
+from . import test_runner
 
 runner = test_runner.runner
 
@@ -51,7 +54,9 @@ runner = test_runner.runner
 class TargetFixture:
     """Configure three targets while retaining the actual runtime and database."""
 
-    targets = [f"https://www.facebook.com/groups/{identifier}/" for identifier in (123, 456, 789)]
+    targets: list[str] = [
+        f"https://www.facebook.com/groups/{identifier}/" for identifier in (123, 456, 789)
+    ]
 
     @classmethod
     def configure(cls, fixture: RunnerFixture) -> None:
@@ -229,7 +234,7 @@ def test_completed_targets_survive_failures_and_remaining_targets_continue(
                 )
         return result
 
-    publish_targets = Publisher._targets
+    publish_targets = Publisher.publish_targets
 
     def fail_publication(
         self: Publisher,
@@ -244,7 +249,7 @@ def test_completed_targets_survive_failures_and_remaining_targets_continue(
             raise AudreError("Controlled transaction failure after staging")
 
     monkeypatch.setattr(ControlledSite, "collect", controlled)
-    monkeypatch.setattr(Publisher, "_targets", fail_publication)
+    monkeypatch.setattr(Publisher, "publish_targets", fail_publication)
     result = runner.service.run("default")
     targets = result.attempts[0].targets
     assert result.run.outcome == (Outcome.CANCELLED if failure == "cancel" else Outcome.FAILED)
@@ -332,8 +337,8 @@ def test_crash_recovery_requires_every_planned_target(
 class FinalValidation:
     """Reject one target after its collector has completed every required pass."""
 
-    input_type = CollectedRecords
-    output_type = CollectedRecords
+    input_type: type[CollectedRecords] = CollectedRecords
+    output_type: type[CollectedRecords] = CollectedRecords
 
     def execute(self, inputs: BaseModel, context: StepContext) -> CollectedRecords:
         """Require downstream success before the target is eligible to publish."""
@@ -399,6 +404,7 @@ inputs = { records = "$steps.collect.records", targets = "$steps.collect.targets
 class CrossTargetProvider(ScriptedProvider):
     """Attempt to collect a sibling target from inside the current target's AI pipeline."""
 
+    @override
     def request(self, request: ModelRequest) -> ModelResult:
         """Choose a valid plan target that is outside this execution's allowed scope."""
         inputs = json.loads(request.messages[-1].text)["inputs"]
@@ -487,14 +493,15 @@ def test_target_status_hides_shared_scope_and_publication_counts(database: Datab
 class EmptyWorkflow:
     """Exercise a workflow with no source collection or target fan-out."""
 
-    input_type = EmptySettings
-    output_type = CollectedRecords
+    input_type: type[EmptySettings] = EmptySettings
+    output_type: type[CollectedRecords] = CollectedRecords
 
     def __init__(self) -> None:
-        self.calls = 0
+        self.calls: int = 0
 
     def execute(self, inputs: BaseModel, context: StepContext) -> CollectedRecords:
         """Run once without inventing a source target."""
+        del inputs
         self.calls += 1
         assert not context.plan.targets
         return CollectedRecords()

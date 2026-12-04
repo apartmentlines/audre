@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
 from uuid import UUID
 
 from cmd2 import Choices
@@ -11,77 +10,78 @@ from cmd2 import Choices
 from audre.cli.options import CommandParser, CommonOptions
 from audre.cli.log_arguments import LogArguments
 from audre.domain.contracts import Outcome
-
-if TYPE_CHECKING:
-    from audre.cli.shell import AudreShell
+from audre.cli.completion_provider import CompletionProvider
 
 
-def profile_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def profile_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Complete profiles from the command's selected configuration directory."""
     return app.completion_names("profiles", arg_tokens)
 
 
-def entity_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def entity_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Complete configured entity names before any collection has run."""
     return app.completion_names("entities", arg_tokens)
 
 
-def user_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def user_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Complete current local accounts without exposing credential material."""
     return app.completion_names("users", arg_tokens)
 
 
-def historical_profile_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def historical_profile_choices(
+    app: CompletionProvider, arg_tokens: dict[str, list[str]]
+) -> Choices:
     """Include retained profiles in observation commands."""
     return app.completion_names("profiles", arg_tokens, historical=True)
 
 
-def historical_entity_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def historical_entity_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Include retained entities in observation commands."""
     return app.completion_names("entities", arg_tokens, historical=True)
 
 
-def plan_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def plan_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Complete plans selected by configuration or retained execution."""
     return app.completion_names("plans", arg_tokens, historical=True)
 
 
-def configured_plan_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def configured_plan_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer only plans available in the selected configuration."""
     return app.completion_names("plans", arg_tokens)
 
 
-def target_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def target_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer exact targets within the selected profile and plans."""
     return app.completion_names("targets", arg_tokens)
 
 
-def site_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def site_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer registered login sites independently of configured collection plans."""
+    del arg_tokens
     return app.completion_names("sites", {})
 
 
-def historical_site_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def historical_site_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Complete sites narrowed by the selected execution filters."""
     return app.completion_names("sites", arg_tokens, historical=True)
 
 
-def run_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def run_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer recent run IDs annotated with profile, outcome and start time."""
     return app.completion_names("runs", arg_tokens, historical=True)
 
 
-def attempt_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def attempt_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer recent attempts narrowed to the selected run and filters."""
     return app.completion_names("attempts", arg_tokens, historical=True)
 
 
-def step_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def step_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer configured and recorded step IDs."""
     return app.completion_names("steps", arg_tokens, historical=True)
 
 
-def operation_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def operation_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer recent recorded operation names."""
     return app.completion_names("operations", arg_tokens, historical=True)
 
@@ -120,12 +120,12 @@ def validate_parser() -> CommandParser:
     parser = profile_parser()
     parser.description = (
         "Validate the selected profile and its selected plans without executing them. "
-        "Overrides select the invocation to validate. Session and service availability are not tested."
+        + "Overrides select the invocation to validate. Session and service availability are not tested."
     )
     return parser
 
 
-def edit_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def edit_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Discover editable user files even when application TOML is invalid."""
     return app.edit_choices(arg_tokens)
 

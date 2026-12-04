@@ -95,17 +95,17 @@ def test_inheritance_merges_fields_replaces_rules_and_clears(tmp_path: Path) -> 
     directory.mkdir()
     (directory / "base.toml").write_text(
         'name = "base"\ndisplay_name = "Base"\nbase_url = "https://example.test"\n'
-        'tracking_policy = "version"\n'
-        '[payload_schema]\ntype = "object"\n'
-        '[identity]\nfields = ["id"]\ninclude_target = true\n'
-        '[field_descriptions]\ncontent = "Text"\nauthor = "Name"\n'
-        '[mappings]\ntext = "content"\n'
+        + 'tracking_policy = "version"\n'
+        + '[payload_schema]\ntype = "object"\n'
+        + '[identity]\nfields = ["id"]\ninclude_target = true\n'
+        + '[field_descriptions]\ncontent = "Text"\nauthor = "Name"\n'
+        + '[mappings]\ntext = "content"\n'
     )
     (directory / "child.toml").write_text(
         'name = "child"\nparent = "base"\ndisplay_name = "Child"\n'
-        'clear = ["base_url", "mappings"]\n'
-        '[identity]\nfields = ["kind", "id"]\n'
-        '[field_descriptions]\ncontent = "Child text"\n'
+        + 'clear = ["base_url", "mappings"]\n'
+        + '[identity]\nfields = ["kind", "id"]\n'
+        + '[field_descriptions]\ncontent = "Child text"\n'
     )
     loader = EntityLoader(tmp_path)
     parent = loader.load("base")
@@ -142,7 +142,7 @@ def test_schema_registry_and_local_references(tmp_path: Path) -> None:
     directory.mkdir()
     (directory / "sample.toml").write_text(
         'name = "sample"\ndisplay_name = "Sample"\nschema_ref = "sample"\n'
-        '[identity]\nfields = ["id"]\n'
+        + '[identity]\nfields = ["id"]\n'
     )
     schemas = Registry[JsonObject]("payload schema")
     schemas.register(
@@ -194,8 +194,8 @@ def test_presentation_inherits_replaces_and_clears(tmp_path: Path) -> None:
     directory.mkdir()
     (directory / "base.toml").write_text(
         'name = "base"\ndisplay_name = "Base"\n'
-        '[payload_schema]\ntype = "object"\n[identity]\nfields = ["id"]\n'
-        '[presentation]\nsite = "facebook"\nadapter = "custom"\nanalytics = "metrics"\n'
+        + '[payload_schema]\ntype = "object"\n[identity]\nfields = ["id"]\n'
+        + '[presentation]\nsite = "facebook"\nadapter = "custom"\nanalytics = "metrics"\n'
     )
     child = directory / "child.toml"
     prefix = 'name = "child"\nparent = "base"\n'

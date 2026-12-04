@@ -69,9 +69,9 @@ class PathResolver:
     """Use platformdirs without changing process-wide environment variables."""
 
     def __init__(self, cwd: Path | None = None, defaults: ApplicationPaths | None = None) -> None:
-        self.cwd = (cwd or Path.cwd()).resolve()
+        self.cwd: Path = (cwd or Path.cwd()).resolve()
         native = PlatformDirs("audre", appauthor=False)
-        self.defaults = defaults or ApplicationPaths(
+        self.defaults: ApplicationPaths = defaults or ApplicationPaths(
             config_dir=native.user_config_path,
             data_dir=native.user_data_path,
             state_dir=native.user_state_path,

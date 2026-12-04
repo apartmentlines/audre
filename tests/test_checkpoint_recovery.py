@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from pathlib import Path
 
 import pytest
@@ -15,9 +17,9 @@ from audre.domain.registry import Registry
 from audre.plans.runner import RunService
 from audre.plans.steps import StepLibrary
 from audre.storage.tables import RecordRow
-import test_browser
-import test_site_login
-from test_runner import ControlledSite, RunnerFixture
+from . import test_browser
+from . import test_site_login
+from .test_runner import ControlledSite, RunnerFixture
 
 local_page = test_browser.local_page
 native_headless = test_site_login.native_headless
@@ -28,10 +30,11 @@ class ExpiredSite(ControlledSite):
 
     def __init__(self, url: str) -> None:
         super().__init__("facebook")
-        self.mode = "auth"
-        self.home = url
-        self.login_url = f"{url}/accept"
+        self.mode: str = "auth"
+        self.home: str = url
+        self.login_url: str = f"{url}/accept"
 
+    @override
     def authenticated(self, browser: BrowserOperations) -> bool:
         browser.navigate(self.home)
         return browser.visible("#authenticated")

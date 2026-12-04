@@ -21,7 +21,7 @@ class FakeTime:
     """Advance time through interruptible waits without sleeping."""
 
     def __init__(self) -> None:
-        self.now = datetime(2026, 11, 29, tzinfo=UTC).timestamp()
+        self.now: float = datetime(2026, 11, 29, tzinfo=UTC).timestamp()
         self.waits: list[float] = []
 
     def clock(self) -> float:

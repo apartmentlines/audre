@@ -40,8 +40,8 @@ class AnalyticsObservations:
     """Reapply grants on every request and protect shared feed continuation tokens."""
 
     def __init__(self, database: Database, config_dir: Path) -> None:
-        self.database = database
-        self.config_dir = config_dir
+        self.database: Database = database
+        self.config_dir: Path = config_dir
 
     def query(
         self,

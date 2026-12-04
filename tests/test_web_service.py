@@ -41,7 +41,7 @@ class WebProcess:
     """Own a single test server subprocess and always release its socket/process."""
 
     def __init__(self, setup: Setup, cwd: Path) -> None:
-        self.process = subprocess.Popen(
+        self.process: subprocess.Popen[bytes] = subprocess.Popen(
             [
                 sys.executable,
                 "-m",
@@ -162,7 +162,7 @@ def test_stale_database_requires_explicit_upgrade(installation: Setup) -> None:
             WebService(installation, database)
         assert str(error.value) == (
             "Database upgrade required (current revision: 0006; required: 0010). "
-            "Run audre init with the same directory flags to apply pending database migrations"
+            + "Run audre init with the same directory flags to apply pending database migrations"
         )
         with database.read() as session:
             assert (
@@ -205,7 +205,7 @@ def test_unrecognized_database_revision_is_not_reported_as_an_upgrade(installati
             WebService(installation, database)
         assert str(error.value) == (
             "Database revision 9999 is not recognized by this Audre version (required: 0010). "
-            "Use an Audre version that supports this database"
+            + "Use an Audre version that supports this database"
         )
         with database.read() as session:
             assert (

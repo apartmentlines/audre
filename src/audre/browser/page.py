@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Generator
+
+from collections.abc import Callable
 from contextlib import contextmanager
 import math
 from time import monotonic
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from playwright.sync_api import Error as BrowserError, Page, Response
 from pydantic import JsonValue, TypeAdapter
@@ -23,25 +25,28 @@ from audre.diagnostics.logging import EventLogging
 from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import AudreError, RateLimitInterrupted
 
-if TYPE_CHECKING:
-    from audre.browser.session import BrowserWorker
+
+class PageOwner(Protocol):
+    """Validate access to a page without depending on session construction."""
+
+    def check_owner(self) -> None:
+        """Reject access outside the owning worker's active thread."""
+        ...
 
 
 class BrowserPage:
     """Retain one page without granting independent profile or browser ownership."""
 
-    def __init__(
-        self, worker: BrowserWorker, pacing: PacingPolicy, page: Page | None = None
-    ) -> None:
-        self.worker = worker
-        self.pacing = pacing
-        self._page = page
+    def __init__(self, worker: PageOwner, pacing: PacingPolicy, page: Page | None = None) -> None:
+        self.worker: PageOwner = worker
+        self.pacing: PacingPolicy = pacing
+        self._page: Page | None = page
         self.traffic: BrowserTraffic | None = None
         self.trace: BrowserActionTrace | None = None
         self.failure_capture: BrowserFailureCapture | None = None
-        self._response_captures: set[ResponseBuffer] = set()
+        self.response_captures: set[ResponseBuffer] = set()
         self._parent: BrowserPage | None = None
-        self._page_generation = 0
+        self._page_generation: int = 0
 
     def recover_read[T](self, operation: Callable[[], T], *, label: str = "read") -> T:
         """Replay only a caller-defined read unit after trusted browser rate-limit evidence."""
@@ -80,43 +85,43 @@ class BrowserPage:
 
     def renew_page(self) -> None:
         """Replace a failed page while retaining its authenticated context and site circuit."""
-        previous = self._owned_page()
+        previous = self.owned_page()
         self.pacing.action("replace page")
         replacement = previous.context.new_page()
         if self.failure_capture is not None:
             self.failure_capture.detach()
         self._page = replacement
         self._page_generation += 1
-        self._owned_page()
+        self.owned_page()
         previous.close()
 
     def restart(self) -> None:
         """Ask the session owner to restart, then rebind this secondary page."""
-        self._owned_page()
+        self.owned_page()
         if self._parent is None:
             raise AudreError("Browser restart requires the owning persistent session")
         self._parent.restart()
-        self._owned_page()
+        self.owned_page()
 
     @property
     def page_generation(self) -> int:
         """Identify page replacement so source adapters can restore their verified view."""
-        self._owned_page()
+        self.owned_page()
         return self._page_generation
 
     @contextmanager
-    def new_page(self) -> Iterator[BrowserPage]:
+    def new_page(self) -> Generator[BrowserPage]:
         """Keep a secondary page under the same session, pacing and worker lifetime.
 
         :return: A page facade sharing authenticated context and cancellation.
         :raises AudreError: If the worker or containing browser is unavailable.
         """
-        context = self._owned_page().context
+        context = self.owned_page().context
         self.pacing.action("new page")
         page = context.new_page()
         child = BrowserPage(self.worker, self.pacing, page)
         child.traffic = self.traffic
-        child._response_captures = self._response_captures
+        child.response_captures = self.response_captures
         child._parent = self
         child.trace = self.trace
         if self.failure_capture is not None:
@@ -136,14 +141,14 @@ class BrowserPage:
                     child.failure_capture.detach()
                 child._page = None
 
-    def _owned_page(self) -> Page:
+    def owned_page(self) -> Page:
         """Check thread ownership and cancellation before every browser operation."""
         self.worker.check_owner()
         self.pacing.check()
         if self._page is None:
             raise AudreError("Browser session is closed")
         if self._parent is not None:
-            context = self._parent._owned_page().context
+            context = self._parent.owned_page().context
             if self._page.context is not context:
                 if self.failure_capture is not None:
                     self.failure_capture.detach()
@@ -158,7 +163,7 @@ class BrowserPage:
     @property
     def url(self) -> str:
         """Return the current page location without exposing a Playwright page."""
-        return self._owned_page().url
+        return self.owned_page().url
 
     def navigate(self, url: str) -> None:
         """Navigate with real readiness waits and an optional review pause."""
@@ -204,24 +209,24 @@ class BrowserPage:
 
     def _navigate(self, url: str) -> None:
         """Retry the same navigation without unwinding the collector's pending work."""
-        page = self._owned_page()
+        page = self.owned_page()
         self.pacing.action("navigate")
         if self.failure_capture is not None:
             self.failure_capture.begin(url)
-        navigation_failure: AudreError | None = None
+        navigation_failures: list[AudreError] = []
 
         def observe(response: Response) -> None:
             """Retain main-frame HTTP failure evidence even if navigation throws."""
-            nonlocal navigation_failure
             if response.request.is_navigation_request() and response.frame == page.main_frame:
-                navigation_failure = ResponseBuffer.http_failure(response)
+                failure = ResponseBuffer.http_failure(response)
+                navigation_failures[:] = [failure] if failure is not None else []
 
         page.on("response", observe)
         try:
             response = page.goto(url, wait_until="domcontentloaded")
         except BrowserError as exc:
-            if navigation_failure is not None:
-                raise navigation_failure from exc
+            if navigation_failures:
+                raise navigation_failures[-1] from exc
             error = BrowserFailures.normalize(exc)
             if isinstance(error, BrowserTransportError):
                 raise error from exc
@@ -237,13 +242,13 @@ class BrowserPage:
 
     def click(self, selector: str) -> None:
         """Use Camoufox cursor humanization and Playwright actionability waits."""
-        page = self._owned_page()
+        page = self.owned_page()
         self.pacing.action("click")
         self._call(lambda: page.locator(selector).click(), "click")
 
     def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
         """Enter text without logging values, including private login inputs."""
-        page = self._owned_page()
+        page = self.owned_page()
         self.pacing.action("type")
         locator = page.locator(selector)
         if paced and self.pacing.mode == "human":
@@ -257,24 +262,24 @@ class BrowserPage:
 
     def text(self, selector: str) -> str:
         """Read a visible element after the library's necessary readiness wait."""
-        return self._call(lambda: self._owned_page().locator(selector).inner_text())
+        return self._call(lambda: self.owned_page().locator(selector).inner_text())
 
     def visible(self, selector: str) -> bool:
         """Check a site's authentication marker without transferring browser objects."""
-        return self._call(lambda: self._owned_page().locator(selector).first.is_visible())
+        return self._call(lambda: self.owned_page().locator(selector).first.is_visible())
 
     def count(self, selector: str) -> int:
         """Count currently loaded nodes for bounded site-specific traversal."""
-        return self._call(lambda: self._owned_page().locator(selector).count())
+        return self._call(lambda: self.owned_page().locator(selector).count())
 
     def attribute(self, selector: str, name: str) -> str | None:
         """Read a source attribute through the owning worker."""
-        return self._call(lambda: self._owned_page().locator(selector).get_attribute(name))
+        return self._call(lambda: self.owned_page().locator(selector).get_attribute(name))
 
     def wait_visible(self, selector: str, timeout_ms: float = 15_000) -> None:
         """Keep correctness waits active even in fast mode."""
         self._call(
-            lambda: self._owned_page()
+            lambda: self.owned_page()
             .locator(selector)
             .first.wait_for(state="visible", timeout=timeout_ms),
             "wait_visible",
@@ -284,7 +289,7 @@ class BrowserPage:
         self, distance: int, *, selector: str | None = None, timeout_ms: float = 15_000
     ) -> None:
         """Hover an optional source element and deliver paced native wheel input."""
-        page = self._owned_page()
+        page = self.owned_page()
         self.pacing.action("scroll")
         if selector is not None:
             self._call(lambda: page.locator(selector).hover(timeout=timeout_ms), "hover")
@@ -310,10 +315,12 @@ class BrowserPage:
         """Evaluate internal extraction code under a finite browser-side operation timeout."""
         if not math.isfinite(timeout_ms) or timeout_ms <= 0:
             raise ValueError("Browser extraction timeout must be positive and finite")
-        handle = self._owned_page().wait_for_function(
-            "async () => { const expression = (" + expression + "); "
-            "const value = await (typeof expression === 'function' ? expression() : expression); "
-            "return {value}; }",
+        handle = self.owned_page().wait_for_function(
+            "async () => { const expression = ("
+            + expression
+            + "); "
+            + "const value = await (typeof expression === 'function' ? expression() : expression); "
+            + "return {value}; }",
             timeout=timeout_ms,
         )
         try:
@@ -327,7 +334,7 @@ class BrowserPage:
     def wait_until(self, expression: str, timeout_ms: float = 15_000) -> None:
         """Wait for a source readiness condition while dispatching browser response events."""
         handle = self._call(
-            lambda: self._owned_page().wait_for_function(expression, timeout=timeout_ms),
+            lambda: self.owned_page().wait_for_function(expression, timeout=timeout_ms),
             "wait_until",
         )
         handle.dispose()
@@ -335,11 +342,11 @@ class BrowserPage:
     @contextmanager
     def capture_responses(
         self, endpoint: str, *, max_bytes: int = 16_777_216
-    ) -> Iterator[ResponseBuffer]:
+    ) -> Generator[ResponseBuffer]:
         """Observe one endpoint during owned browser actions; never issue independent requests."""
-        page = self._owned_page()
+        page = self.owned_page()
         buffer = ResponseBuffer(endpoint, self.worker.check_owner, max_bytes=max_bytes)
-        self._response_captures.add(buffer)
+        self.response_captures.add(buffer)
         if self.traffic is not None:
             self.traffic.buffers.append(buffer)
         page.on("request", buffer.started)
@@ -354,6 +361,6 @@ class BrowserPage:
             page.remove_listener("requestfinished", buffer.finished)
             page.remove_listener("requestfailed", buffer.failed)
             buffer.clear()
-            self._response_captures.remove(buffer)
+            self.response_captures.remove(buffer)
             if self.traffic is not None:
                 self.traffic.buffers.remove(buffer)

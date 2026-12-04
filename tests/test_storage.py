@@ -43,9 +43,9 @@ class StorageFixture:
     """Build explicit valid records for constraint tests without a publication service."""
 
     def __init__(self, database: Database, entity: Entity) -> None:
-        self.database = database
-        self.entity = entity
-        self.now = datetime.now(UTC)
+        self.database: Database = database
+        self.entity: Entity = entity
+        self.now: datetime = datetime.now(UTC)
         with database.transaction() as session:
             EntityCatalog().ensure_schema(session, entity)
             publication = PublicationRow(
@@ -57,7 +57,7 @@ class StorageFixture:
             )
             session.add(publication)
             session.flush()
-            self.publication_id = publication.id
+            self.publication_id: int = publication.id
 
     def record(
         self, identity: str, *, entity: str | None = None, parent_id: int | None = None

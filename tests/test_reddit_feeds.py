@@ -23,10 +23,10 @@ class RedditFeedFixture:
     """Serve the two distinct source layouts established by authenticated investigation."""
 
     def __init__(self) -> None:
-        self.ranked = False
-        self.redirect_comments = False
-        self.empty = False
-        self.pagination = ""
+        self.ranked: bool = False
+        self.redirect_comments: bool = False
+        self.empty: bool = False
+        self.pagination: str = ""
 
     def route(self, route: Route) -> None:
         """Keep source continuations as ordinary scoped browser navigation."""
@@ -45,10 +45,10 @@ class RedditFeedFixture:
             else:
                 body += (
                     f'<div class="thing comment" data-fullname="t1_{identifier}" data-subreddit="Fixture" '
-                    f'data-permalink="/r/fixture/comments/root/title/{identifier}/">'
-                    '<div class="entry"><p class="tagline"><a class="author">Source author</a>'
-                    '<time datetime="2026-11-28T11:00:00+00:00">Source time</time></p>'
-                    '<div class="md">Observed source comment</div></div></div>'
+                    + f'data-permalink="/r/fixture/comments/root/title/{identifier}/">'
+                    + '<div class="entry"><p class="tagline"><a class="author">Source author</a>'
+                    + '<time datetime="2026-11-28T11:00:00+00:00">Source time</time></p>'
+                    + '<div class="md">Observed source comment</div></div></div>'
                 )
             body += self.pagination + "</div>"
             if not location.query and not self.empty:
@@ -63,10 +63,10 @@ class RedditFeedFixture:
             else:
                 body += (
                     '<shreddit-post id="t3_root" subreddit-prefixed-name="r/Fixture" '
-                    'permalink="/r/fixture/comments/root/title/" post-title="Title" '
-                    'created-timestamp="2026-11-28T10:00:00.123000Z" stickied="false">'
-                    '<div slot="text-body">Source post</div></shreddit-post>'
-                    '<faceplate-partial src="/svc/shreddit/community-more-posts/new/?name=Fixture&amp;after=source-cursor" loading="programmatic"></faceplate-partial>'
+                    + 'permalink="/r/fixture/comments/root/title/" post-title="Title" '
+                    + 'created-timestamp="2026-11-28T10:00:00.123000Z" stickied="false">'
+                    + '<div slot="text-body">Source post</div></shreddit-post>'
+                    + '<faceplate-partial src="/svc/shreddit/community-more-posts/new/?name=Fixture&amp;after=source-cursor" loading="programmatic"></faceplate-partial>'
                 )
             body += "</shreddit-feed></body>"
         route.fulfill(content_type="text/html", body="<html>" + body + "</html>")
@@ -79,7 +79,7 @@ def test_reddit_layouts_preserve_rendered_paragraphs_and_code_consistently(tmp_p
         with worker.session(tmp_path / "reddit-text", PacingPolicy("fast")) as browser:
             body = "<p>First paragraph</p><p>Second <strong>paragraph</strong><br>Next line</p><pre>  code\n    indentation</pre>"
             indented = body.replace("</p><p>", "</p>\n          <p>")
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<shreddit-comment><div slot="comment">'
                 + indented
                 + '</div></shreddit-comment><div id="siteTable"><div class="thing comment">'
@@ -105,12 +105,12 @@ def test_reddit_comments_terminal_pagination_requires_scoped_source_evidence(
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     previous = (
         '<div class="nav-buttons"><span class="nextprev">view more: '
-        '<span class="prev-button"><a href="/r/fixture/comments/?count=26&amp;before=t1_second" '
-        'rel="nofollow prev">‹ prev</a></span></span></div>'
+        + '<span class="prev-button"><a href="/r/fixture/comments/?count=26&amp;before=t1_second" '
+        + 'rel="nofollow prev">‹ prev</a></span></span></div>'
     )
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             feeds = RedditFeeds(browser, Reddit(), target, TargetDeadline(180))
             first = feeds.open_comments()
             assert not first.exhausted
@@ -159,7 +159,7 @@ def test_required_reddit_feeds_verify_source_modes_and_restore_exact_cursor(tmp_
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             feeds = RedditFeeds(browser, Reddit(), target, TargetDeadline(180))
             posts = feeds.open_posts()
             assert posts.source.posts[0].id == "t3_root"

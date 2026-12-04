@@ -14,7 +14,7 @@ from audre.domain.contracts import JsonObject
 class MetadataFixture:
     """Share real source shapes across offline parser and collection browser tests."""
 
-    directory = Path(__file__).parent / "fixtures" / "target_metadata"
+    directory: Path = Path(__file__).parent / "fixtures" / "target_metadata"
 
     @classmethod
     def document(cls, site: str) -> JsonObject:
@@ -26,7 +26,7 @@ class MetadataFixture:
         """Expose source scripts with the same visible readiness and login markers as the page."""
         return (
             '<button aria-label="Account">Account</button><h1>Example community</h1>'
-            f'<script type="application/json">{json.dumps(cls.document("facebook"))}</script>'
+            + f'<script type="application/json">{json.dumps(cls.document("facebook"))}</script>'
         )
 
     @classmethod

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from audre.diagnostics.logging import EventLogging
 from audre.browser.errors import BrowserFailures
 
@@ -54,7 +56,7 @@ class Pipeline:
     """Keep workflow control independent from model execution, browser ownership and publication."""
 
     def __init__(self, library: StepLibrary) -> None:
-        self.library = library
+        self.library: StepLibrary = library
 
     def prepare(self, plan: Plan, models: ModelService) -> PreparedPlan:
         """Resolve all known contracts/references and AI requirements before browser work."""
@@ -238,7 +240,7 @@ class Pipeline:
             started = monotonic()
             try:
                 with EventLogging.bind(runtime.diagnostics):
-                    output = operation.execute(inputs, runtime)
+                    output = cast(object, operation.execute(inputs, runtime))
                 if not isinstance(output, BaseModel):
                     raise AudreError("Step did not return a typed output")
                 try:

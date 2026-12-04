@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from audre.storage.browse import BrowseQueries
 
 from flask import Response as FlaskResponse, g, redirect, render_template, request, url_for
 from werkzeug.wrappers import Response
@@ -14,20 +14,18 @@ from audre.web.viewmodels import CardBuilder, CardLayout
 from audre.web.charts import Charts
 from audre.web.targets import TargetRoutes
 from audre.web.search import SearchRoutes
-
-if TYPE_CHECKING:
-    from audre.web.app import WebApplication
+from audre.web.services import WebServices
 
 
 class WebRoutes:
     """Assemble detached page models while keeping templates free of storage calls."""
 
-    def __init__(self, application: WebApplication) -> None:
-        self.application = application
-        self.browse = application.browse
-        self.cards = CardBuilder(application.presentation)
-        self.targets = TargetRoutes(application)
-        self.search = SearchRoutes(application)
+    def __init__(self, application: WebServices) -> None:
+        self.application: WebServices = application
+        self.browse: BrowseQueries = application.browse
+        self.cards: CardBuilder = CardBuilder(application.presentation)
+        self.targets: TargetRoutes = TargetRoutes(application)
+        self.search: SearchRoutes = SearchRoutes(application)
         app = application.app
         app.add_url_rule("/", "index", self.index)
         app.add_url_rule("/entities/<entity>", "entity", self.entity)

@@ -20,9 +20,9 @@ class JsonPreview(Contract):
 class ContentPreview:
     """Bound card text and JSON independently from full-record inspection."""
 
-    BODY_CHARACTERS = 4000
-    JSON_CHARACTERS = 4000
-    FIELD_COUNT = 40
+    BODY_CHARACTERS: int = 4000
+    JSON_CHARACTERS: int = 4000
+    FIELD_COUNT: int = 40
 
     @staticmethod
     def json(value: JsonValue, limit: int = JSON_CHARACTERS) -> JsonPreview:
@@ -67,6 +67,11 @@ class ContentPreview:
         return result
 
     @staticmethod
+    def field_count(value: JsonValue) -> int:
+        """Count object fields while treating any other JSON value as one field."""
+        return len(value) if isinstance(value, dict) else 1
+
+    @staticmethod
     def text(value: str, limit: int = BODY_CHARACTERS) -> str:
         """Label text excerpts explicitly without pretending they are complete content."""
         suffix = "… [preview]"
@@ -78,16 +83,17 @@ class ContentPreview:
 class GenericAdapter:
     """Show schema-labeled values without guessing source-specific semantics."""
 
-    name = "generic"
+    name: str = "generic"
 
     def supports(self, schema: SchemaContext) -> bool:
         """All stored schema versions support generic inspection."""
+        del schema
         return True
 
     def present(self, record: StoredRecord, schema: SchemaContext) -> PresentedContent:
         """Preserve absent/null/zero distinctions and point oversized data to full inspection."""
         fields = ContentPreview.fields(record.payload, schema.field_descriptions)
-        field_count = len(record.payload) if isinstance(record.payload, dict) else 1
+        field_count = ContentPreview.field_count(record.payload)
         notices = (
             ["Preview only; read the full record for complete data."]
             if len(fields) < field_count or any(field.truncated for field in fields)

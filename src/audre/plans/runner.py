@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from audre.domain.contracts import Plan
+
+from audre.storage.database import Database
+
+from collections.abc import Generator
+
 import os
 import socket
 import traceback
 from time import monotonic
 from contextlib import ExitStack, contextmanager
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -126,17 +132,19 @@ class RunService:
         *,
         worker_factory: Callable[[], BrowserWorker] = BrowserWorker,
     ) -> None:
-        self.setup = setup
-        self.credentials = credentials
-        self.writer = writer
-        self.database = writer.database
-        self.sites = sites or Sites.builtins()
-        self.library = library or StepLibrary.builtins(self.sites)
-        self.models = models or ModelService(credentials, settings=setup.settings.models)
-        self.identities = identities or IdentityResolver()
-        self.pipeline = Pipeline(self.library)
-        self.configuration = ConfigurationLoader(setup.paths.config_dir)
-        self.preflight = Preflight(
+        self.setup: Setup = setup
+        self.credentials: Credentials = credentials
+        self.writer: EventWriter = writer
+        self.database: Database = writer.database
+        self.sites: Registry[Site] = sites or Sites.builtins()
+        self.library: StepLibrary = library or StepLibrary.builtins(self.sites)
+        self.models: ModelService = models or ModelService(
+            credentials, settings=setup.settings.models
+        )
+        self.identities: IdentityResolver = identities or IdentityResolver()
+        self.pipeline: Pipeline = Pipeline(self.library)
+        self.configuration: ConfigurationLoader = ConfigurationLoader(setup.paths.config_dir)
+        self.preflight: Preflight = Preflight(
             self.configuration,
             EntityLoader(setup.paths.config_dir),
             self.identities,
@@ -145,11 +153,11 @@ class RunService:
             self.models,
             self.database,
         )
-        self.audit = AuditLifecycle(writer)
-        self.worker_factory = worker_factory
+        self.audit: AuditLifecycle = AuditLifecycle(writer)
+        self.worker_factory: Callable[[], BrowserWorker] = worker_factory
         from audre.search.service import SearchService
 
-        self.search = SearchService(setup, self.database, credentials)
+        self.search: SearchService = SearchService(setup, self.database, credentials)
 
     def validate(self, profile: str, overrides: RunOverrides | None = None) -> PreparedProfile:
         """Validate only selected operations without browsers or collection writes."""
@@ -266,16 +274,16 @@ class AttemptExecutor:
         control: RunControl,
         parent: PlanAttempt | None = None,
     ) -> None:
-        self.service = service
-        self.profile = profile
-        self.prepared = plan
-        self.profile_run = run
-        self.control = control
-        self.plan = plan.plan
+        self.service: RunService = service
+        self.profile: PreparedProfile = profile
+        self.prepared: PreparedPlan = plan
+        self.profile_run: ProfileRun = run
+        self.control: RunControl = control
+        self.plan: Plan = plan.plan
         self.entities: dict[str, Entity] = {
             name: profile.entities[name].model_copy(deep=True) for name in self.plan.entities
         }
-        self.attempt = service.audit.start_attempt(
+        self.attempt: PlanAttempt = service.audit.start_attempt(
             run,
             self.plan.name,
             self.plan.entities,
@@ -285,10 +293,10 @@ class AttemptExecutor:
             target_count=len(plan.target_executions),
             outcome=Outcome.PENDING if parent else Outcome.RUNNING,
         )
-        self.retry = RetryPolicy(service.setup.settings.execution, service.library)
-        self.login = LoginAssistance()
-        self.auth_recoveries = 0
-        self.collection_attempt = CollectionAttempt(
+        self.retry: RetryPolicy = RetryPolicy(service.setup.settings.execution, service.library)
+        self.login: LoginAssistance = LoginAssistance()
+        self.auth_recoveries: int = 0
+        self.collection_attempt: CollectionAttempt = CollectionAttempt(
             parent.started_at if parent else self.attempt.started_at
         )
         self.tracking: dict[tuple[str, str, str], dict[str, FeedTracking]] = {}
@@ -689,7 +697,7 @@ class AttemptExecutor:
         return True
 
     @contextmanager
-    def login_handoff(self) -> Iterator[None]:
+    def login_handoff(self) -> Generator[None]:
         """Exclude only explicit manual assistance, not automatic login checks or retry waits."""
         with ExitStack() as handoff:
             for deadline in set(self.collection_attempt.deadlines.values()):

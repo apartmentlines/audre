@@ -59,13 +59,13 @@ def test_request_lifetimes_statuses_and_bounded_history() -> None:
     capture = BrowserFailureCapture(SecretRedactor(), "fixture", limit=2, clock=lambda: now[0])
     capture.begin("https://fixture.example/post?tracking=private")
     first_request = RequestFixture("https://fixture.example/app.js", "script")
-    first = cast(Request, first_request)
-    second = cast(Request, RequestFixture("https://fixture.example/api?key=private"))
-    overflow = cast(Request, RequestFixture("https://fixture.example/overflow"))
+    first = cast(Request, cast(object, first_request))
+    second = cast(Request, cast(object, RequestFixture("https://fixture.example/api?key=private")))
+    overflow = cast(Request, cast(object, RequestFixture("https://fixture.example/overflow")))
     capture.request(first)
     capture.request(second)
     capture.request(overflow)
-    capture.response(cast(Response, ResponseFixture(first, 200)))
+    capture.response(cast(Response, cast(object, ResponseFixture(first, 200))))
     now[0] = 15.0
     pending = capture.document("wait_visible", "TimeoutError")["pending_requests"]
     assert isinstance(pending, list)
@@ -79,7 +79,7 @@ def test_request_lifetimes_statuses_and_bounded_history() -> None:
     }
     assert isinstance(pending[1], dict) and pending[1]["phase"] == "awaiting_response"
     assert capture.dropped_requests == 1
-    capture.response(cast(Response, ResponseFixture(second, 503)))
+    capture.response(cast(Response, cast(object, ResponseFixture(second, 503))))
     capture.finished(second)
     capture.finished(overflow)
     assert list(capture.pending) == [first]
@@ -109,7 +109,7 @@ def test_error_text_and_locations_exclude_secrets_and_url_parameters() -> None:
     capture.javascript_error(
         Error(
             'known-private password="unlisted-private" failed at '
-            "https://user:password@fixture.example/app.js?opaque=unknown-private#fragment"
+            + "https://user:password@fixture.example/app.js?opaque=unknown-private#fragment"
         )
     )
     text = json.dumps(capture.document("read", "TimeoutError"))
@@ -132,6 +132,7 @@ class BrokenSink:
     """Simulate unavailable diagnostic storage without changing the collection exception."""
 
     def emit(self, event: Event) -> None:
+        del event
         raise RuntimeError("Diagnostic store unavailable")
 
 
@@ -207,7 +208,7 @@ def test_failure_snapshot_survives_reopen_children_relaunch_and_export(
         browser = worker.session(tmp_path / "failure-browser", PacingPolicy("fast"))
         browser.failure_capture = capture
         with browser, fixture:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             browser.navigate("https://fixture.example/failure?opaque=query-private")
             browser.wait_until(
                 "() => document.body.dataset.failed === '1' && document.body.dataset.http === '1'"
@@ -265,7 +266,7 @@ def test_failure_snapshot_survives_reopen_children_relaunch_and_export(
             assert child.failure_capture is not None
             assert child.failure_capture.page is None and not child.failure_capture.listeners
             browser.relaunch(headless=True)
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             browser.navigate("https://fixture.example/healthy")
             browser.wait_visible("#ready")
             assert not capture.errors and len(capture.listeners) == 9

@@ -23,9 +23,9 @@ class ReadRecovery:
     inside this boundary and never consumes ordinary retry allowances.
     """
 
-    retries_before_restart = 2
-    retries_per_target = 6
-    browser_restarts_per_target = 2
+    retries_before_restart: int = 2
+    retries_per_target: int = 6
+    browser_restarts_per_target: int = 2
 
     def __init__(
         self,
@@ -39,14 +39,14 @@ class ReadRecovery:
         source_id: str,
         fresh_page: bool = True,
     ) -> None:
-        self.browser = browser
-        self.deadline = deadline
-        self.check = check
-        self.emit = emit
-        self.site = site
-        self.target = target
-        self.source_id = source_id
-        self.fresh_page = fresh_page
+        self.browser: CollectionBrowserOperations = browser
+        self.deadline: TargetDeadline = deadline
+        self.check: Callable[[], None] = check
+        self.emit: Callable[[Event], None] = emit
+        self.site: str = site
+        self.target: str = target
+        self.source_id: str = source_id
+        self.fresh_page: bool = fresh_page
 
     def run[T](self, operation: Callable[[CollectionBrowserOperations], T]) -> T:
         """Escalate only the incomplete read while sharing finite target-wide allowances."""

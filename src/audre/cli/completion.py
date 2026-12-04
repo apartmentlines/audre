@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import logging
 import sqlite3
 from collections.abc import Iterator
@@ -42,10 +44,10 @@ from audre.storage.tables import (
 class CompletionCatalog:
     """Offer suggestions without initializing storage, loading secrets or contacting sites."""
 
-    limit = 200
-    event_limit = 500
-    seconds = 0.2
-    arrays = {
+    limit: int = 200
+    event_limit: int = 500
+    seconds: float = 0.2
+    arrays: dict[str, str] = {
         "entity": "entities",
         "profile": "profiles",
         "plan": "plans",
@@ -57,9 +59,9 @@ class CompletionCatalog:
     }
 
     def __init__(self, resolver: PathResolver, options: InvocationOptions) -> None:
-        self.resolver = resolver
-        self.options = options
-        self.root = resolver.absolute(
+        self.resolver: PathResolver = resolver
+        self.options: InvocationOptions = options
+        self.root: Path = resolver.absolute(
             options.directories.config_dir or resolver.defaults.config_dir
         )
 
@@ -213,7 +215,7 @@ class CompletionCatalog:
             raise ConfigurationError("Incomplete completion filters") from exc
 
     @contextmanager
-    def session(self) -> Iterator[Session]:
+    def session(self) -> Generator[Session]:
         """Open existing storage for SELECTs; cap local lock waits and SQLite query work."""
         if not (self.root / "audre.toml").is_file():
             raise ConfigurationError("Installation is not initialized")

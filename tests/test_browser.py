@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import json
 import platform
 from collections.abc import Iterator, Mapping
@@ -32,7 +34,7 @@ class LoginPage(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         """Issue a persistent cookie only after the controlled login action."""
         if self.path == "/empty-response":
-            self.close_connection = True
+            self.close_connection: bool = True
             return
         empty_errors = {
             "/empty-rate-limit": (429, "7"),
@@ -69,20 +71,21 @@ class LoginPage(BaseHTTPRequestHandler):
         self.end_headers()
         marker = '<div id="authenticated">Signed in</div>' if authenticated else ""
         if self.path == "/embedded-errors":
-            marker += '<iframe src="/empty-rate-limit"></iframe>' '<img src="/empty-forbidden">'
+            marker += '<iframe src="/empty-rate-limit"></iframe>' + '<img src="/empty-forbidden">'
         page = (
             '<html><body style="height:4000px">'
-            f'{marker}<input id="username"><input id="password" type="password">'
-            '<button id="login" onclick="location.href=\'/accept\'">Sign in</button>'
-            '<button id="delayed" style="display:none">Ready</button>'
-            '<button id="load" onclick="Promise.all([fetch(\'/data\').then(r=>r.text()),'
-            "fetch('/data-extra').then(r=>r.text())]).then(()=>document.body.dataset.loaded="
-            '(Number(document.body.dataset.loaded || 0)+1).toString())">Load</button>'
-            '<script>setTimeout(()=>document.querySelector("#delayed").style.display="block",500)</script>'
-            "</body></html>"
+            + f'{marker}<input id="username"><input id="password" type="password">'
+            + '<button id="login" onclick="location.href=\'/accept\'">Sign in</button>'
+            + '<button id="delayed" style="display:none">Ready</button>'
+            + '<button id="load" onclick="Promise.all([fetch(\'/data\').then(r=>r.text()),'
+            + "fetch('/data-extra').then(r=>r.text())]).then(()=>document.body.dataset.loaded="
+            + '(Number(document.body.dataset.loaded || 0)+1).toString())">Load</button>'
+            + '<script>setTimeout(()=>document.querySelector("#delayed").style.display="block",500)</script>'
+            + "</body></html>"
         )
         self.wfile.write(page.encode())
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Keep test server request contents out of diagnostics."""
 
@@ -90,12 +93,12 @@ class LoginPage(BaseHTTPRequestHandler):
 class LocalSite:
     """Use positive authentication checks against the controlled server."""
 
-    name = "local"
+    name: str = "local"
 
     def __init__(self, url: str) -> None:
-        self.url = url
-        self.login_url = url
-        self.attempts = 0
+        self.url: str = url
+        self.login_url: str = url
+        self.attempts: int = 0
 
     def authenticated(self, browser: BrowserOperations) -> bool:
         """Navigate after every restart before checking the saved cookie."""
@@ -104,6 +107,7 @@ class LocalSite:
 
     def login(self, browser: BrowserOperations, credentials: Mapping[str, str]) -> bool:
         """Model unsupported credentials without repeatedly submitting them."""
+        del browser, credentials
         self.attempts += 1
         return False
 
@@ -117,8 +121,8 @@ def test_restart_requires_detached_captures_and_restores_authenticated_source_re
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "restart-capture", PacingPolicy("fast")) as browser:
             browser.navigate(local_page + "/accept")
-            old_page = browser._owned_page()
-            lease = browser._lease.stream
+            old_page = browser.owned_page()
+            lease = browser.storage_lease.stream
             with browser.capture_responses(local_page + "/data") as old_capture:
                 browser.click("#load")
                 browser.wait_until("document.body.dataset.loaded === '1'")
@@ -134,8 +138,8 @@ def test_restart_requires_detached_captures_and_restores_authenticated_source_re
                 child.navigate(local_page)
                 assert child.visible("#authenticated")
             browser.restart()
-            assert old_page.is_closed() and browser._owned_page().context is not old_page.context
-            assert browser._lease.stream is lease and browser.headless
+            assert old_page.is_closed() and browser.owned_page().context is not old_page.context
+            assert browser.storage_lease.stream is lease and browser.headless
             assert old_capture.drain() == []
             with browser.capture_responses(local_page + "/data") as current:
                 browser.navigate(local_page)
@@ -144,7 +148,7 @@ def test_restart_requires_detached_captures_and_restores_authenticated_source_re
                 browser.wait_until("document.body.dataset.loaded === '1'")
                 assert len(current.drain()) == 1
                 assert old_capture.drain() == []
-            assert not browser._response_captures
+            assert not browser.response_captures
 
 
 @pytest.fixture
@@ -251,9 +255,9 @@ def test_owned_pages_share_authentication_and_preserve_independent_views(
             with browser.new_page() as discussion:
                 discussion.navigate(local_page)
                 assert discussion.visible("#authenticated")
-                original = discussion._owned_page()
+                original = discussion.owned_page()
                 discussion.renew_page()
-                replacement = discussion._owned_page()
+                replacement = discussion.owned_page()
                 assert original.is_closed()
                 discussion.navigate(local_page)
                 assert discussion.visible("#authenticated")
@@ -278,7 +282,7 @@ def test_owned_pages_share_authentication_and_preserve_independent_views(
                     with pytest.raises(AudreError, match="worker thread"):
                         executor.submit(discussion.evaluate, "1").result()
             assert replacement.is_closed()
-            assert browser._owned_page().context.pages == [browser._owned_page()]
+            assert browser.owned_page().context.pages == [browser.owned_page()]
             with pytest.raises(AudreError, match="closed"):
                 discussion.evaluate("1")
             assert browser.visible("#authenticated")
@@ -306,11 +310,11 @@ def test_bounded_extraction_and_positive_legacy_reddit_authentication(
             with pytest.raises(BrowserTimeout):
                 browser.evaluate("() => new Promise(() => {})", timeout_ms=100)
             assert browser.evaluate("() => 'responsive'") == "responsive"
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<body class="loggedin"><main>Comment listing</main><form method="post" action="/logout" hidden></form></body>'
             )
             assert site.authenticated(browser)
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<body><main>Comment listing</main><form method="post" action="/logout" hidden></form></body>'
             )
             assert not site.authenticated(browser)
@@ -318,16 +322,17 @@ def test_bounded_extraction_and_positive_legacy_reddit_authentication(
                 site.require_authenticated(browser, timeout_ms=1000)
 
             def unresponsive(expression: str, timeout_ms: float = 15_000) -> None:
+                del expression, timeout_ms
                 raise BrowserTimeout("Controlled document readiness timeout")
 
             with monkeypatch.context() as patch:
                 patch.setattr(browser, "wait_visible", unresponsive)
                 with pytest.raises(BrowserTimeout):
                     site.require_authenticated(browser, timeout_ms=1000)
-            browser._owned_page().set_content('<input name="password" type="password">')
+            browser.owned_page().set_content('<input name="password" type="password">')
             with pytest.raises(AuthenticationRequired):
                 site.require_authenticated(browser, timeout_ms=1000)
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<body><main>Source loading</main><script>setTimeout(()=>{document.body.classList.add("loggedin");document.body.insertAdjacentHTML("beforeend", \'<form action="/logout" method="post" hidden></form>\')},4000)</script></body>'
             )
             site.require_authenticated(browser, timeout_ms=5000)
@@ -392,10 +397,10 @@ def test_empty_navigation_errors_preserve_http_status_and_retry_timing(
                 assert failure.value.retry_after == delay
                 browser.wait_until(
                     "document.documentURI.startsWith('about:neterror') && "
-                    "new URL(document.documentURI).searchParams.get('u') === "
-                    f"{json.dumps(f'{local_page}/{path}')}"
+                    + "new URL(document.documentURI).searchParams.get('u') === "
+                    + f"{json.dumps(f'{local_page}/{path}')}"
                 )
-                browser._owned_page().wait_for_load_state("domcontentloaded")
+                browser.owned_page().wait_for_load_state("domcontentloaded")
                 browser.navigate(local_page)
                 assert browser.visible("#login")
 
@@ -407,7 +412,7 @@ def test_child_http_failures_do_not_override_main_document_navigation(
     """A readable main document remains usable when its iframe or image fails."""
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "embedded-http-errors", PacingPolicy("fast")) as browser:
-            page = browser._owned_page()
+            page = browser.owned_page()
             with (
                 page.expect_response(f"{local_page}/empty-rate-limit") as child,
                 page.expect_response(f"{local_page}/empty-forbidden") as image,

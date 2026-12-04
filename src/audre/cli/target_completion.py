@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from collections.abc import Iterable
 
 from cmd2 import Cmd
@@ -14,9 +16,10 @@ class TargetCompleter(Completer):
     """Preserve cmd2 completion while allowing whole quoted target-value replacement."""
 
     def __init__(self, app: Cmd) -> None:
-        self.app = app
-        self.fallback = Cmd2Completer(app)
+        self.app: Cmd = app
+        self.fallback: Cmd2Completer = Cmd2Completer(app)
 
+    @override
     def get_completions(
         self, document: Document, complete_event: CompleteEvent
     ) -> Iterable[Completion]:

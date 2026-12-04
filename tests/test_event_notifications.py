@@ -19,7 +19,11 @@ from sqlalchemy import URL
 
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.broker import NotificationBroker, Peer, Registration
-from audre.diagnostics.notifications import EventNotifications, NotificationClient
+from audre.diagnostics.notifications import (
+    EventNotifications,
+    EventSubscription,
+    NotificationClient,
+)
 from audre.diagnostics.redaction import SecretRedactor
 from audre.diagnostics.stream import EventStream
 from audre.diagnostics.transport import (
@@ -29,7 +33,7 @@ from audre.diagnostics.transport import (
     PendingWrite,
     TransportSettings,
 )
-from audre.domain.contracts import Event
+from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
 
@@ -274,7 +278,7 @@ def test_lost_commit_acknowledgment_does_not_repeat_the_write(
     request = NotificationChannel.request
     dropped = False
 
-    def lose_ack(channel: NotificationChannel, message: dict) -> dict:
+    def lose_ack(channel: NotificationChannel, message: JsonObject) -> JsonObject:
         nonlocal dropped
         if message["op"] == "end" and not dropped:
             dropped = True
@@ -340,13 +344,13 @@ def test_concurrent_startup_and_stale_socket_recovery(database: Database) -> Non
         endpoint.socket_path.chmod(0o600)
     clients = [NotificationClient(endpoint) for _ in range(3)]
     with ThreadPoolExecutor(max_workers=3) as workers:
-        subscribers = list(workers.map(lambda client: client.subscriber(), clients))
+        subscribers = list(workers.map(NotificationClient.subscriber, clients))
     try:
         publisher, _ = clients[0].connect("publisher")
         try:
             publisher.request({"op": "invalidate"})
             with ThreadPoolExecutor(max_workers=3) as workers:
-                responses = list(workers.map(lambda subscriber: subscriber.wait(), subscribers))
+                responses = list(workers.map(EventSubscription.wait, subscribers))
             assert responses == ["reconnected"] * 3
         finally:
             publisher.close()

@@ -25,9 +25,9 @@ class ObservationScope:
         allowed: frozenset[str] | None = None,
         principal: str = "trusted-local",
     ) -> None:
-        self.database = database
-        self.allowed = allowed
-        self.principal = principal
+        self.database: Database = database
+        self.allowed: frozenset[str] | None = allowed
+        self.principal: str = principal
 
     def require(self, entities: Iterable[str]) -> None:
         """Reject explicit hidden entities without probing their existence."""

@@ -20,7 +20,7 @@ from audre.domain.severity import Severity
 class LogArguments:
     """Keep initial selection and REPL refinement semantics explicit and consistent."""
 
-    arrays = {
+    arrays: dict[str, str] = {
         "entity": "entities",
         "profile": "profiles",
         "plan": "plans",
@@ -30,7 +30,7 @@ class LogArguments:
         "category": "categories",
         "outcome": "outcomes",
     }
-    selectors = (
+    selectors: tuple[str, ...] = (
         "run",
         "attempt",
         "since",

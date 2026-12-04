@@ -24,11 +24,11 @@ class ResponseBuffer:
         if max_bytes <= 0:
             raise ValueError("Response budget must be positive")
         location = urlsplit(endpoint)
-        self.endpoint = location.scheme, location.netloc, location.path
-        self.check_owner = check_owner
-        self.max_bytes = max_bytes
+        self.endpoint: tuple[str, ...] = location.scheme, location.netloc, location.path
+        self.check_owner: Callable[[], object] = check_owner
+        self.max_bytes: int = max_bytes
         self._requests: dict[Request, str | None] = {}
-        self._size = 0
+        self._size: int = 0
         self._failure: AudreError | None = None
 
     def started(self, request: Request) -> None:

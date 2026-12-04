@@ -29,10 +29,10 @@ class LoginService:
         *,
         worker_factory: Callable[[], BrowserWorker] = BrowserWorker,
     ) -> None:
-        self.setup = setup
-        self.writer = writer
-        self.sites = sites or Sites.builtins()
-        self.worker_factory = worker_factory
+        self.setup: Setup = setup
+        self.writer: EventWriter = writer
+        self.sites: Registry[Site] = sites or Sites.builtins()
+        self.worker_factory: Callable[[], BrowserWorker] = worker_factory
 
     @staticmethod
     def storage_directory(state_dir: Path, profile: str, site: str) -> Path:

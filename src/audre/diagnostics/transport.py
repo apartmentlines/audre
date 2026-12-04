@@ -18,7 +18,7 @@ import portalocker
 from audre.diagnostics.stream import EventStream
 from audre.domain.contracts import JsonObject
 from audre.domain.errors import AudreError, ConfigurationError
-from audre.storage.database import Database
+from audre.storage.interfaces import DatabaseSessions
 
 
 class NotificationError(AudreError):
@@ -47,7 +47,7 @@ class NotificationEndpoint:
     generation: str
 
     @classmethod
-    def for_database(cls, database: Database) -> NotificationEndpoint:
+    def for_database(cls, database: DatabaseSessions) -> NotificationEndpoint:
         """Require a durable local SQLite file and initialized stream metadata."""
         url = database.engine.url
         if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:"):
@@ -125,9 +125,9 @@ class NotificationChannel:
     """Own one blocking socket; callers serialize request/reply exchanges."""
 
     def __init__(self, connection: socket.socket, settings: TransportSettings) -> None:
-        self.connection = connection
-        self.settings = settings
-        self.buffer = bytearray()
+        self.connection: socket.socket = connection
+        self.settings: TransportSettings = settings
+        self.buffer: bytearray = bytearray()
 
     def send(self, value: JsonObject) -> None:
         """Send one complete bounded message."""
@@ -171,8 +171,8 @@ class PendingWrite:
     """
 
     def __init__(self, endpoint: NotificationEndpoint) -> None:
-        self.identifier = str(uuid4())
-        self.path = endpoint.directory / "pending" / self.identifier
+        self.identifier: str = str(uuid4())
+        self.path: Path = endpoint.directory / "pending" / self.identifier
         descriptor, temporary = tempfile.mkstemp(prefix=".pending-", dir=endpoint.directory)
         self.stream: BinaryIO | None = os.fdopen(descriptor, "w+b")
         try:

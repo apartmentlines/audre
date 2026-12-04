@@ -31,35 +31,39 @@ from audre.storage.data import DataService
 from audre.storage.database import Database
 from audre.storage.tables import RecordRow, SearchIndexRow, SearchRecordRow
 from audre.storage.locks import Ownership, OwnershipUnavailable
-from test_publication import PublicationFixture
+from .test_publication import PublicationFixture
 
 
 class SearchFixture:
     """Model explicit SDK task outcomes while using real migrations and publication transactions."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
-        self.publication = PublicationFixture(database)
-        self.client = Mock(spec=Client)
-        self.index = self.client.index.return_value
+        self.database: Database = database
+        self.publication: PublicationFixture = PublicationFixture(database)
+        self.client: Mock = Mock(spec=Client)
+        self.index: Mock = self.client.index.return_value
         self.index.get_settings.return_value = SearchProjection.SETTINGS
         self.client.get_tasks.return_value = SimpleNamespace(results=[])
         self.documents: dict[str, dict[str, object]] = {}
-        self.status = "succeeded"
+        self.status: str = "succeeded"
         self.payload_limit: int | None = None
-        self.task_id = 0
-        self.stamp = datetime.now(UTC)
+        self.task_id: int = 0
+        self.stamp: datetime = datetime.now(UTC)
         self.index.get_documents.side_effect = self.remote
         self.index.add_documents_json.side_effect = self.add
         self.index.delete_documents.side_effect = self.delete
         self.index.delete_all_documents.side_effect = self.clear
-        self.client.get_task.side_effect = lambda uid: SimpleNamespace(
-            status=self.status, enqueued_at=self.stamp
-        )
-        self.backend = SearchBackend(
+
+        def task_status(uid: int) -> SimpleNamespace:
+            """Return the configured remote task status and submission timestamp."""
+            del uid
+            return SimpleNamespace(status=self.status, enqueued_at=self.stamp)
+
+        self.client.get_task.side_effect = task_status
+        self.backend: SearchBackend = SearchBackend(
             MeilisearchSettings(enabled=True), Credentials({}), client=cast(Client, self.client)
         )
-        self.writer = SearchWriter(database, self.backend)
+        self.writer: SearchWriter = SearchWriter(database, self.backend)
 
     def remote(self, parameters: dict[str, object]) -> SimpleNamespace:
         """Return a paginated view like the official SDK's document iterator."""
@@ -76,9 +80,14 @@ class SearchFixture:
         """Commit only successful fake tasks and retain actual submitted bytes for assertions."""
         assert primary_key == "id"
         if self.payload_limit is not None and len(payload) > self.payload_limit:
-            response = Response()
-            response.status_code = 413
-            response._content = b'{"code":"payload_too_large","message":"Payload too large"}'
+            response = cast(
+                Response,
+                Mock(
+                    spec=Response,
+                    status_code=413,
+                    text=b'{"code":"payload_too_large","message":"Payload too large"}'.decode(),
+                ),
+            )
             raise MeilisearchApiError("Payload too large", response)
         if self.status == "succeeded":
             self.documents.update({item["id"]: item for item in json.loads(payload)})
@@ -114,11 +123,10 @@ def test_search_credentials_defaults_and_redaction(tmp_path: Path) -> None:
     assert credentials.get("MEILI_MASTER_KEY") == "env-secret"
     assert "env-secret" in credentials.redaction_values()
     backend = SearchBackend(settings, credentials)
-    assert backend._client.config.api_key == "env-secret"
-    assert SearchBackend(settings, Credentials({}))._client.config.api_key == "toml-secret"
+    assert backend.client.config.api_key == "env-secret"
+    assert SearchBackend(settings, Credentials({})).client.config.api_key == "toml-secret"
     assert (
-        SearchBackend(settings, Credentials({"MEILI_MASTER_KEY": ""}))._client.config.api_key
-        is None
+        SearchBackend(settings, Credentials({"MEILI_MASTER_KEY": ""})).client.config.api_key is None
     )
     setup = PathResolver().resolve()
     setup.settings.meilisearch = settings
@@ -157,7 +165,7 @@ def test_disabled_and_unavailable_recovery(caplog: pytest.LogCaptureFixture) -> 
     assert len(caplog.records) == 1
     clock[0] += 5
     backend.fail()
-    assert backend._retry_at == 11
+    assert backend.retry_at == 11
     clock[0] += 6
     client.get_version.side_effect = None
     assert backend.available()
@@ -166,9 +174,14 @@ def test_disabled_and_unavailable_recovery(caplog: pytest.LogCaptureFixture) -> 
 def test_invalid_credentials_are_optional_and_sanitized(caplog: pytest.LogCaptureFixture) -> None:
     """An HTTP authentication failure disables the operation without leaking the server error."""
     client = Mock(spec=Client)
-    response = Response()
-    response.status_code = 401
-    response._content = b'{"code":"invalid_api_key","message":"private-token"}'
+    response = cast(
+        Response,
+        Mock(
+            spec=Response,
+            status_code=401,
+            text=b'{"code":"invalid_api_key","message":"private-token"}'.decode(),
+        ),
+    )
     client.get_version.side_effect = MeilisearchApiError("private-token", response)
     backend = SearchBackend(
         MeilisearchSettings(enabled=True), Credentials({}), client=cast(Client, client)
@@ -217,7 +230,7 @@ def test_missing_task_history_and_lost_submission_recover(database: Database) ->
     fixture.index.add_documents_json.side_effect = interrupted
     with pytest.raises(SearchUnavailable):
         fixture.writer.sync()
-    fixture.backend._retry_at = 0
+    fixture.backend.retry_at = 0
     fixture.index.add_documents_json.side_effect = original
     assert fixture.writer.sync()["indexed"] == 0
     with database.transaction() as session:
@@ -226,9 +239,9 @@ def test_missing_task_history_and_lost_submission_recover(database: Database) ->
         state.task_id = 876
         state.action = "clear"
         state.submitted = {}
-    response = Response()
-    response.status_code = 404
-    response._content = b'{"code":"task_not_found"}'
+    response = cast(
+        Response, Mock(spec=Response, status_code=404, text=b'{"code":"task_not_found"}'.decode())
+    )
     fixture.client.get_task.side_effect = MeilisearchApiError("missing", response)
     assert fixture.writer.sync()["indexed"] == 0
     assert fixture.documents
@@ -262,7 +275,7 @@ def test_restored_server_task_id_cannot_acknowledge_unrelated_work(database: Dat
 
 def test_missing_parent_is_explicit_and_context_bytes_are_bounded(database: Database) -> None:
     """Return available ancestry with explicit source-parent evidence and no silent truncation."""
-    from browse_support import BrowseFixture
+    from .browse_support import BrowseFixture
 
     fixture = SearchFixture(database)
     data = BrowseFixture(database)
@@ -416,9 +429,14 @@ def test_non_payload_error_does_not_split_batches(database: Database) -> None:
     """Authentication failures retain pending work without triggering payload retries."""
     fixture = SearchFixture(database)
     fixture.publication.publish([fixture.publication.record(str(i)) for i in range(2)])
-    response = Response()
-    response.status_code = 403
-    response._content = b'{"code":"invalid_api_key","message":"Invalid key"}'
+    response = cast(
+        Response,
+        Mock(
+            spec=Response,
+            status_code=403,
+            text=b'{"code":"invalid_api_key","message":"Invalid key"}'.decode(),
+        ),
+    )
     fixture.index.add_documents_json.side_effect = MeilisearchApiError("Invalid key", response)
     with pytest.raises(SearchUnavailable):
         fixture.writer.sync()
@@ -507,7 +525,13 @@ def test_sync_preserves_server_pagination_setting(database: Database) -> None:
     """Updating AUDRE fields leaves the operator's result window untouched."""
     fixture = SearchFixture(database)
     fixture.index.get_settings.return_value = {"pagination": {"maxTotalHits": 2500}}
-    fixture.index.update_settings.side_effect = lambda settings: fixture.task()
+
+    def update_settings(settings: dict[str, object]) -> SimpleNamespace:
+        """Issue a task without replacing the stored server settings."""
+        del settings
+        return fixture.task()
+
+    fixture.index.update_settings.side_effect = update_settings
     fixture.writer.sync()
     settings = fixture.index.update_settings.call_args.args[0]
     assert "searchableAttributes" in settings

@@ -92,7 +92,7 @@ class RedditCommentsPage(Contract):
 class RedditFeeds:
     """Navigate only normal source views, checking authentication, target and feed semantics."""
 
-    comments_snapshot = """() => {
+    comments_snapshot: str = """() => {
         const table = document.querySelector('#siteTable');
         const comments = [...(table?.querySelectorAll('.thing.comment') || [])];
         if (comments.length > 2000) throw new Error('Reddit comments listing exceeds parsing budget');
@@ -121,12 +121,12 @@ class RedditFeeds:
         target: RedditTarget,
         deadline: TargetDeadline,
     ) -> None:
-        self.browser = browser
-        self.site = site
-        self.target = target
-        self.deadline = deadline
+        self.browser: CollectionBrowserOperations = browser
+        self.site: FormLoginSite = site
+        self.target: RedditTarget = target
+        self.deadline: TargetDeadline = deadline
         self.view: tuple[Literal["posts", "comments"], str] | None = None
-        self.generation = browser.page_generation
+        self.generation: int = browser.page_generation
 
     def comments_url(
         self, url: str | None = None, *, direction: Literal["after", "before"] = "after"

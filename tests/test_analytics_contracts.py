@@ -21,7 +21,7 @@ from audre.analytics.contracts import (
 from audre.analytics.providers import ProviderAggregation
 from audre.domain.contracts import AttemptId, RunId, StoredRecord
 from audre.presentation.contracts import SchemaContext
-from test_presentation import SampleProvider
+from .test_presentation import SampleProvider
 
 
 @pytest.fixture
@@ -54,9 +54,9 @@ class ReadingTotal:
     """An independent constant-state metric over explicitly observed numeric readings."""
 
     def __init__(self, fail: bool = False) -> None:
-        self.total = 0.0
-        self.eligible = 0
-        self.fail = fail
+        self.total: float = 0.0
+        self.eligible: int = 0
+        self.fail: bool = fail
 
     def add(self, records: Sequence[AnalyticsRecord]) -> None:
         """Exclude absent/null readings and retain observed zero as an eligible value."""
@@ -83,7 +83,7 @@ class ReadingTotal:
 class ReadingProvider(SampleProvider):
     """Declare a standalone metric without implementing a presentation adapter."""
 
-    metrics = [
+    metrics: list[MetricDefinition] = [
         MetricDefinition(
             name="reading_total",
             label="Observed reading total",
@@ -94,10 +94,11 @@ class ReadingProvider(SampleProvider):
     ]
 
     def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
+        self.fail: bool = fail
 
     def accumulator(self, context: AggregationContext) -> MetricAccumulator:
         """Each request owns fresh bounded numeric state."""
+        del context
         return ReadingTotal(self.fail)
 
 

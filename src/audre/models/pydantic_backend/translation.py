@@ -27,7 +27,7 @@ from audre.domain.models import (
 class Translation:
     """Keep framework history transient and return only validated AUDRE contracts."""
 
-    objects = TypeAdapter(JsonObject)
+    objects: TypeAdapter[JsonObject] = TypeAdapter(JsonObject)
 
     @classmethod
     def details(cls, value: object) -> JsonObject:

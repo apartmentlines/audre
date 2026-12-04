@@ -20,9 +20,13 @@ class PresentationRegistry:
     """Injectable composition with no collection-site imports or dynamic loading."""
 
     def __init__(self, analytics: AnalyticsRegistry | None = None) -> None:
-        self.adapters = Registry[PresentationAdapter]("presentation adapter")
-        self.analytics = analytics if analytics is not None else AnalyticsRegistry()
-        self.sites = Registry[SiteDefaults]("presentation site")
+        self.adapters: Registry[PresentationAdapter] = Registry[PresentationAdapter](
+            "presentation adapter"
+        )
+        self.analytics: AnalyticsRegistry = (
+            analytics if analytics is not None else AnalyticsRegistry()
+        )
+        self.sites: Registry[SiteDefaults] = Registry[SiteDefaults]("presentation site")
         self.entity_sites: dict[str, str] = {}
 
     def register_site(self, name: str, adapter: str, analytics: str | None = None) -> None:

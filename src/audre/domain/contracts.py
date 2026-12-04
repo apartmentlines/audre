@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -27,7 +29,7 @@ type JsonObject = dict[str, JsonValue]
 class Contract(BaseModel):
     """Reject unknown fields and validate assignment at every public boundary."""
 
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
 
 
 class Outcome(StrEnum):

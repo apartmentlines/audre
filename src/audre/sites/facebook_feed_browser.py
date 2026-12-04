@@ -26,7 +26,7 @@ from audre.sites.traversal import TargetDeadline
 class FacebookFeedBrowser:
     """Separate normal view navigation, captured source pages and positive end-of-feed evidence."""
 
-    snapshot = """() => {
+    snapshot: str = """() => {
         const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
         const feeds = [...document.querySelectorAll('[role="feed"]')].filter(visible);
         if (feeds.length !== 1) throw new Error('Facebook active group feed is ambiguous or missing');
@@ -38,7 +38,7 @@ class FacebookFeedBrowser:
             .some(e=>e.children.length === 0 && ['No posts yet','No more posts'].includes(e.textContent.trim()));
         return {scripts, terminal};
     }"""
-    content_signature = """() => {
+    content_signature: str = """() => {
         const text = document.querySelector('[role=feed]')?.innerText || '';
         if (text.length > 16777216) throw new Error('Facebook feed text exceeds parsing budget');
         let hash = 2166136261;
@@ -54,19 +54,19 @@ class FacebookFeedBrowser:
         deadline: TargetDeadline,
         check: Callable[[], None] | None = None,
     ) -> None:
-        self.browser = browser
-        self.site = site
-        self.target = target
-        self.requested = target.url
-        self.deadline = deadline
-        self.check = check or deadline.check
-        self.stack = ExitStack()
+        self.browser: CollectionBrowserOperations = browser
+        self.site: FormLoginSite = site
+        self.target: FacebookTarget = target
+        self.requested: str = target.url
+        self.deadline: TargetDeadline = deadline
+        self.check: Callable[[], None] = check or deadline.check
+        self.stack: ExitStack[bool | None] = ExitStack()
         self.responses: ResponseMessages | None = None
         self.data: FacebookFeedData | None = None
         self.mode: FacebookFeedMode | None = None
         self.seen: set[str] = set()
         self.last: FacebookFeedBatch | None = None
-        self.true_end = False
+        self.true_end: bool = False
 
     def __enter__(self) -> Self:
         """Own each initial-page capture until the feed read completes or unwinds."""
@@ -126,13 +126,13 @@ class FacebookFeedBrowser:
             self.responses = self.stack.enter_context(
                 self.browser.capture_responses("https://www.facebook.com/api/graphql/")
             )
-            return self._read_open(mode)
+            return self.read_open(mode)
         except BaseException:
             self.stack.close()
             self.responses = None
             raise
 
-    def _read_open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
+    def read_open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:
         """Recreate all feed parsing state for a verified initial-page retry."""
         if self.responses is None:
             raise AudreError("Facebook feed requires active source response capture")

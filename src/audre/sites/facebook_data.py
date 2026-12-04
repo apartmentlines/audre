@@ -18,7 +18,7 @@ from audre.sites.collection import SourceItem, SourceReference
 class FacebookTarget:
     """Canonicalize group and post locations without copying tracking query parameters."""
 
-    hosts = {"facebook.com", "www.facebook.com", "m.facebook.com"}
+    hosts: set[str] = {"facebook.com", "www.facebook.com", "m.facebook.com"}
 
     def __init__(self, url: str) -> None:
         location = urlsplit(url)
@@ -32,8 +32,8 @@ class FacebookTarget:
             or match is None
         ):
             raise ConfigurationError("Facebook target must be an HTTPS group URL")
-        self.identifier = match.group(1)
-        self.configured_identifier = self.identifier
+        self.identifier: str = match.group(1)
+        self.configured_identifier: str = self.identifier
 
     @property
     def url(self) -> str:
@@ -73,7 +73,7 @@ class FacebookData:
     """Accumulate allowlisted story fields and explicitly related comments for one target."""
 
     def __init__(self, target: FacebookTarget) -> None:
-        self.target = target
+        self.target: FacebookTarget = target
         self.posts: dict[str, JsonObject] = {}
         self.comments: dict[str, JsonObject] = {}
         self.feedback_posts: dict[str, str] = {}

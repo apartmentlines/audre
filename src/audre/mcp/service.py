@@ -31,10 +31,10 @@ class MCPService:
         no_auth: bool = False,
         credentials: Credentials | None = None,
     ) -> None:
-        self.setup = setup
-        self.database = database
-        self.credentials = credentials
-        self.address = ServiceAddress.resolve(setup.settings.mcp, no_auth=no_auth)
+        self.setup: Setup = setup
+        self.database: Database = database
+        self.credentials: Credentials | None = credentials
+        self.address: ServiceAddress = ServiceAddress.resolve(setup.settings.mcp, no_auth=no_auth)
 
     def application(self) -> Starlette:
         """Mount OAuth only for authenticated serving; local mode needs no account state."""

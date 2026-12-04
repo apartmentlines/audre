@@ -35,20 +35,20 @@ class BrowserTraffic:
         pause: Callable[[], AbstractContextManager[None]] = nullcontext,
         emit: Callable[[str, JsonObject], None] | None = None,
     ) -> None:
-        self.circuit = circuit
-        self.hostname = hostname.removeprefix("www.").lower()
-        self.pause = pause
-        self.emit = emit
+        self.circuit: SiteCooldown = circuit
+        self.hostname: str = hostname.removeprefix("www.").lower()
+        self.pause: Callable[[], AbstractContextManager[None]] = pause
+        self.emit: Callable[[str, JsonObject], None] | None = emit
         self.context: BrowserContext | None = None
-        self.pending = False
+        self.pending: bool = False
         self.requests: deque[float] = deque()
         self.active_page: Page | None = None
         self.interrupted_navigation: tuple[Page, str] | None = None
         self.buffers: list[ResponseBuffer] = []
         self.pause_context: AbstractContextManager[None] | None = None
         self.pause_error: AudreError | None = None
-        self.pause_started = 0.0
-        self.routed = False
+        self.pause_started: float = 0.0
+        self.routed: bool = False
 
     def belongs(self, url: str) -> bool:
         """Match the owned site's hosts without treating third-party failures as its quota."""

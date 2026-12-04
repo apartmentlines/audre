@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from pathlib import Path
 import subprocess
 from threading import get_ident
@@ -9,7 +11,7 @@ from typing import Self
 
 from camoufox.sync_api import NewBrowser
 from camoufox.pkgman import launch_path
-from playwright.sync_api import BrowserContext, Playwright, sync_playwright
+from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from audre.browser.pacing import PacingPolicy
 from audre.browser.page import BrowserPage
@@ -22,7 +24,7 @@ class BrowserWorker:
     """One Playwright driver for all disjoint site contexts owned by this thread."""
 
     def __init__(self) -> None:
-        self._active = False
+        self._active: bool = False
         self._thread: int | None = None
         self._driver: Playwright | None = None
         self._sessions: list[BrowserSession] = []
@@ -91,6 +93,9 @@ class BrowserWorker:
 class BrowserSession(BrowserPage):
     """Expose paced synchronous operations, never raw browser handles across workers."""
 
+    _page: Page | None
+    _page_generation: int
+
     def __init__(
         self,
         worker: BrowserWorker,
@@ -101,10 +106,11 @@ class BrowserSession(BrowserPage):
         settings: BrowserSettings | None = None,
     ) -> None:
         super().__init__(worker, pacing)
-        self.directory = directory.resolve()
-        self.headless = headless
-        self.settings = settings or BrowserSettings()
-        self._lease = FileLease(self.directory / ".audre-owner.lock")
+        self.driver_owner: BrowserWorker = worker
+        self.directory: Path = directory.resolve()
+        self.headless: bool = headless
+        self.settings: BrowserSettings = settings or BrowserSettings()
+        self.storage_lease: FileLease = FileLease(self.directory / ".audre-owner.lock")
         self._context: BrowserContext | None = None
 
     def __enter__(self) -> Self:
@@ -113,13 +119,13 @@ class BrowserSession(BrowserPage):
         if self._context is not None:
             raise AudreError("Browser session is already open")
         try:
-            self._lease.acquire()
+            self.storage_lease.acquire()
         except OwnershipUnavailable as exc:
             raise OwnershipUnavailable("browser storage already owned") from exc
         try:
             if self.traffic is not None:
                 self.traffic.acquire()
-            self._launch()
+            self.launch()
         except BaseException:
             self.close()
             raise
@@ -133,12 +139,12 @@ class BrowserSession(BrowserPage):
         """
         self.worker.check_owner()
         if self._context is None:
-            self._lease.acquire()
+            self.storage_lease.acquire()
         try:
             if self._context is not None:
                 self._context.close()
                 self._context, self._page = None, None
-            with self._start_native(url) as process:
+            with self.start_native(url) as process:
                 try:
                     while True:
                         self.pacing.check()
@@ -158,26 +164,26 @@ class BrowserSession(BrowserPage):
             if code != 0:
                 raise AudreError(f"Standalone browser exited with status {code}")
             self.headless = True
-            self._launch()
+            self.launch()
         except BaseException:
             self.close()
             raise
 
-    def _native_command(self, url: str) -> list[str]:
+    def native_command(self, url: str) -> list[str]:
         """Build the direct binary invocation with no generated identity or driver connection."""
         return [str(launch_path()), "--new-instance", "--profile", str(self.directory), url]
 
-    def _start_native(self, url: str) -> subprocess.Popen[bytes]:
+    def start_native(self, url: str) -> subprocess.Popen[bytes]:
         """Start only the owned browser and keep raw browser output out of diagnostics."""
         return subprocess.Popen(
-            self._native_command(url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            self.native_command(url), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
 
-    def _launch(self) -> None:
+    def launch(self) -> None:
         """Match the host OS while leaving canvas selection to Camoufox."""
         identity_os = self.settings.camoufox_os()
         self._context = NewBrowser(
-            self.worker.check(),
+            self.driver_owner.check(),
             persistent_context=True,
             user_data_dir=str(self.directory),
             headless=self.headless,
@@ -196,8 +202,8 @@ class BrowserSession(BrowserPage):
 
     def relaunch(self, *, headless: bool) -> None:
         """Close/reopen the persistent context while retaining exclusive storage ownership."""
-        self._owned_page()
-        if self._response_captures:
+        self.owned_page()
+        if self.response_captures:
             raise AudreError("Browser restart requires released response captures")
         if self.failure_capture is not None:
             self.failure_capture.detach()
@@ -205,8 +211,9 @@ class BrowserSession(BrowserPage):
             self._context.close()
         self._context, self._page = None, None
         self.headless = headless
-        self._launch()
+        self.launch()
 
+    @override
     def restart(self) -> None:
         """Retain profile ownership and traffic policy after every capture has detached."""
         self.worker.check_owner()
@@ -223,7 +230,7 @@ class BrowserSession(BrowserPage):
             if self.failure_capture is not None:
                 self.failure_capture.detach()
             self._context, self._page = None, None
-            self._lease.release()
+            self.storage_lease.release()
             if self.traffic is not None:
                 self.traffic.close()
 

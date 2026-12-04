@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import logging
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -18,6 +20,7 @@ class Severity(StrEnum):
     ERROR = "error"
 
     @classmethod
+    @override
     def _missing_(cls, value: object) -> Severity | None:
         """Accept case-insensitive levels and the documented warn alias."""
         if isinstance(value, str):

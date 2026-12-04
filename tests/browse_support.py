@@ -19,9 +19,9 @@ class BrowseFixture:
     """Publish independent fixture values without bypassing schema or identity checks."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
-        self.now = datetime(2026, 1, 10, tzinfo=UTC)
-        self.entity = Entity.model_validate(
+        self.database: Database = database
+        self.now: datetime = datetime(2026, 1, 10, tzinfo=UTC)
+        self.entity: Entity = Entity.model_validate(
             tomllib.loads(
                 files("audre.config")
                 .joinpath("templates/entities/facebook_groups.toml")
@@ -29,7 +29,7 @@ class BrowseFixture:
             )
         )
         self.entity.name = "discussion"
-        self.entities = {self.entity.name: self.entity}
+        self.entities: dict[str, Entity] = {self.entity.name: self.entity}
 
     def identity(self, identity: str, kind: str = "post", target: str = "one") -> str:
         """Compute a complete target-scoped identity exactly as the collector would."""

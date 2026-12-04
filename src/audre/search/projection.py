@@ -17,8 +17,8 @@ from audre.storage.tables import RecordRow, TargetRow
 class SearchProjection:
     """Keep identity stable and make every searchable change detectable during reconciliation."""
 
-    VERSION = 1
-    SETTINGS = {
+    VERSION: int = 1
+    SETTINGS: dict[str, list[str]] = {
         "searchableAttributes": ["title", "text", "target_name", "target_description"],
         "filterableAttributes": [
             "entity",

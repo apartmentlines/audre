@@ -29,14 +29,17 @@ class FacebookFeedBatch(Contract):
 class FacebookFeedData:
     """Associate streamed edges and deferred pagination with exactly one selected group feed."""
 
-    mode_labels = {"CHRONOLOGICAL": "new posts", "RECENT_ACTIVITY": "recent activity"}
+    mode_labels: dict[str, str] = {
+        "CHRONOLOGICAL": "new posts",
+        "RECENT_ACTIVITY": "recent activity",
+    }
 
     def __init__(self, target: FacebookTarget, mode: FacebookFeedMode) -> None:
-        self.target = target
-        self.mode = mode
-        self.data = FacebookData(target)
-        self.mode_verified = False
-        self.group_verified = False
+        self.target: FacebookTarget = target
+        self.mode: FacebookFeedMode = mode
+        self.data: FacebookData = FacebookData(target)
+        self.mode_verified: bool = False
+        self.group_verified: bool = False
         self.pending: dict[int, JsonObject] | None = None
         self.completed: deque[FacebookFeedBatch] = deque()
         self.last: FacebookFeedBatch | None = None

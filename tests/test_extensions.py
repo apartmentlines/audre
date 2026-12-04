@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from pydantic import BaseModel
+
+from typing import override
+
 from datetime import UTC, datetime, timedelta
 import json
 import zipfile
@@ -40,26 +44,29 @@ from audre.storage.tracking import CollectionTracking
 class CatalogSite(FormLoginSite):
     """Read a small complete catalog using an unrelated schema and a single source feed."""
 
-    name = "catalog"
-    home_url = "https://catalog.example/"
-    login_url = "https://catalog.example/login/"
-    authenticated_selector = "#account"
-    username_selector = "#username"
-    password_selector = "#password"
-    submit_selector = "#submit"
-    collection_settings = RetrievalSettings
-    target = "https://catalog.example/products/"
+    name: str = "catalog"
+    home_url: str = "https://catalog.example/"
+    login_url: str = "https://catalog.example/login/"
+    authenticated_selector: str = "#account"
+    username_selector: str = "#username"
+    password_selector: str = "#password"
+    submit_selector: str = "#submit"
+    collection_settings: type[BaseModel] = RetrievalSettings
+    target: str = "https://catalog.example/products/"
 
+    @override
     def canonical_target(self, target: str) -> str:
         """Reject other locations before browser access."""
         if target != self.target:
             raise ConfigurationError("Catalog target must be the products page")
         return target
 
+    @override
     def validate_entity(self, entity: Entity, identities: IdentityResolution) -> None:
         """Require identities resolvable from the catalog's product key."""
         identities.resolve(entity, {"sku": "example"}, self.target)
 
+    @override
     def collect(
         self, target: str, entity: Entity, settings: JsonObject, context: StepContext
     ) -> TargetCollection:
@@ -168,19 +175,19 @@ targets = "$plan.targets"
             return
         route.fulfill(
             content_type="text/html",
-            body=f'<div id="account">Signed in</div><p id="sku">item-1</p>'
-            f'<p id="price">{price}</p><time id="posted">{posted.isoformat()}</time>'
-            '<p id="complete">End of catalog</p>',
+            body='<div id="account">Signed in</div><p id="sku">item-1</p>'
+            + f'<p id="price">{price}</p><time id="posted">{posted.isoformat()}</time>'
+            + '<p id="complete">End of catalog</p>',
         )
 
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
 
     def routed_launch(browser: BrowserSession) -> None:
         launch(browser)
         paths.append(browser.directory)
-        browser._owned_page().context.route("**/*", respond)
+        browser.owned_page().context.route("**/*", respond)
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
     sites = Sites.builtins()
     originals = {name: sites.resolve(name) for name in sites.names()}
     sites.register("catalog", CatalogSite())

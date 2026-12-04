@@ -16,8 +16,8 @@ class SchemaQueries:
     """Share schema observation between authorized remote and trusted local readers."""
 
     def __init__(self, database: Database, config_dir: Path) -> None:
-        self.database = database
-        self.entities = EntityLoader(config_dir)
+        self.database: Database = database
+        self.entities: EntityLoader = EntityLoader(config_dir)
 
     def query(
         self, entities: list[str], *, allowed: frozenset[str] | None = None

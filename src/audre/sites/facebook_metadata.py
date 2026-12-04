@@ -22,7 +22,7 @@ from audre.sites.traversal import TargetDeadline
 class FacebookMetadata:
     """Validate source card identities before accepting descriptions or exact activity counts."""
 
-    snapshot = """() => {
+    snapshot: str = """() => {
         const scripts = [...document.querySelectorAll('script[type="application/json"]')]
             .map(e => e.textContent)
             .filter(text => text.includes('about_feed_units') || text.includes('group_content_views'));

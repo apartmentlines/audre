@@ -23,12 +23,12 @@ class RunEventView:
     def __init__(
         self, reader: EventReader, output: TextIO, redactor: SecretRedactor, *, debug: bool = False
     ) -> None:
-        self.reader = reader
-        self.output = EventOutput(output, output, debug=debug, redactor=redactor)
+        self.reader: EventReader = reader
+        self.output: EventOutput = EventOutput(output, output, debug=debug, redactor=redactor)
         self.subscription: EventSubscription | None = None
         self.follower: EventFollower | None = None
         self.worker: Thread | None = None
-        self.debug = debug
+        self.debug: bool = debug
 
     def report(self, message: str) -> None:
         """Best-effort viewer diagnostics must never change the execution's outcome."""

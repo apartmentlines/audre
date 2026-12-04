@@ -26,7 +26,7 @@ class TreePosition(Contract):
 class BrowseAncestry:
     """Bound SQL expansion and Python traversal without recursive rendering."""
 
-    BATCH_SIZE = 300
+    BATCH_SIZE: int = 300
 
     @classmethod
     def expand(

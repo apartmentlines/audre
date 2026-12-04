@@ -15,13 +15,13 @@ type BucketSize = Literal["day", "week", "month"]
 class CalendarBuckets:
     """Clip calendar buckets to explicit bounds or the extent of known selected dates."""
 
-    LIMIT = 1000
+    LIMIT: int = 1000
 
     def __init__(
         self, request: AnalyticsRequest, first: datetime | None, last: datetime | None
     ) -> None:
-        self.start = request.since if request.since is not None else first
-        self.end = request.until
+        self.start: datetime | None = request.since if request.since is not None else first
+        self.end: datetime | None = request.until
         if self.end is None and last is not None:
             try:
                 self.end = last + timedelta(microseconds=1)

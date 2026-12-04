@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
 import os
 import socket
 import subprocess
@@ -19,7 +18,7 @@ from audre.diagnostics.transport import (
     TransportSettings,
 )
 from audre.domain.contracts import JsonObject
-from audre.storage.database import Database
+from audre.storage.interfaces import DatabaseSessions
 
 
 class NotificationClient:
@@ -28,10 +27,10 @@ class NotificationClient:
     def __init__(
         self, endpoint: NotificationEndpoint, settings: TransportSettings | None = None
     ) -> None:
-        self.endpoint = endpoint
-        self.settings = settings or TransportSettings()
+        self.endpoint: NotificationEndpoint = endpoint
+        self.settings: TransportSettings = settings or TransportSettings()
         self.children: list[subprocess.Popen[bytes]] = []
-        self.start_lock = Lock()
+        self.start_lock: Lock = Lock()
 
     def connect(self, role: str) -> tuple[NotificationChannel, int]:
         """Register a role before a publisher writes or a subscriber takes its snapshot."""
@@ -107,10 +106,13 @@ class NotificationClient:
 class EventSubscription:
     """Block only after a caller drains its committed snapshot; reconnect means re-read."""
 
+    channel: NotificationChannel
+    counter: int
+
     def __init__(self, client: NotificationClient) -> None:
-        self.client = client
+        self.client: NotificationClient = client
         self.channel, self.counter = client.connect("subscriber")
-        self.closed = False
+        self.closed: bool = False
 
     def wait(self) -> str:
         """Wait atomically relative to the observed counter or signal reconnection."""
@@ -135,16 +137,16 @@ class EventSubscription:
         self.channel.close()
 
 
-class PublisherTransaction(AbstractContextManager[None]):
+class PublisherTransaction:
     """Bracket a database transaction with acknowledged registration and a durable OS lease."""
 
     def __init__(self, owner: EventNotifications) -> None:
-        self.owner = owner
-        self.client = owner.client
+        self.owner: EventNotifications = owner
+        self.client: NotificationClient = owner.client
         self.lease: PendingWrite | None = None
         self.channel: NotificationChannel | None = None
-        self.stopped = Signal()
-        self.lock = Lock()
+        self.stopped: Signal = Signal()
+        self.lock: Lock = Lock()
         self.worker: Thread | None = None
 
     def __enter__(self) -> None:
@@ -234,10 +236,14 @@ class PublisherTransaction(AbstractContextManager[None]):
 class EventNotifications:
     """Keep a service alive while a database publisher is in use, without eager startup."""
 
-    def __init__(self, database: Database, settings: TransportSettings | None = None) -> None:
-        self.client = NotificationClient(NotificationEndpoint.for_database(database), settings)
+    def __init__(
+        self, database: DatabaseSessions, settings: TransportSettings | None = None
+    ) -> None:
+        self.client: NotificationClient = NotificationClient(
+            NotificationEndpoint.for_database(database), settings
+        )
         self.control: NotificationChannel | None = None
-        self.control_lock = Lock()
+        self.control_lock: Lock = Lock()
 
     def keep_alive(self) -> None:
         """Lazily establish a control connection without starting a transaction."""

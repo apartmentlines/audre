@@ -20,11 +20,11 @@ class CollectionProgress:
         *,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        self.emit = emit
-        self.scope = scope
-        self.clock = clock
+        self.emit: Callable[[Event], None] = emit
+        self.scope: CollectionScope = scope
+        self.clock: Callable[[], float] = clock
         self.pass_name: str | None = None
-        self.last_time = clock()
+        self.last_time: float = clock()
         self.last_counts: JsonObject = {}
         self.reported_counts: JsonObject = {}
 

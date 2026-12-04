@@ -18,7 +18,7 @@ from audre.domain.errors import AudreError
 from audre.domain.event_queries import StatusQuery
 from audre.storage.locks import Ownership
 from audre.storage.tables import ArtifactRow, EventRow, PublicationRow, RecordRow, RunRow
-from test_runner import RunnerFixture
+from .test_runner import RunnerFixture
 
 
 @pytest.fixture

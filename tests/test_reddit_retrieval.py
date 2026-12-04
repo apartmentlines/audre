@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,24 +28,24 @@ from audre.sites.reddit import Reddit
 from audre.sites.reddit_retrieval import RedditRetrieval
 from audre.sites.retrieval import TargetReadContext
 from audre.sites.traversal import CollectionAttempt
-from test_rate_limits import FakeTime
-from metadata_support import MetadataFixture
+from .test_rate_limits import FakeTime
+from .metadata_support import MetadataFixture
 
 
 class RedditRetrievalFixture:
     """Serve a moving comments feed, old discussion roots, and precise nested source times."""
 
-    target = "https://www.reddit.com/r/fixture/"
-    now = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    target: str = "https://www.reddit.com/r/fixture/"
+    now: datetime = datetime(2026, 11, 28, 12, tzinfo=UTC)
 
     def __init__(self) -> None:
-        self.mode = "success"
+        self.mode: str = "success"
         self.visited: list[str] = []
-        self.comments_visits = 0
+        self.comments_visits: int = 0
         self.records: dict[str, CollectedRecord] = {}
         self.events: list[Event] = []
         self.comment_page: Page | None = None
-        self.removed_pending = False
+        self.removed_pending: bool = False
         self.bodyless: set[str] = set()
 
     def lookup(
@@ -63,8 +65,8 @@ class RedditRetrievalFixture:
         """Build an observed post with a source timestamp and complete text."""
         return (
             f'<shreddit-post id="t3_{identifier}" subreddit-prefixed-name="r/fixture" '
-            f'permalink="/r/fixture/comments/{identifier}/title/" post-title="Title {identifier}" '
-            f'created-timestamp="{created}"><div slot="text-body">Post body</div></shreddit-post>'
+            + f'permalink="/r/fixture/comments/{identifier}/title/" post-title="Title {identifier}" '
+            + f'created-timestamp="{created}"><div slot="text-body">Post body</div></shreddit-post>'
         )
 
     def feed_comment(self, identifier: str, root: str, parent: str | None, created: str) -> str:
@@ -73,9 +75,9 @@ class RedditRetrievalFixture:
         body = "" if identifier in self.bodyless else f'<div class="md">Comment {identifier}</div>'
         return (
             f'<div class="thing comment" data-fullname="t1_{identifier}" data-subreddit="fixture" '
-            f'{parent_attribute} data-permalink="/r/fixture/comments/{root}/title/{identifier}/">'
-            f'<div class="entry"><p class="tagline"><time datetime="{created}">Time</time></p>'
-            f"{body}</div></div>"
+            + f'{parent_attribute} data-permalink="/r/fixture/comments/{root}/title/{identifier}/">'
+            + f'<div class="entry"><p class="tagline"><time datetime="{created}">Time</time></p>'
+            + f"{body}</div></div>"
         )
 
     @staticmethod
@@ -84,8 +86,8 @@ class RedditRetrievalFixture:
         depth = 0 if parent.startswith("t3_") else 1
         return (
             f'<shreddit-comment thingid="t1_{identifier}" postid="t3_{root}" depth="{depth}" '
-            f'parentid="{parent}" permalink="/r/fixture/comments/{root}/title/{identifier}/" created="{created}">'
-            f'<div slot="comment">Comment {identifier}</div></shreddit-comment>'
+            + f'parentid="{parent}" permalink="/r/fixture/comments/{root}/title/{identifier}/" created="{created}">'
+            + f'<div slot="comment">Comment {identifier}</div></shreddit-comment>'
         )
 
     def route(self, route: Route) -> None:
@@ -99,29 +101,7 @@ class RedditRetrievalFixture:
         if MetadataFixture.reddit_route(route):
             return
         if location.path.endswith("/new/"):
-            body = (
-                auth
-                + '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/new/?name=fixture">'
-            )
-            if self.mode == "empty":
-                body += '<p class="noresults">No posts</p>'
-            elif self.mode == "scroll":
-                body += self.post("new", "2026-11-27T09:00:00Z")
-                body += '<faceplate-partial src="/svc/shreddit/community-more-posts/new/?after=first"></faceplate-partial>'
-            else:
-                body += self.post("new", "2026-11-27T09:00:00Z") + self.post(
-                    "boundary", "2026-11-20T12:00:00Z"
-                )
-            body += "</shreddit-feed>"
-            if self.mode == "scroll":
-                boundary = self.post("boundary", "2026-11-20T12:00:00Z")
-                body += '<div id="spacer" style="height:4800px"></div><script>'
-                body += (
-                    'addEventListener("scroll",()=>{if(document.getElementById("spacer") && '
-                    "scrollY + innerHeight >= document.documentElement.scrollHeight - 50){"
-                    f'document.querySelector("shreddit-feed").innerHTML={boundary!r};'
-                    'document.getElementById("spacer").remove();}});</script>'
-                )
+            body = auth + self.posts_feed()
         elif location.path.endswith("/comments/"):
             self.comments_visits += 1
             self.comment_page = route.request.frame.page
@@ -144,8 +124,8 @@ class RedditRetrievalFixture:
             if location.query and self.mode == "terminal":
                 body += (
                     '<div class="nav-buttons"><span class="nextprev">view more: '
-                    '<span class="prev-button"><a href="/r/fixture/comments/?count=27&amp;before=t1_c" '
-                    'rel="nofollow prev">‹ prev</a></span></span></div>'
+                    + '<span class="prev-button"><a href="/r/fixture/comments/?count=27&amp;before=t1_c" '
+                    + 'rel="nofollow prev">‹ prev</a></span></span></div>'
                 )
             body += "</div>"
             if not location.query and self.mode != "empty":
@@ -193,6 +173,30 @@ class RedditRetrievalFixture:
             ),
         )
 
+    def posts_feed(self) -> str:
+        """Build an empty, cutoff-bounded, or scroll-driven synthetic posts feed."""
+        body = '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/new/?name=fixture">'
+        if self.mode == "empty":
+            body += '<p class="noresults">No posts</p>'
+        elif self.mode == "scroll":
+            body += self.post("new", "2026-11-27T09:00:00Z")
+            body += '<faceplate-partial src="/svc/shreddit/community-more-posts/new/?after=first"></faceplate-partial>'
+        else:
+            body += self.post("new", "2026-11-27T09:00:00Z") + self.post(
+                "boundary", "2026-11-20T12:00:00Z"
+            )
+        body += "</shreddit-feed>"
+        if self.mode == "scroll":
+            boundary = self.post("boundary", "2026-11-20T12:00:00Z")
+            body += '<div id="spacer" style="height:4800px"></div><script>'
+            body += (
+                'addEventListener("scroll",()=>{if(document.getElementById("spacer") && '
+                + "scrollY + innerHeight >= document.documentElement.scrollHeight - 50){"
+                + f'document.querySelector("shreddit-feed").innerHTML={boundary!r};'
+                + 'document.getElementById("spacer").remove();}});</script>'
+            )
+        return body
+
     def collector(self, browser: BrowserSession) -> RedditRetrieval:
         """Use actual entity identity/schema rules with a read-only history capability."""
         entity = EntityLoader(PathResolver().resolve().paths.config_dir).load("reddit_subreddits")
@@ -214,8 +218,9 @@ class RedditPostBodyFixture(RedditRetrievalFixture):
 
     def __init__(self) -> None:
         super().__init__()
-        self.omit_body = False
+        self.omit_body: bool = False
 
+    @override
     def route(self, route: Route) -> None:
         """Require a fresh discussion read to distinguish omitted text from an actual edit."""
         location = urlsplit(route.request.url)
@@ -245,7 +250,8 @@ class RedditPostBodyFixture(RedditRetrievalFixture):
             content_type="text/html",
             body=(
                 "<style>shreddit-feed,shreddit-post,shreddit-comment-tree{display:block}</style>"
-                '<shreddit-app user-logged-in="true">Account</shreddit-app>' + body
+                + '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+                + body
             ),
         )
 
@@ -253,12 +259,14 @@ class RedditPostBodyFixture(RedditRetrievalFixture):
 class RedditPermalinkFixture(RedditRetrievalFixture):
     """Expose a feed item only at its permalink and an ancestor at a separate source parent link."""
 
+    @override
     def feed_comment(self, identifier: str, root: str, parent: str | None, created: str) -> str:
         """Require independent parent proof for the source item absent from the main thread."""
         return super().feed_comment(
             identifier, root, None if identifier == "b" else parent, created
         )
 
+    @override
     def route(self, route: Route) -> None:
         """Keep all reads synthetic while making each context navigation materially necessary."""
         location = urlsplit(route.request.url)
@@ -269,8 +277,8 @@ class RedditPermalinkFixture(RedditRetrievalFixture):
         if "/comment/b/" in location.path:
             body = (
                 '<shreddit-comment thingid="t1_b" postid="t3_old" depth="2" parentid="t1_hidden" '
-                'parent-permalink="/r/fixture/comments/old/comment/hidden/" '
-                'permalink="/r/fixture/comments/old/comment/b/" created="2026-11-28T11:00:00Z">'
+                + 'parent-permalink="/r/fixture/comments/old/comment/hidden/" '
+                + 'permalink="/r/fixture/comments/old/comment/b/" created="2026-11-28T11:00:00Z">'
                 + (
                     "<p>Comment removed by Reddit</p>"
                     if self.mode == "removed-context"
@@ -297,13 +305,13 @@ class RedditPermalinkFixture(RedditRetrievalFixture):
             f'<shreddit-comment-tree thingid="t1_{focus}" permalink="/r/fixture/comments/old/title/">'
             if focused and body
             else '<shreddit-comments-sort-dropdown path="/svc/comments?sort=new"></shreddit-comments-sort-dropdown>'
-            '<shreddit-comment-tree post-id="t3_old">'
+            + '<shreddit-comment-tree post-id="t3_old">'
         )
         route.fulfill(
             content_type="text/html",
             body=(
                 "<style>shreddit-post,shreddit-comment-tree,shreddit-comment{display:block}</style>"
-                '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+                + '<shreddit-app user-logged-in="true">Account</shreddit-app>'
                 + self.post("old", "2026-11-01T12:00:00Z")
                 + tree
                 + body
@@ -323,7 +331,7 @@ def test_reddit_focused_feed_context_recovers_parent_or_warns_and_discards(
     fixture.mode = mode
     with BrowserWorker() as worker:
         with worker.session(tmp_path / mode, PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
     records = {record.payload["id"]: record for record in result.records}
     assert "t1_a" in records and "t1_c" in records and "t1_d" in records
@@ -359,7 +367,7 @@ def test_reddit_repeat_resolves_omitted_post_body_without_erasing_or_freezing_co
     fixture = RedditPostBodyFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-post-body", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             first = fixture.collector(browser).collect()
             fixture.records = {record.source_identity: record for record in first.records}
             original = next(record for record in first.records if record.payload["id"] == "t3_new")
@@ -404,7 +412,7 @@ def test_coupled_reddit_rate_limits_preserve_completed_threads_and_unread_cursor
         traffic = BrowserTraffic(circuit, "reddit.com")
         browser.traffic = traffic
         with browser:
-            browser._owned_page().context.route("**/*", route)
+            browser.owned_page().context.route("**/*", route)
             collector = fixture.collector(browser)
             collector.deadline.clock = clock.clock
             collector.deadline.started = clock.now
@@ -436,7 +444,7 @@ def test_shared_recovery_restarts_reddit_without_replaying_completed_threads(
     """Rebind closed feed pages and restore the saved listing cursor after a discussion restart."""
     Initializer().initialize()
     fixture = RedditRetrievalFixture()
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
     failures = 0
 
     def route(request: Route) -> None:
@@ -456,9 +464,9 @@ def test_shared_recovery_restarts_reddit_without_replaying_completed_threads(
     def routed_launch(session: BrowserSession) -> None:
         launch(session)
         fixture.comment_page = None
-        session._owned_page().context.route("**/*", route)
+        session.owned_page().context.route("**/*", route)
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-shared-recovery", PacingPolicy("fast")) as browser:
             collector = fixture.collector(browser)
@@ -476,7 +484,7 @@ def test_shared_recovery_restarts_reddit_without_replaying_completed_threads(
                 collector.deadline.read_retries + collector.deadline.browser_restarts
                 == failed_reads
             )
-            assert len(browser._owned_page().context.pages) == 1
+            assert len(browser.owned_page().context.pages) == 1
 
 
 @pytest.mark.browser
@@ -492,7 +500,7 @@ def test_bodyless_reddit_feed_items_require_readable_content_or_explicit_exclusi
     fixture.bodyless = {"b"}
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-bodyless", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             collector = fixture.collector(browser)
             if mode == "unexplained":
                 with pytest.raises(AudreError, match="unresolved ancestry or unreadable"):
@@ -527,7 +535,7 @@ def test_reddit_feed_permalink_resolves_missing_context_without_repeating_whole_
     fixture.mode = mode
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-context", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
             records = {record.payload["id"]: record for record in result.records}
             assert records["t1_b"].payload["content"] == "Comment b"
@@ -554,10 +562,10 @@ def test_coupled_reddit_collects_old_roots_once_and_reuses_committed_parents(
     fixture = RedditRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             collector = fixture.collector(browser)
             result = collector.collect()
-            assert len(browser._owned_page().context.pages) == 1
+            assert len(browser.owned_page().context.pages) == 1
             records = {record.payload["id"]: record for record in result.records}
             assert set(records) == {
                 "t3_new",
@@ -605,7 +613,7 @@ def test_coupled_reddit_nonempty_terminal_page_collects_remaining_comments(tmp_p
     fixture.now = datetime(2026, 11, 28, 11, 30, tzinfo=UTC)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             result = fixture.collector(browser).collect()
             posts, comments = result.completion.passes
             assert isinstance(posts, FeedCompletion) and isinstance(comments, FeedCompletion)
@@ -637,7 +645,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
     fixture = RedditRetrievalFixture()
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             fixture.mode = "empty"
             result = fixture.collector(browser).collect()
             assert result.records == [] and len(result.completion.passes) == 2
@@ -651,7 +659,7 @@ def test_coupled_reddit_empty_success_and_second_pass_failures(tmp_path: Path) -
                 fixture.events.clear()
                 with pytest.raises(AudreError, match=message):
                     fixture.collector(browser).collect()
-                assert len(browser._owned_page().context.pages) == 1
+                assert len(browser.owned_page().context.pages) == 1
                 staged = [
                     event.details["pass"]
                     for event in fixture.events

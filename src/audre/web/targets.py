@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from flask import g, render_template, request, url_for
 from pydantic import ValidationError
 
@@ -13,17 +11,17 @@ from audre.presentation.links import PublicLink
 from audre.storage.target_queries import TargetQueries
 from audre.web.charts import Charts
 from audre.web.parameters import WebParameters
-
-if TYPE_CHECKING:
-    from audre.web.app import WebApplication
+from audre.web.services import WebServices
 
 
 class TargetRoutes:
     """Keep target navigation entity-scoped and independent of record date filters."""
 
-    def __init__(self, application: WebApplication) -> None:
-        self.application = application
-        self.queries = TargetQueries(application.browse.database, application.entities)
+    def __init__(self, application: WebServices) -> None:
+        self.application: WebServices = application
+        self.queries: TargetQueries = TargetQueries(
+            application.browse.database, application.entities
+        )
         application.app.add_url_rule("/entities/<entity>/targets", "targets", self.listing)
         application.app.add_url_rule("/entities/<entity>/target", "target_detail", self.detail)
 

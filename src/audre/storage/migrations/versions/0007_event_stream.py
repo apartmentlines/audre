@@ -68,11 +68,11 @@ class EventStreamMigration:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql(
                 "CREATE TRIGGER events_committed_position AFTER INSERT ON events "
-                "BEGIN "
-                "SELECT CASE WHEN NEW.id <= (SELECT high_water FROM event_stream WHERE id=1) "
-                "THEN RAISE(ABORT, 'event position cannot be reused') END; "
-                "UPDATE event_stream SET high_water=NEW.id WHERE id=1; "
-                "END"
+                + "BEGIN "
+                + "SELECT CASE WHEN NEW.id <= (SELECT high_water FROM event_stream WHERE id=1) "
+                + "THEN RAISE(ABORT, 'event position cannot be reused') END; "
+                + "UPDATE event_stream SET high_water=NEW.id WHERE id=1; "
+                + "END"
             )
 
     @staticmethod

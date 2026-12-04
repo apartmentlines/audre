@@ -11,8 +11,8 @@ class DiscussionProvider:
     """Supply independent classification for a registered starter schema version."""
 
     def __init__(self, name: str, version: str | tuple[str, ...]) -> None:
-        self.name = name
-        self.versions = (version,) if isinstance(version, str) else version
+        self.name: str = name
+        self.versions: tuple[str, ...] = (version,) if isinstance(version, str) else version
 
     def supports(self, schema: SchemaContext) -> bool:
         """Validate the stored schema instead of interpreting the current entity schema."""
@@ -23,5 +23,6 @@ class DiscussionProvider:
 
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Count replies as their observed kind; callers combine them with comments."""
+        del schema
         kind = record.payload.get("kind")
         return kind if kind in ("post", "comment", "reply") else "record"

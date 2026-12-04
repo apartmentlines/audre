@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import argparse
-from collections.abc import Iterator
+
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import logging
@@ -62,7 +64,7 @@ class EventWorker:
         assert observer is not None
 
         @contextmanager
-        def crash_after_commit() -> Iterator[None]:
+        def crash_after_commit() -> Generator[None]:
             registration = observer()
             registration.__enter__()
             try:

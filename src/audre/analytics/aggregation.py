@@ -32,12 +32,12 @@ class SourceAggregation:
     lookups operate on a batch of comment IDs, not one query per comment.
     """
 
-    BATCH_SIZE = 300
+    BATCH_SIZE: int = 300
 
     def __init__(self, registry: PresentationRegistry, entities: Mapping[str, Entity]) -> None:
-        self.registry = registry
-        self.entities = entities
-        self.classifier = ClassificationService(registry)
+        self.registry: PresentationRegistry = registry
+        self.entities: Mapping[str, Entity] = entities
+        self.classifier: ClassificationService = ClassificationService(registry)
 
     def apply(self, session: Session, result: AnalyticsDashboard) -> None:
         """Expose complete derived measures or one scoped unavailable notice on failure."""
@@ -121,15 +121,15 @@ class DiscussionAccumulator:
     """Own query-local numeric counts and classify date-selected activity independently of cohorts."""
 
     def __init__(self, result: AnalyticsDashboard) -> None:
-        self.result = result
+        self.result: AnalyticsDashboard = result
         self.counts: Counter[str] = Counter()
         self.all_posts: set[int] = set()
         self.selected_posts: set[int] = set()
         self.comments_by_root: Counter[int | None] = Counter()
         self.selected_comments_by_root: Counter[int | None] = Counter()
-        self.starts = [bucket.start for bucket in result.series]
-        self.failed = False
-        self.relationship_failure = False
+        self.starts: list[datetime] = [bucket.start for bucket in result.series]
+        self.failed: bool = False
+        self.relationship_failure: bool = False
         for bucket in result.series:
             bucket.posts = bucket.comments = bucket.unclassified = 0
 

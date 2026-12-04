@@ -53,8 +53,8 @@ class ConfigurationLoader:
     """Resolve profile, plan and entity names under one chosen configuration root."""
 
     def __init__(self, config_dir: Path) -> None:
-        self.config_dir = config_dir.resolve()
-        self.toml = TomlLoader()
+        self.config_dir: Path = config_dir.resolve()
+        self.toml: TomlLoader = TomlLoader()
 
     def path(self, category: Literal["profiles", "plans", "entities"], name: str) -> Path:
         """Resolve an identifier and reject traversal, including escaping symlinks."""

@@ -52,23 +52,33 @@ class ObservationTools:
         no_auth: bool,
         credentials: Credentials | None = None,
     ) -> None:
-        self.search_service = SearchService(setup, database, credentials)
+        self.search_service: SearchService = SearchService(setup, database, credentials)
         self.search_service.backend.available()
-        self.authorized = (
+        self.authorized: AuthorizedObservation | None = (
             None
             if no_auth
             else AuthorizedObservation(
                 UserService(database, setup.paths.config_dir), setup.paths.state_dir
             )
         )
-        self.local_records = RecordQueries(database)
-        self.local_diagnostics = DiagnosticQueries(database, setup.paths.state_dir)
-        self.local_status = StatusObservations(database, setup.paths.state_dir)
-        self.local_evidence = EvidenceObservations(database, setup.paths.state_dir)
-        self.local_schemas = SchemaQueries(database, setup.paths.config_dir)
-        self.local_targets = TargetObservations(database, setup.paths.config_dir)
-        self.local_collections = CollectionObservations(database, setup.paths.config_dir)
-        self.local_analytics = AnalyticsObservations(database, setup.paths.config_dir)
+        self.local_records: RecordQueries = RecordQueries(database)
+        self.local_diagnostics: DiagnosticQueries = DiagnosticQueries(
+            database, setup.paths.state_dir
+        )
+        self.local_status: StatusObservations = StatusObservations(database, setup.paths.state_dir)
+        self.local_evidence: EvidenceObservations = EvidenceObservations(
+            database, setup.paths.state_dir
+        )
+        self.local_schemas: SchemaQueries = SchemaQueries(database, setup.paths.config_dir)
+        self.local_targets: TargetObservations = TargetObservations(
+            database, setup.paths.config_dir
+        )
+        self.local_collections: CollectionObservations = CollectionObservations(
+            database, setup.paths.config_dir
+        )
+        self.local_analytics: AnalyticsObservations = AnalyticsObservations(
+            database, setup.paths.config_dir
+        )
 
     @staticmethod
     def principal() -> Principal:

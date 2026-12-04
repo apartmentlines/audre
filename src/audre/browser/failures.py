@@ -55,9 +55,9 @@ class PendingRequest:
 class BrowserFailureCapture:
     """Keep passive per-navigation evidence and persist it before failed operations unwind."""
 
-    resource_types = frozenset({"document", "script", "stylesheet", "xhr", "fetch"})
-    urls = re.compile(r"""(?:https?://|/)[^\s<>"']+""")
-    input_limit = 16_384
+    resource_types: frozenset[str] = frozenset({"document", "script", "stylesheet", "xhr", "fetch"})
+    urls: re.Pattern[str] = re.compile(r"""(?:https?://|/)[^\s<>"']+""")
+    input_limit: int = 16_384
 
     def __init__(
         self,
@@ -69,23 +69,23 @@ class BrowserFailureCapture:
     ) -> None:
         if limit < 1:
             raise ValueError("Browser failure capture limit must be positive")
-        self.redactor = redactor
-        self.site = site
-        self.limit = limit
-        self.clock = clock
+        self.redactor: SecretRedactor = redactor
+        self.site: str = site
+        self.limit: int = limit
+        self.clock: Callable[[], float] = clock
         self.page: Page | None = None
         self.listeners: list[tuple[CaptureEvent, Callable[..., None]]] = []
         self.pending: dict[Request, PendingRequest] = {}
         self.errors: deque[JsonObject] = deque(maxlen=limit)
-        self.endpoint = ""
-        self.started = clock()
-        self.request_count = 0
-        self.dropped_requests = 0
-        self.dropped_errors = 0
-        self.capture_errors = 0
-        self.dom_ready = False
-        self.loaded = False
-        self.committed = False
+        self.endpoint: str = ""
+        self.started: float = clock()
+        self.request_count: int = 0
+        self.dropped_requests: int = 0
+        self.dropped_errors: int = 0
+        self.capture_errors: int = 0
+        self.dom_ready: bool = False
+        self.loaded: bool = False
+        self.committed: bool = False
 
     def fork(self) -> BrowserFailureCapture:
         """Give a child page independent evidence with the same redaction and bounds."""
@@ -234,11 +234,13 @@ class BrowserFailureCapture:
 
     def dom_content_loaded(self, page: Page) -> None:
         """Record document readiness independently from completion of its resources."""
+        del page
         if self.committed:
             self.dom_ready = True
 
     def load(self, page: Page) -> None:
         """Record the load event without treating it as application readiness."""
+        del page
         if self.committed:
             self.loaded = True
 

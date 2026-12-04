@@ -37,15 +37,16 @@ class AccountFixture:
 
     def __init__(self, database: Database, tmp_path: Path) -> None:
         result = Initializer().initialize()
-        self.database = database
-        self.service = UserService(database, Path(result.paths["config"]))
-        self.observation = AuthorizedObservation(self.service, tmp_path)
+        self.database: Database = database
+        self.service: UserService = UserService(database, Path(result.paths["config"]))
+        self.observation: AuthorizedObservation = AuthorizedObservation(self.service, tmp_path)
         self.service.add("alice", PASSWORD)
         self.service.add("bob", PASSWORD)
         alice = self.service.authenticate("alice", PASSWORD)
         bob = self.service.authenticate("bob", PASSWORD)
         assert alice is not None and bob is not None
-        self.alice, self.bob = alice, bob
+        self.alice: Principal = alice
+        self.bob: Principal = bob
 
     def publish(self, entity_name: str, *, unavailable_parent: bool = False) -> int:
         """Publish a root and child using the complete generated entity contract."""

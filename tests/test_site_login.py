@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import io
 import json
 import subprocess
@@ -42,9 +44,9 @@ class MarkerBrowser:
     """Model positive, rejected and challenge pages without claiming live-site evidence."""
 
     def __init__(self, url: str, positive: bool = False) -> None:
-        self.url = url
-        self.positive = positive
-        self.submissions = 0
+        self.url: str = url
+        self.positive: bool = positive
+        self.submissions: int = 0
 
     def navigate(self, url: str) -> None:
         """Retain the requested fixture page."""
@@ -52,28 +54,34 @@ class MarkerBrowser:
 
     def visible(self, selector: str) -> bool:
         """Provide an explicit fixture authentication marker."""
+        del selector
         return self.positive
 
     def wait_visible(self, selector: str, timeout_ms: float = 15_000) -> None:
         """Fail missing positive markers exactly as the browser facade does."""
+        del selector, timeout_ms
         if not self.positive:
             raise BrowserTimeout("Fixture marker absent")
 
     def click(self, selector: str) -> None:
         """Count form submissions independently from navigation."""
+        del selector
         self.submissions += 1
 
     def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
+        del paced, selector, value
         """Discard private fixture values immediately."""
 
     def text(self, selector: str) -> str:
         """Supply no private page content to diagnostics."""
+        del selector
         return ""
 
 
 class TerminalInput(io.StringIO):
     """Provide terminal detection for the interactive login command."""
 
+    @override
     def isatty(self) -> bool:
         """Allow the interactive command to run against native headless fixtures."""
         return True
@@ -82,9 +90,10 @@ class TerminalInput(io.StringIO):
 class RedirectingMarkerBrowser(MarkerBrowser):
     """Model an origin change while the positive-marker wait is in flight."""
 
+    @override
     def wait_visible(self, selector: str, timeout_ms: float = 15_000) -> None:
         """A foreign account marker must not authenticate the original site."""
-        self.url = "https://unrelated.example/"
+        self.url: str = "https://unrelated.example/"
 
 
 class SiteFixture(BaseHTTPRequestHandler):
@@ -103,9 +112,9 @@ class SiteFixture(BaseHTTPRequestHandler):
         if authenticated:
             content = (
                 '<button aria-label="Account" role="button" hidden>Stale account control</button>'
-                '<div role="banner"><nav role="navigation"><div role="button">'
-                '<svg aria-label="Your profile" width="32" height="32"></svg>'
-                "</div></nav></div>"
+                + '<div role="banner"><nav role="navigation"><div role="button">'
+                + '<svg aria-label="Your profile" width="32" height="32"></svg>'
+                + "</div></nav></div>"
                 if site == "facebook"
                 else '<shreddit-app user-logged-in="true">Account</shreddit-app>'
             )
@@ -115,11 +124,12 @@ class SiteFixture(BaseHTTPRequestHandler):
             )
             content = (
                 '<svg aria-label="Your profile" width="32" height="32"></svg>'
-                f'<input name="{username}"><input name="{password}" type="password">'
-                f'<button name="login" type="submit" onclick="location.href=\'/{site}/accept\'">Log in</button>'
+                + f'<input name="{username}"><input name="{password}" type="password">'
+                + f'<button name="login" type="submit" onclick="location.href=\'/{site}/accept\'">Log in</button>'
             )
         self.wfile.write(f"<html><body>{content}</body></html>".encode())
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Do not log fixture request contents."""
 
@@ -156,6 +166,7 @@ def test_site_login_positive_negative_and_challenge(site: FormLoginSite) -> None
 
 def test_login_command_rejects_unattended_and_shares_shell_parser(tmp_path: Path) -> None:
     """Both command presentations reject unattended human login before browser creation."""
+    del tmp_path
     Initializer().initialize()
     output = io.StringIO()
     shell = AudreShell(InvocationOptions(machine=True), stdin=io.StringIO(), stdout=output)
@@ -190,6 +201,7 @@ def test_login_command_rejects_unattended_and_shares_shell_parser(tmp_path: Path
 
 def test_login_validates_before_browser_and_does_not_load_plans(tmp_path: Path) -> None:
     """Unknown profile/site fails early; selected plans and empty targets do not gate login."""
+    del tmp_path
     Initializer().initialize()
     setup = PathResolver().resolve()
     database = Database(setup.paths.database_url(setup.settings))
@@ -206,7 +218,7 @@ def test_login_validates_before_browser_and_does_not_load_plans(tmp_path: Path) 
 @pytest.fixture
 def native_headless(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     """Run the actual native binary with screenshot exit, holding the profile lease throughout."""
-    native_command = BrowserSession._native_command
+    native_command = BrowserSession.native_command
     opened: list[str] = []
 
     def headless_command(browser: BrowserSession, url: str) -> list[str]:
@@ -222,7 +234,7 @@ def native_headless(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str
             url,
         ]
 
-    monkeypatch.setattr(BrowserSession, "_native_command", headless_command)
+    monkeypatch.setattr(BrowserSession, "native_command", headless_command)
     return opened
 
 
@@ -320,11 +332,12 @@ def test_native_failure_releases_storage_and_never_verifies(
     setup = PathResolver().resolve()
 
     def failed_start(browser: BrowserSession, url: str) -> subprocess.Popen[bytes]:
+        del browser, url
         if cancelled:
             raise KeyboardInterrupt
         return subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
 
-    monkeypatch.setattr(BrowserSession, "_start_native", failed_start)
+    monkeypatch.setattr(BrowserSession, "start_native", failed_start)
     database = Database(setup.paths.database_url(setup.settings))
     try:
         service = LoginService(setup, EventWriter(database, SecretRedactor()))

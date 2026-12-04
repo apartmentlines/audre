@@ -26,7 +26,7 @@ class CompleteRedditFixture:
     """Serve explicit source ancestry, asynchronous loading and scoped continuation pages."""
 
     def __init__(self) -> None:
-        self.mode = "success"
+        self.mode: str = "success"
         self.visited: list[str] = []
 
     @staticmethod
@@ -35,8 +35,8 @@ class CompleteRedditFixture:
         parent_attribute = f' parentid="{parent}"' if parent else ""
         return (
             f'<shreddit-comment thingid="t1_{identifier}" postid="t3_abc" depth="{depth}"{parent_attribute} '
-            f'permalink="/r/fixture/comments/abc/title/{identifier}/" created="2026-11-27T12:00:00Z">'
-            f'<div slot="comment">Comment {identifier}</div>{children}</shreddit-comment>'
+            + f'permalink="/r/fixture/comments/abc/title/{identifier}/" created="2026-11-27T12:00:00Z">'
+            + f'<div slot="comment">Comment {identifier}</div>{children}</shreddit-comment>'
         )
 
     def route(self, route: Route) -> None:
@@ -56,10 +56,10 @@ class CompleteRedditFixture:
         mode = "best" if self.mode == "ranked" else "new"
         post = (
             '<shreddit-app user-logged-in="true">Account</shreddit-app>'
-            '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
-            'permalink="/r/fixture/comments/abc/title/" post-title="Title" '
-            'created-timestamp="2026-11-26T12:00:00Z">'
-            f'<div slot="text-body" id="post-body">{"Complete post text" if continuation else "Short"}</div>'
+            + '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+            + 'permalink="/r/fixture/comments/abc/title/" post-title="Title" '
+            + 'created-timestamp="2026-11-26T12:00:00Z">'
+            + f'<div slot="text-body" id="post-body">{"Complete post text" if continuation else "Short"}</div>'
         )
         if not continuation:
             post += "<button onclick=\"document.getElementById('post-body').textContent='Complete post text';this.remove()\">Read more</button>"
@@ -78,9 +78,9 @@ class CompleteRedditFixture:
                 )
             content += (
                 '<shreddit-comment thingid="t1_collapsed" postid="t3_abc" depth="0" collapsed '
-                'permalink="/r/fixture/comments/abc/title/collapsed/">'
-                '<details role="article"><summary>Collapsed author</summary>'
-                '<div slot="comment">Accessible collapsed comment</div></details></shreddit-comment>'
+                + 'permalink="/r/fixture/comments/abc/title/collapsed/">'
+                + '<details role="article"><summary>Collapsed author</summary>'
+                + '<div slot="comment">Accessible collapsed comment</div></details></shreddit-comment>'
             )
             extra = json.dumps(self.comment("later", None, 0))
             effect = (
@@ -114,7 +114,7 @@ class FocusedRedditFixture:
     """Expose a source-linked legacy subtree with explicit parents and relative visual depth."""
 
     def __init__(self, mode: str) -> None:
-        self.mode = mode
+        self.mode: str = mode
 
     def route(self, route: Route) -> None:
         """Serve only controlled source pages, including invalid continuation evidence."""
@@ -125,14 +125,14 @@ class FocusedRedditFixture:
         focused = "/comment/" in location.path
         post = (
             '<shreddit-app user-logged-in="true">Account</shreddit-app>'
-            '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
-            'permalink="/r/fixture/comments/abc/title/" post-title="Root">Root</shreddit-post>'
+            + '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+            + 'permalink="/r/fixture/comments/abc/title/" post-title="Root">Root</shreddit-post>'
         )
         comment = CompleteRedditFixture.comment
         if not focused:
             content = (
                 '<shreddit-comments-sort-dropdown path="/svc/comments?sort=new"></shreddit-comments-sort-dropdown>'
-                '<shreddit-comment-tree post-id="t3_abc">'
+                + '<shreddit-comment-tree post-id="t3_abc">'
                 + comment("a", None, 0)
                 + comment("b", "t1_a", 1)
                 + '<a slot="more-comments-permalink" href="/r/fixture/comments/abc/comment/b/?force-legacy-sct=1">More replies</a>'
@@ -177,13 +177,13 @@ def test_reddit_empty_discussion_requires_explicit_zero_and_no_remaining_work(
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     source = (
         "<style>shreddit-post,shreddit-comment-tree,shreddit-comment{display:block}</style>"
-        '<shreddit-app user-logged-in="true">Account</shreddit-app>'
-        '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
-        'permalink="/r/fixture/comments/abc/title/" post-title="Empty discussion"></shreddit-post>'
+        + '<shreddit-app user-logged-in="true">Account</shreddit-app>'
+        + '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+        + 'permalink="/r/fixture/comments/abc/title/" post-title="Empty discussion"></shreddit-post>'
     )
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-empty", PacingPolicy("fast")) as browser:
-            page = browser._owned_page()
+            page = browser.owned_page()
             page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=source))
             browser.navigate(target.url + "comments/abc/?sort=new")
             cases = [
@@ -244,7 +244,7 @@ def test_reddit_focused_continuations_require_verified_source_links_and_parent_i
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / mode, PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", FocusedRedditFixture(mode).route)
+            browser.owned_page().route("**/*", FocusedRedditFixture(mode).route)
             deadline = TargetDeadline(60)
             adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", deadline)
             url = target.url + "comments/abc/"
@@ -271,7 +271,7 @@ def test_reddit_feed_linked_focused_context_without_legacy_query(tmp_path: Path)
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "feed-context", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", FocusedRedditFixture("success").route)
+            browser.owned_page().route("**/*", FocusedRedditFixture("success").route)
             adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", TargetDeadline(60))
             adapter.open(target.url + "comments/abc/")
             adapter.read()
@@ -293,7 +293,7 @@ def test_complete_reddit_discussion_expands_text_replies_and_continuations(tmp_p
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(120)
             adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", deadline)
             result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
@@ -310,24 +310,24 @@ def test_complete_reddit_discussion_expands_text_replies_and_continuations(tmp_p
                 "/r/fixture/comments/abc/",
                 "/r/fixture/comments/abc/comment/c79/",
             ]
-            browser._owned_page().set_content("<shreddit-comment></shreddit-comment>" * 20_001)
+            browser.owned_page().set_content("<shreddit-comment></shreddit-comment>" * 20_001)
             with pytest.raises(BrowserError, match="parsing budget"):
                 browser.evaluate(RedditPage.snapshot)
-            browser._owned_page().set_content('<main aria-busy="true">Loading comments</main>')
+            browser.owned_page().set_content('<main aria-busy="true">Loading comments</main>')
             with pytest.raises(BrowserTimeout):
                 DiscussionDOM(
                     browser, "[document.querySelector('main')]", TargetDeadline(0.4)
                 ).read()
-            browser._owned_page().set_content("<main>Ready comments</main>")
+            browser.owned_page().set_content("<main>Ready comments</main>")
             settled = DiscussionDOM(
                 browser, "[document.querySelector('main')]", TargetDeadline(5)
             ).read()
             assert not settled.busy and settled.controls == []
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
-                'permalink="/r/fixture/comments/abc/title/" post-title="Source post"></shreddit-post>'
-                '<shreddit-comment-tree post-id="t3_abc"><shreddit-comment thingid="t1_deleted" '
-                'depth="0" is-comment-deleted>'
+                + 'permalink="/r/fixture/comments/abc/title/" post-title="Source post"></shreddit-post>'
+                + '<shreddit-comment-tree post-id="t3_abc"><shreddit-comment thingid="t1_deleted" '
+                + 'depth="0" is-comment-deleted>'
                 + fixture.comment("child", "t1_deleted", 1)
                 + "</shreddit-comment></shreddit-comment-tree>"
             )
@@ -345,20 +345,20 @@ def test_reddit_removed_parent_requires_its_own_visible_source_notice(tmp_path: 
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit-removed", PacingPolicy("fast")) as browser:
-            browser._owned_page().set_content(
+            browser.owned_page().set_content(
                 "<style>shreddit-comment{display:block}</style>"
-                '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
-                'permalink="/r/fixture/comments/abc/title/" post-title="Source post"></shreddit-post>'
-                '<shreddit-comment-tree post-id="t3_abc">'
-                '<shreddit-comment thingid="t1_removed" depth="0" is-author-deleted '
-                'permalink="/r/fixture/comments/abc/comment/removed/">'
-                '<div slot="commentMeta"><span>[deleted]</span></div>'
-                '<div><p id="notice">Comment removed by moderator</p></div>'
+                + '<shreddit-post id="t3_abc" subreddit-prefixed-name="r/fixture" '
+                + 'permalink="/r/fixture/comments/abc/title/" post-title="Source post"></shreddit-post>'
+                + '<shreddit-comment-tree post-id="t3_abc">'
+                + '<shreddit-comment thingid="t1_removed" depth="0" is-author-deleted '
+                + 'permalink="/r/fixture/comments/abc/comment/removed/">'
+                + '<div slot="commentMeta"><span>[deleted]</span></div>'
+                + '<div><p id="notice">Comment removed by moderator</p></div>'
                 + CompleteRedditFixture.comment("child", "t1_removed", 1)
                 + '</shreddit-comment><shreddit-comment thingid="t1_quoted" depth="0" '
-                'is-author-deleted permalink="/r/fixture/comments/abc/comment/quoted/">'
-                '<div slot="comment"><p>Comment removed by moderator</p></div>'
-                "</shreddit-comment></shreddit-comment-tree>"
+                + 'is-author-deleted permalink="/r/fixture/comments/abc/comment/quoted/">'
+                + '<div slot="comment"><p>Comment removed by moderator</p></div>'
+                + "</shreddit-comment></shreddit-comment-tree>"
             )
             data = RedditData(target)
             data.consume(browser.evaluate(RedditPage.snapshot))
@@ -369,7 +369,7 @@ def test_reddit_removed_parent_requires_its_own_visible_source_notice(tmp_path: 
             assert items["t1_child"].parent is not None
             assert items["t1_child"].parent.id == "t1_removed"
             assert data.comments["t1_quoted"].unavailable is None
-            browser._owned_page().evaluate("document.getElementById('notice').hidden=true")
+            browser.owned_page().evaluate("document.getElementById('notice').hidden=true")
             data = RedditData(target)
             data.consume(browser.evaluate(RedditPage.snapshot))
             with pytest.raises(AudreError, match="unresolved ancestry or unreadable"):
@@ -394,7 +394,7 @@ def test_reddit_discussion_refuses_ranked_or_stalled_completion(
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
             deadline = TargetDeadline(120)
             adapter = RedditDiscussion(browser, Reddit(), target, "t3_abc", deadline)
             with pytest.raises(AudreError, match=message) as error:

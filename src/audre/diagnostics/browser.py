@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.config.settings import DiagnosticsSettings
+
 from datetime import UTC, datetime
 import json
 import logging
@@ -21,12 +23,12 @@ class BrowserDiagnostics:
     """Capture the final owned page and action history without changing the plan outcome."""
 
     def __init__(self, setup: Setup, writer: EventWriter) -> None:
-        self.settings = setup.settings.diagnostics
-        self.writer = writer
-        self.store = ArtifactStore(
+        self.settings: DiagnosticsSettings = setup.settings.diagnostics
+        self.writer: EventWriter = writer
+        self.store: ArtifactStore = ArtifactStore(
             setup.paths.state_dir, writer.database, self.settings, writer.redactor
         )
-        self.capture = BrowserEvidence(writer.redactor)
+        self.capture: BrowserEvidence = BrowserEvidence(writer.redactor)
 
     def finish(
         self,
@@ -54,7 +56,7 @@ class BrowserDiagnostics:
                     if not isinstance(site, FormLoginSite):
                         unavailable.append("Site has no passive authenticated capture marker")
                     else:
-                        page = browser._owned_page()
+                        page = browser.owned_page()
                         self.capture.require_safe_page(
                             page, site.login_url, site.authenticated_selector, site.challenge_paths
                         )

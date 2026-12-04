@@ -16,10 +16,10 @@ from audre.storage.tables import RecordRow
 class CollectionHistory:
     """Return detached records for explicitly requested source identities and one target."""
 
-    batch_size = 400
+    batch_size: int = 400
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     def lookup(
         self,

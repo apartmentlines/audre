@@ -23,7 +23,7 @@ class ClassificationService:
     """Use only registered providers, never display adapters, for header counts."""
 
     def __init__(self, registry: PresentationRegistry) -> None:
-        self.registry = registry
+        self.registry: PresentationRegistry = registry
 
     def classify(
         self, record: StoredRecord, schema: SchemaContext, binding: PresentationBinding | None

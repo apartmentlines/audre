@@ -16,10 +16,10 @@ class EventCursorCodec:
     """Authenticate and encrypt generation/filter/principal-bound event positions."""
 
     def __init__(self, state: EventStreamRow, fingerprint: str) -> None:
-        self.generation = UUID(state.generation)
-        self.maximum = state.high_water
-        self.fingerprint = fingerprint
-        self.cipher = Fernet(state.cursor_key.encode("ascii"))
+        self.generation: UUID = UUID(state.generation)
+        self.maximum: int = state.high_water
+        self.fingerprint: str = fingerprint
+        self.cipher: Fernet = Fernet(state.cursor_key.encode("ascii"))
 
     def encode(self, last: int, horizon: int | None = None) -> str:
         """Seal a snapshot page or a future-facing resume position."""

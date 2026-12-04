@@ -21,8 +21,8 @@ class BrowseError(Exception):
         record_id: int | None = None,
     ) -> None:
         super().__init__(message)
-        self.kind = kind
-        self.record_id = record_id
+        self.kind: Literal["invalid", "stale", "limit", "missing", "corrupt"] = kind
+        self.record_id: int | None = record_id
 
 
 class BrowseRequest(Contract):

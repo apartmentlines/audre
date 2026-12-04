@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from datetime import UTC, datetime, timedelta
 from collections.abc import Collection
 from hashlib import sha256
@@ -32,12 +34,14 @@ class OAuthClient(ClientMixin):
     """Apply persisted registration metadata through Authlib client callbacks."""
 
     def __init__(self, row: OAuthClientRow) -> None:
-        self.row = row
+        self.row: OAuthClientRow = row
 
+    @override
     def get_client_id(self) -> str:
         """Return the registered identifier."""
         return self.row.client_id
 
+    @override
     def get_default_redirect_uri(self) -> str:
         """Return the first registered exact redirect URI."""
         redirects = self.row.client_metadata.get("redirect_uris")
@@ -45,16 +49,19 @@ class OAuthClient(ClientMixin):
             raise ConfigurationError("OAuth client redirect metadata is invalid")
         return redirects[0]
 
+    @override
     def get_allowed_scope(self, scope: Collection[str] | str | None) -> str:
         """Restrict this service to the observation scope."""
         values = scope.split() if isinstance(scope, str) else scope
         return "audre:read" if values is None or "audre:read" in values else ""
 
+    @override
     def check_redirect_uri(self, redirect_uri: str) -> bool:
         """Use exact redirect matching; never redirect to an unregistered destination."""
         redirects = self.row.client_metadata.get("redirect_uris", [])
         return isinstance(redirects, list) and redirect_uri in redirects
 
+    @override
     def check_client_secret(self, client_secret: str) -> bool:
         """Verify confidential-client secrets using the existing password hashing library."""
         if not self.row.client_secret_hash:
@@ -64,16 +71,19 @@ class OAuthClient(ClientMixin):
         except VerificationError:
             return False
 
+    @override
     def check_endpoint_auth_method(self, method: str, endpoint: str) -> bool:
         """Apply the registered authentication method to token requests."""
         return endpoint == "token" and method == self.row.client_metadata.get(
             "token_endpoint_auth_method", "none"
         )
 
+    @override
     def check_response_type(self, response_type: str) -> bool:
         """Support authorization codes only."""
         return response_type == "code"
 
+    @override
     def check_grant_type(self, grant_type: str) -> bool:
         """Permit only the registered authorization-code and refresh grants."""
         grants = self.row.client_metadata.get("grant_types", [])
@@ -84,14 +94,16 @@ class OAuthCode(AuthorizationCodeMixin):
     """Expose code binding and PKCE fields without persisting the raw code."""
 
     def __init__(self, row: OAuthCodeRow) -> None:
-        self.row = row
-        self.code_challenge = row.code_challenge
-        self.code_challenge_method = row.code_challenge_method
+        self.row: OAuthCodeRow = row
+        self.code_challenge: str = row.code_challenge
+        self.code_challenge_method: str = row.code_challenge_method
 
+    @override
     def get_redirect_uri(self) -> str:
         """Return the exact consented redirect URI."""
         return self.row.redirect_uri
 
+    @override
     def get_scope(self) -> str:
         """Return the consented observation scope."""
         return self.row.scope
@@ -101,24 +113,29 @@ class OAuthToken(TokenMixin):
     """Expose expiry, revocation, and client binding to the grant library."""
 
     def __init__(self, row: OAuthTokenRow) -> None:
-        self.row = row
+        self.row: OAuthTokenRow = row
 
+    @override
     def check_client(self, client: OAuthClient) -> bool:
         """Reject refresh attempts by a different registered client."""
         return self.row.client_id == client.get_client_id()
 
+    @override
     def get_scope(self) -> str:
         """Return the original authorization scope."""
         return self.row.scope
 
+    @override
     def get_expires_in(self) -> int:
         """Return remaining access-token lifetime."""
         return max(0, int((self.row.expires_at - datetime.now(UTC)).total_seconds()))
 
+    @override
     def is_expired(self) -> bool:
         """Evaluate expiry on every use."""
         return self.row.expires_at <= datetime.now(UTC)
 
+    @override
     def is_revoked(self) -> bool:
         """Expose persisted credential revocation."""
         return self.row.revoked
@@ -128,8 +145,8 @@ class OAuthStore:
     """Persist only digests of library-generated codes and tokens in short transactions."""
 
     def __init__(self, database: Database, address: ServiceAddress) -> None:
-        self.database = database
-        self.address = address
+        self.database: Database = database
+        self.address: ServiceAddress = address
 
     @staticmethod
     def digest(value: str) -> str:

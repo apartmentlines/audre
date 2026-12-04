@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from datetime import UTC, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
@@ -182,6 +184,7 @@ class LocalEventQuery(EventQuery):
             raise ValueError("follow cannot be combined with until or snapshot cursor")
         return self
 
+    @override
     def filters(self) -> JsonObject:
         """Exclude local reader controls from semantic filter identity."""
         return {

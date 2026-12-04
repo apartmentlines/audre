@@ -78,6 +78,7 @@ def test_rpc_diagnostics_preserve_traffic_and_exclude_secrets(
     if level != logging.DEBUG:
 
         def reject_capture(self: JSONCapture, body: bytes, more_body: bool) -> None:
+            del body, more_body, self
             pytest.fail("RPC bodies must not be copied outside debug logging")
 
         monkeypatch.setattr(JSONCapture, "append", reject_capture)
@@ -123,6 +124,7 @@ def test_rpc_diagnostics_preserve_traffic_and_exclude_secrets(
         sent.append(message)
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        del scope
         if status != 401:
             received.append(await receive())
             received.append(await receive())

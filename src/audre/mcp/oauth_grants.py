@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
+from typing import override
+
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
 from typing import Any, cast
@@ -39,8 +43,9 @@ class OAuthContext:
 class PKCEPolicy(CodeChallenge):
     """Require S256 PKCE for every authorization, including confidential clients."""
 
-    SUPPORTED_CODE_CHALLENGE_METHOD = ["S256"]
+    SUPPORTED_CODE_CHALLENGE_METHOD: list[str] = ["S256"]
 
+    @override
     def validate_code_challenge(self, grant: Any, redirect_uri: str) -> None:
         """Let Authlib validate syntax, then require explicit S256 and the MCP resource."""
         super().validate_code_challenge(grant, redirect_uri)
@@ -58,8 +63,13 @@ class PKCEPolicy(CodeChallenge):
 class CodeGrant(AuthorizationCodeGrant):
     """Delegate grant validation and code generation to Authlib with persistent callbacks."""
 
-    TOKEN_ENDPOINT_AUTH_METHODS = ["none", "client_secret_basic", "client_secret_post"]
+    TOKEN_ENDPOINT_AUTH_METHODS: Collection[str] = [
+        "none",
+        "client_secret_basic",
+        "client_secret_post",
+    ]
 
+    @override
     def save_authorization_code(self, code: str, request: Any) -> None:
         """Persist the subject generation, redirect, resource, and PKCE binding."""
         user: Principal = request.user
@@ -79,6 +89,7 @@ class CodeGrant(AuthorizationCodeGrant):
             )
         )
 
+    @override
     def query_authorization_code(self, code: str, client: ClientMixin) -> OAuthCode | None:
         """Lock the code until the token exchange transaction finishes."""
         found = OAuthContext.store().code(OAuthContext.session(), code, client)
@@ -91,10 +102,12 @@ class CodeGrant(AuthorizationCodeGrant):
             raise InvalidRequestError("The authorized MCP resource is required")
         return found
 
+    @override
     def delete_authorization_code(self, authorization_code: OAuthCode) -> None:
         """Consume a code in the same transaction that persists its issued tokens."""
         OAuthContext.session().delete(authorization_code.row)
 
+    @override
     def authenticate_user(self, authorization_code: OAuthCode) -> Principal | None:
         """Refuse accounts revoked since consent."""
         return OAuthContext.store().principal(
@@ -107,9 +120,10 @@ class CodeGrant(AuthorizationCodeGrant):
 class RefreshGrant(RefreshTokenGrant):
     """Use Authlib refresh validation and rotate persisted credentials atomically."""
 
-    TOKEN_ENDPOINT_AUTH_METHODS = CodeGrant.TOKEN_ENDPOINT_AUTH_METHODS
-    INCLUDE_NEW_REFRESH_TOKEN = True
+    TOKEN_ENDPOINT_AUTH_METHODS: Collection[str] = CodeGrant.TOKEN_ENDPOINT_AUTH_METHODS
+    INCLUDE_NEW_REFRESH_TOKEN: bool = True
 
+    @override
     def authenticate_refresh_token(self, refresh_token: str) -> OAuthToken:
         """Check resource, absolute lifetime, and replay before Authlib issues a replacement."""
         store, session = OAuthContext.store(), OAuthContext.session()
@@ -145,6 +159,7 @@ class RefreshGrant(RefreshTokenGrant):
             raise InvalidRequestError("The authorized MCP resource is required")
         return OAuthToken(row)
 
+    @override
     def authenticate_user(self, refresh_token: OAuthToken) -> Principal | None:
         """Require current account status and password generation on refresh."""
         principal = OAuthContext.store().principal(
@@ -154,6 +169,7 @@ class RefreshGrant(RefreshTokenGrant):
             raise InvalidGrantError()
         return principal
 
+    @override
     def revoke_old_credential(self, refresh_token: TokenMixin) -> None:
         """Invalidate the old access/refresh pair as the new pair commits."""
         if not isinstance(refresh_token, OAuthToken):
@@ -164,10 +180,12 @@ class RefreshGrant(RefreshTokenGrant):
 class RegistrationEndpoint(ClientRegistrationEndpoint):
     """Use Authlib dynamic registration with exact safe redirect destinations."""
 
+    @override
     def authenticate_token(self, request: Any) -> bool:
         """Permit public client registration; registration confers no entity access."""
         return True
 
+    @override
     def get_server_metadata(self) -> dict[str, Any]:
         """Advertise only implemented client and grant capabilities."""
         return {
@@ -177,6 +195,7 @@ class RegistrationEndpoint(ClientRegistrationEndpoint):
             "scopes_supported": ["audre:read"],
         }
 
+    @override
     def generate_client_info(self, request: Any) -> dict[str, Any]:
         """Return no client secret for a public client using PKCE authentication."""
         info = super().generate_client_info(request)
@@ -185,6 +204,7 @@ class RegistrationEndpoint(ClientRegistrationEndpoint):
             info.pop("client_secret_expires_at", None)
         return info
 
+    @override
     def extract_client_metadata(self, request: Any) -> dict[str, Any]:
         """Validate metadata through Authlib and prohibit open or fragment redirects."""
         metadata = super().extract_client_metadata(request)
@@ -211,6 +231,7 @@ class RegistrationEndpoint(ClientRegistrationEndpoint):
         metadata.setdefault("scope", "audre:read")
         return metadata
 
+    @override
     def save_client(
         self, client_info: dict[str, Any], client_metadata: dict[str, Any], request: Any
     ) -> OAuthClient:

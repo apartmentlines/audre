@@ -23,8 +23,8 @@ class SearchService:
     def __init__(
         self, setup: Setup, database: Database, credentials: Credentials | None = None
     ) -> None:
-        self.database = database
-        self.backend = SearchBackend(
+        self.database: Database = database
+        self.backend: SearchBackend = SearchBackend(
             setup.settings.meilisearch,
             (
                 credentials
@@ -32,8 +32,8 @@ class SearchService:
                 else CredentialResolver().resolve(setup.paths.config_dir)
             ),
         )
-        self.reader = SearchReader(database, self.backend)
-        self.writer = SearchWriter(database, self.backend)
+        self.reader: SearchReader = SearchReader(database, self.backend)
+        self.writer: SearchWriter = SearchWriter(database, self.backend)
 
     def status(self) -> JsonObject:
         """Label local confirmations separately from current server statistics; unknown is null."""

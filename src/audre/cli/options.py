@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import argparse
 import os
 from dataclasses import dataclass
@@ -29,6 +31,7 @@ class CompletionOptions(TypedDict, total=False):
 class CommandParser(Cmd2ArgumentParser):
     """Return usage errors through the same structured CLI result path."""
 
+    @override
     def error(self, message: str) -> NoReturn:
         """Raise a safe command configuration error instead of partial output."""
         if message.startswith("unrecognized arguments:"):

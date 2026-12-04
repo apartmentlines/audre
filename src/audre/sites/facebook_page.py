@@ -14,7 +14,7 @@ from audre.sites.traversal import TargetDeadline
 class FacebookPage:
     """Consume transient page data and response fragments without capturing page artifacts."""
 
-    snapshot = """() => {
+    snapshot: str = """() => {
         const scripts = [...document.querySelectorAll('script[type="application/json"]')]
             .map(s => s.textContent)
             .filter(text => text.includes('"post_id"') || text.includes('"legacy_fbid"'));
@@ -26,7 +26,7 @@ class FacebookPage:
                 .filter(url=>/\\/groups\\/[^/]+\\/(posts|permalink)\\//.test(url))
         };
     }"""
-    unavailable = """() => {
+    unavailable: str = """() => {
         if (document.querySelector('[role="feed"], [role="article"]')) return false;
         const text = document.body.innerText.toLowerCase();
         return ["this content isn't available right now", "this content isn't available at the moment"]
@@ -34,8 +34,8 @@ class FacebookPage:
     }"""
 
     def __init__(self, browser: CollectionBrowserOperations, data: FacebookData) -> None:
-        self.browser = browser
-        self.data = data
+        self.browser: CollectionBrowserOperations = browser
+        self.data: FacebookData = data
         self.seen: set[str] = set()
         self.discovered: dict[str, None] = {}
 

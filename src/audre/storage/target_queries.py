@@ -31,8 +31,8 @@ class TargetQueries:
     """Share entity-scoped target discovery and metadata between all local readers."""
 
     def __init__(self, database: Database, configured: Collection[str] = ()) -> None:
-        self.database = database
-        self.configured = set(configured)
+        self.database: Database = database
+        self.configured: set[str] = set(configured)
 
     def require_entity(self, session: Session, entity: str) -> None:
         """Allow configured empty entities and stored-only namespaces."""

@@ -17,7 +17,7 @@ class PresentationService:
     """Share fallback and link validation across every HTTP page."""
 
     def __init__(self, registry: PresentationRegistry) -> None:
-        self.registry = registry
+        self.registry: PresentationRegistry = registry
 
     def present(
         self, record: StoredRecord, schema: SchemaContext, binding: PresentationBinding | None

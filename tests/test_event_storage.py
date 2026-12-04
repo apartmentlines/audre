@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
+
+
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -195,7 +197,7 @@ def test_observer_brackets_only_outer_transaction_and_sees_committed_state(
     seen: list[tuple[str, int]] = []
 
     @contextmanager
-    def observe() -> Iterator[None]:
+    def observe() -> Generator[None]:
         seen.append(("begin", StreamFixture.position(database)))
         try:
             yield

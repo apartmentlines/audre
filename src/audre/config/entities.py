@@ -64,8 +64,8 @@ class EntityLoader:
     """Resolve definitions afresh so edited parents cannot leave stale metadata."""
 
     def __init__(self, config_dir: Path, schemas: Registry[JsonObject] | None = None) -> None:
-        self.configuration = ConfigurationLoader(config_dir)
-        self.schemas = schemas or Registry[JsonObject]("payload schema")
+        self.configuration: ConfigurationLoader = ConfigurationLoader(config_dir)
+        self.schemas: Registry[JsonObject] = schemas or Registry[JsonObject]("payload schema")
 
     def load(self, name: str) -> Entity:
         """Resolve and validate metadata without merging entity identity namespaces."""
@@ -108,13 +108,13 @@ class PayloadValidator:
     """Use JSON Schema 2020-12; validate merged updates without filling defaults."""
 
     def __init__(self, entity: Entity) -> None:
-        self.entity = entity
+        self.entity: Entity = entity
         self._check_local_references(entity.payload_schema)
         try:
             Draft202012Validator.check_schema(entity.payload_schema)
         except SchemaError as exc:
             raise ConfigurationError(f"Entity {entity.name}: invalid payload_schema") from exc
-        self.validator = Draft202012Validator(entity.payload_schema)
+        self.validator: Draft202012Validator = Draft202012Validator(entity.payload_schema)
 
     def _check_local_references(self, value: JsonValue) -> None:
         """Keep schema validation offline; registered references resolve beforehand."""
@@ -183,7 +183,7 @@ class IdentityResolver:
     """Extract collision-safe source identities within the entity's own namespace."""
 
     def __init__(self, rules: Registry[IdentityRule] | None = None) -> None:
-        self.rules = rules or Registry[IdentityRule]("identity rule")
+        self.rules: Registry[IdentityRule] = rules or Registry[IdentityRule]("identity rule")
 
     def resolve(self, entity: Entity, payload: JsonObject, target: str) -> str:
         """Resolve metadata fields or a registered rule with optional target scope.

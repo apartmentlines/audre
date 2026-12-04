@@ -13,7 +13,7 @@ from audre.domain.contracts import Event
 class SearchProgress:
     """Record phase changes and five-second heartbeats without estimating indexing speed."""
 
-    INTERVAL_SECONDS = 5
+    INTERVAL_SECONDS: int = 5
 
     def __init__(
         self,
@@ -21,16 +21,16 @@ class SearchProgress:
         *,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        self.notify = notify
-        self.clock = clock
-        self.started = clock()
-        self.last_report = self.started
-        self.phase = ""
-        self.remote_scanned = 0
-        self.checked = 0
-        self.indexed = 0
-        self.deleted = 0
-        self.failed = 0
+        self.notify: Callable[[Event], None] | None = notify
+        self.clock: Callable[[], float] = clock
+        self.started: float = clock()
+        self.last_report: float = self.started
+        self.phase: str = ""
+        self.remote_scanned: int = 0
+        self.checked: int = 0
+        self.indexed: int = 0
+        self.deleted: int = 0
+        self.failed: int = 0
         self.task_id: int | None = None
         self.task_status: str | None = None
 
@@ -50,8 +50,8 @@ class SearchProgress:
             operation="search.sync.progress",
             message=(
                 f"Search sync: {self.phase} | {elapsed:.1f}s elapsed | "
-                f"{self.remote_scanned} remote scanned, {self.checked} records checked, "
-                f"{self.indexed} indexed, {self.deleted} deleted, {self.failed} failed{waiting}"
+                + f"{self.remote_scanned} remote scanned, {self.checked} records checked, "
+                + f"{self.indexed} indexed, {self.deleted} deleted, {self.failed} failed{waiting}"
             ),
             details={
                 "phase": self.phase,

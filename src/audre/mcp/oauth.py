@@ -22,7 +22,9 @@ from audre.mcp.oauth_grants import (
     RefreshGrant,
     RegistrationEndpoint,
 )
-from audre.mcp.oauth_store import OAuthStore
+from audre.mcp.oauth_store import OAuthClient, OAuthStore
+from audre.domain.contracts import JsonObject
+from authlib.oauth2.rfc6749 import OAuth2Request
 from audre.storage.database import Database
 from audre.users.service import UserService
 
@@ -31,7 +33,7 @@ class OAuthVerifier:
     """Validate opaque credentials and preserve the AUDRE subject for every MCP request."""
 
     def __init__(self, store: OAuthStore) -> None:
-        self.store = store
+        self.store: OAuthStore = store
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Keep blocking database access off the ASGI event loop."""
@@ -54,10 +56,10 @@ class OAuthApplication:
     """Keep authentication state separate from collected data and observation tools."""
 
     def __init__(self, database: Database, users: UserService, address: ServiceAddress) -> None:
-        self.store = OAuthStore(database, address)
-        self.users = users
-        self.address = address
-        self.app = Flask(__name__)
+        self.store: OAuthStore = OAuthStore(database, address)
+        self.users: UserService = users
+        self.address: ServiceAddress = address
+        self.app: Flask = Flask(__name__)
         self.app.extensions["audre.oauth"] = self.store
         self.app.config.update(
             SECRET_KEY=self.store.session_secret(),
@@ -72,12 +74,19 @@ class OAuthApplication:
             OAUTH2_SCOPES_SUPPORTED=["audre:read"],
         )
         logging.getLogger("authlib.oauth2").setLevel(logging.WARNING)
-        self.server = AuthorizationServer(
+
+        def query_client(client_id: str) -> OAuthClient | None:
+            """Resolve the client within the current OAuth transaction."""
+            return self.store.client(OAuthContext.session(), client_id)
+
+        def save_token(token: JsonObject, oauth_request: OAuth2Request) -> None:
+            """Save issued tokens in the current OAuth transaction."""
+            return self.store.save_token(OAuthContext.session(), token, oauth_request)
+
+        self.server: AuthorizationServer = AuthorizationServer(
             self.app,
-            query_client=lambda client_id: self.store.client(OAuthContext.session(), client_id),
-            save_token=lambda token, oauth_request: self.store.save_token(
-                OAuthContext.session(), token, oauth_request
-            ),
+            query_client=query_client,
+            save_token=save_token,
         )
         self.server.register_grant(CodeGrant, [PKCEPolicy(required=True)])
         self.server.register_grant(RefreshGrant)
@@ -116,7 +125,7 @@ class OAuthApplication:
             form_action += f" {destination}"
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; style-src 'self'; form-action {form_action}; "
-            "frame-ancestors 'none'; base-uri 'none'"
+            + "frame-ancestors 'none'; base-uri 'none'"
         )
         return response
 
@@ -129,7 +138,7 @@ class OAuthApplication:
             except OAuth2Error as error:
                 description = (
                     "Unknown or missing OAuth client ID. Register the OAuth client first; "
-                    "an AUDRE login username is not an OAuth client ID."
+                    + "an AUDRE login username is not an OAuth client ID."
                     if error.error == "invalid_client"
                     else "Invalid authorization request"
                 )
@@ -198,7 +207,7 @@ class OAuthApplication:
         """Commit code consumption or refresh rotation as one library-driven operation."""
         with self.store.database.transaction() as transaction:
             g.oauth_session = transaction
-            return cast(Response, self.server.create_token_response())
+            return cast(Response, cast(object, self.server.create_token_response()))
 
     def register(self) -> Response:
         """Register clients through Authlib without creating users or grants."""

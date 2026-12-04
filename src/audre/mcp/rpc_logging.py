@@ -16,11 +16,11 @@ from audre.diagnostics.redaction import SecretRedactor
 class JSONCapture:
     """Retain a bounded copy of bytes already consumed by the application."""
 
-    MAX_BYTES = 256 * 1024
+    MAX_BYTES: int = 256 * 1024
 
     def __init__(self) -> None:
-        self.body = bytearray()
-        self.state = "unread"
+        self.body: bytearray = bytearray()
+        self.state: str = "unread"
 
     def append(self, body: bytes, more_body: bool) -> None:
         """Stop copying oversized payloads without limiting the actual HTTP stream."""
@@ -47,7 +47,7 @@ class JSONCapture:
 class RPCDiagnostics:
     """Emit one debug summary per HTTP response without reading ahead of authentication."""
 
-    METHODS = frozenset(
+    METHODS: frozenset[str] = frozenset(
         {
             "initialize",
             "ping",
@@ -70,8 +70,8 @@ class RPCDiagnostics:
     )
 
     def __init__(self, app: ASGIApp, logger: logging.Logger) -> None:
-        self.app = app
-        self.logger = logger
+        self.app: ASGIApp = app
+        self.logger: logging.Logger = logger
 
     @classmethod
     def method(cls, request: JSONCapture) -> str:
@@ -90,7 +90,7 @@ class RPCDiagnostics:
         if request.state == "oversized":
             return (
                 " request_inspection=request_too_large"
-                f" request_inspection_limit_bytes={request.MAX_BYTES}"
+                + f" request_inspection_limit_bytes={request.MAX_BYTES}"
             )
         if method != "tools/call":
             return ""
@@ -122,7 +122,7 @@ class RPCDiagnostics:
             if response.state == "oversized":
                 return (
                     "unknown inspection=response_too_large"
-                    f" inspection_limit_bytes={response.MAX_BYTES}"
+                    + f" inspection_limit_bytes={response.MAX_BYTES}"
                 )
             return response.state if response.state != "complete" else "invalid"
         if envelope.get("jsonrpc") != "2.0":

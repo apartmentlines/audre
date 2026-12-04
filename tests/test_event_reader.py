@@ -23,9 +23,9 @@ class ReaderFixture:
     """Build synthetic histories and make continuation expectations explicit."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
-        self.writer = EventWriter(database, SecretRedactor())
-        self.reader = EventReader(database)
+        self.database: Database = database
+        self.writer: EventWriter = EventWriter(database, SecretRedactor())
+        self.reader: EventReader = EventReader(database)
 
     def append(self, index: int, **fields: object) -> int:
         """Publish one configurable synthetic event and return its committed position."""

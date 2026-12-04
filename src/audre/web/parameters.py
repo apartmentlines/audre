@@ -17,8 +17,8 @@ from audre.analytics.contracts import AnalyticsRequest
 class WebParameters:
     """Keep rejected inputs out of logs, error messages and redirect destinations."""
 
-    FILTERS = {"target", "time_field", "since", "until", "order", "page_size", "view"}
-    ANALYTICS_FILTERS = {"entity", "target", "time_field", "since", "until", "bucket"}
+    FILTERS: set[str] = {"target", "time_field", "since", "until", "order", "page_size", "view"}
+    ANALYTICS_FILTERS: set[str] = {"entity", "target", "time_field", "since", "until", "bucket"}
 
     @classmethod
     def analytics(cls, entity: str | None, values: MultiDict[str, str]) -> AnalyticsRequest:

@@ -39,21 +39,23 @@ class AuthorizedObservation:
     """Expose only observation capabilities; local administration is a separate service."""
 
     def __init__(self, users: UserService, state_dir: Path | None = None) -> None:
-        self.users = users
-        self.record_queries = RecordQueries(users.database)
-        self.analytics_queries = AnalyticsObservations(
+        self.users: UserService = users
+        self.record_queries: RecordQueries = RecordQueries(users.database)
+        self.analytics_queries: AnalyticsObservations = AnalyticsObservations(
             users.database, users.entities.configuration.config_dir
         )
-        self.collection_queries = CollectionObservations(
+        self.collection_queries: CollectionObservations = CollectionObservations(
             users.database, users.entities.configuration.config_dir
         )
-        self.diagnostic_queries = DiagnosticQueries(users.database, state_dir)
-        self.status_queries = StatusObservations(users.database, state_dir)
-        self.evidence_queries = (
+        self.diagnostic_queries: DiagnosticQueries = DiagnosticQueries(users.database, state_dir)
+        self.status_queries: StatusObservations = StatusObservations(users.database, state_dir)
+        self.evidence_queries: EvidenceObservations | None = (
             EvidenceObservations(users.database, state_dir) if state_dir else None
         )
-        self.schema_queries = SchemaQueries(users.database, users.entities.configuration.config_dir)
-        self.target_queries = TargetObservations(
+        self.schema_queries: SchemaQueries = SchemaQueries(
+            users.database, users.entities.configuration.config_dir
+        )
+        self.target_queries: TargetObservations = TargetObservations(
             users.database, users.entities.configuration.config_dir
         )
 

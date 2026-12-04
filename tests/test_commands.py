@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import io
 import json
 import subprocess
@@ -30,13 +32,14 @@ from audre.plans.runner import RunService
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.data import DataService
 from audre.users.service import UserService
-from test_runner import MemoryWorker, RunnerFixture
-from test_retrieval_tracking import TrackingFixture
+from .test_runner import MemoryWorker, RunnerFixture
+from .test_retrieval_tracking import TrackingFixture
 
 
 class TerminalInput(io.StringIO):
     """Select prompt paths while tests replace actual private user input."""
 
+    @override
     def isatty(self) -> bool:
         return True
 
@@ -126,9 +129,9 @@ class CommandFixture:
     """Use real services and storage behind cmd2 with deterministic browser/site boundaries."""
 
     def __init__(self, runner: RunnerFixture) -> None:
-        self.runner = runner
-        self.output = io.StringIO()
-        self.shell = AudreShell(
+        self.runner: RunnerFixture = runner
+        self.output: io.StringIO = io.StringIO()
+        self.shell: AudreShell = AudreShell(
             InvocationOptions(machine=True), stdin=io.StringIO(), stdout=self.output
         )
 
@@ -274,7 +277,7 @@ def test_config_reads_selected_directory_without_database_or_credentials(
     root.mkdir()
     (root / "audre.toml").write_text(
         '[database]\nurl = "postgresql://user:private-password@unavailable/db"\n'
-        "[web]\nport = 9123\n"
+        + "[web]\nport = 9123\n"
     )
     selected = shlex.quote(str(root))
     result = commands.command(
@@ -317,7 +320,7 @@ def test_run_and_validate_select_plans_and_targets(commands: CommandFixture) -> 
     assert commands.command(f"validate {selection}")["data"]["plans"] == ["collect_reddit"]
     multiple = commands.command(
         "validate default --plan collect_reddit --plan collect_facebook "
-        f"--target {target} --target https://www.facebook.com/groups/123/"
+        + f"--target {target} --target https://www.facebook.com/groups/123/"
     )
     assert multiple["data"]["plans"] == ["collect_facebook", "collect_reddit"]
     result = commands.command(f"run {selection} --non-interactive")
@@ -430,6 +433,7 @@ def test_progress_display_failure_does_not_cancel_foreground_execution(
     """A broken renderer preserves recording and the single final stdout envelope."""
 
     def failed(*args: object) -> None:
+        del args
         raise RuntimeError("synthetic display failure")
 
     monkeypatch.setattr("audre.cli.event_output.EventOutput.scan", failed)
@@ -486,7 +490,13 @@ def test_hidden_password_confirmation_and_declined_deletion(
     supplied = iter(
         ["private-password", "different-password", "private-password", "private-password"]
     )
-    monkeypatch.setattr(commands.shell, "read_secret", lambda prompt: next(supplied))
+
+    def read_supplied_secret(prompt: str) -> str:
+        """Return the next supplied password without prompting."""
+        del prompt
+        return next(supplied)
+
+    monkeypatch.setattr(commands.shell, "read_secret", read_supplied_secret)
     assert commands.command("users add alice")["status"] == "configuration"
     users = UserService(commands.runner.database, commands.runner.setup.paths.config_dir)
     assert users.list() == []
@@ -494,6 +504,7 @@ def test_hidden_password_confirmation_and_declined_deletion(
     prompts: list[str] = []
 
     def decline(prompt: str, **kwargs: object) -> str:
+        del kwargs
         prompts.append(prompt)
         return "no"
 
@@ -599,6 +610,7 @@ def test_editor_resolves_user_files_even_with_broken_config(
     launches: list[list[str]] = []
 
     def launch(args: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        del check
         launches.append(args)
         return subprocess.CompletedProcess(args, 0)
 
@@ -633,9 +645,15 @@ def test_editor_failure_propagates_and_environment_fallback(
     monkeypatch.delenv("VISUAL", raising=False)
     monkeypatch.setenv("EDITOR", "editor --wait")
     assert ConfigurationEditor.command() == ["editor", "--wait"]
+
+    def failed_editor(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Report an editor failure without launching an external process."""
+        del kwargs
+        return subprocess.CompletedProcess(args, 7)
+
     monkeypatch.setattr(
         "audre.cli.editor.subprocess.run",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 7),
+        failed_editor,
     )
     commands.shell.onecmd_plus_hooks("set editor 'session-editor --wait'")
     assert commands.shell.editor == "session-editor --wait"
@@ -753,6 +771,7 @@ def test_data_commands_confirm_preview_and_preserve_history(
     commands.shell.stdin = TerminalInput()
 
     def decline(prompt: str, **kwargs: object) -> str:
+        del kwargs, prompt
         preview = capsys.readouterr().err
         assert "reddit_subreddits" in preview and "1 records" in preview
         assert "all profiles" in preview
@@ -763,6 +782,7 @@ def test_data_commands_confirm_preview_and_preserve_history(
     assert commands.shell.command_status == 130
 
     def approve(prompt: str, **kwargs: object) -> str:
+        del kwargs, prompt
         assert "1 records" in capsys.readouterr().err
         return "yes"
 
@@ -793,6 +813,7 @@ def test_data_clear_rejects_active_collection(commands: CommandFixture) -> None:
     result: list[str] = []
 
     def on_started(run: object) -> None:
+        del run
         result.append(commands.command("data clear reddit_subreddits --yes")["status"])
         assert commands.shell.command_status == 4
 
@@ -813,6 +834,7 @@ def test_new_collection_cannot_register_during_clear(
         timeout: float = 30,
         cancellation: Cancellation | None = None,
     ) -> AbstractContextManager[None]:
+        del timeout
         return publication(ownership, entities, timeout=0, cancellation=cancellation)
 
     with publication(Ownership(commands.runner.database), ["reddit_subreddits"]):
@@ -835,6 +857,7 @@ def test_data_target_selection_and_cancelled_input(
     commands.shell.stdin = TerminalInput()
 
     def interrupted(prompt: str, **kwargs: object) -> str:
+        del kwargs, prompt
         raise EOFError
 
     monkeypatch.setattr(commands.shell, "read_input", interrupted)
@@ -858,7 +881,7 @@ def test_data_completion_uses_canonical_targets_and_selected_installation(
     """Exercise actual tab completion after configuration and diagnostic history disappear."""
     from sqlalchemy import delete
     from audre.storage.tables import EventRow, RunRow
-    from test_retrieval_tracking import TrackingFixture
+    from .test_retrieval_tracking import TrackingFixture
 
     assert "data" in commands.complete("da")
     assert set(commands.complete("data ")) == {"list", "show", "clear"}

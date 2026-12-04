@@ -34,7 +34,7 @@ class FeedCursor(Contract):
 class FreshnessQueries:
     """Keep freshness all-time within the selected entity/target, separate from source dates."""
 
-    PAGE_SIZE = 100
+    PAGE_SIZE: int = 100
 
     @staticmethod
     def latest(session: Session, request: AnalyticsRequest) -> datetime | None:

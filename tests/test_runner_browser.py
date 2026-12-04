@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import json
 from threading import get_ident
 from urllib.parse import urlsplit
@@ -27,9 +29,9 @@ from audre.sites.traversal import CollectionAttempt
 from audre.storage.database import Database
 from audre.storage.tables import FeedTrackingRow, PublicationRow, RecordRow, TargetResolutionRow
 from audre.users.service import UserService
-from metadata_support import MetadataFixture
-from test_facebook_retrieval import FacebookRetrievalFixture
-from test_reddit_retrieval import RedditRetrievalFixture
+from .metadata_support import MetadataFixture
+from .test_facebook_retrieval import FacebookRetrievalFixture
+from .test_reddit_retrieval import RedditRetrievalFixture
 
 
 @pytest.mark.browser
@@ -58,7 +60,7 @@ def test_two_targets_share_browser_and_cooldown_without_losing_empty_commits(
     )
     launches: list[BrowserSession] = []
     throttled = False
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
 
     def route_source(route: Route) -> None:
         nonlocal throttled
@@ -84,8 +86,8 @@ def test_two_targets_share_browser_and_cooldown_without_losing_empty_commits(
                 content_type="text/html",
                 body=(
                     '<shreddit-app user-logged-in="true">Account</shreddit-app>'
-                    '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/new/?name=second">'
-                    '<p class="noresults">No posts</p></shreddit-feed>'
+                    + '<shreddit-feed reload-url="/svc/shreddit/community-more-posts/new/?name=second">'
+                    + '<p class="noresults">No posts</p></shreddit-feed>'
                 ),
             )
             return
@@ -94,9 +96,9 @@ def test_two_targets_share_browser_and_cooldown_without_losing_empty_commits(
     def routed_launch(browser: BrowserSession) -> None:
         launch(browser)
         launches.append(browser)
-        browser._owned_page().context.route("**/*", route_source)
+        browser.owned_page().context.route("**/*", route_source)
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
     database = Database(setup.paths.database_url(setup.settings))
     try:
         writer = EventWriter(database, SecretRedactor())
@@ -150,9 +152,13 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
     )
     reddit = RedditRetrievalFixture()
     facebook = FacebookRetrievalFixture()
-    monkeypatch.setattr(
-        "audre.plans.runner.CollectionAttempt", lambda instant: CollectionAttempt(reddit.now)
-    )
+
+    def fixed_attempt(instant: datetime) -> CollectionAttempt:
+        """Keep both site fixtures on the same collection start time."""
+        del instant
+        return CollectionAttempt(reddit.now)
+
+    monkeypatch.setattr("audre.plans.runner.CollectionAttempt", fixed_attempt)
     owners: dict[str, set[int]] = {}
     throttle = False
     throttled = 0
@@ -175,15 +181,15 @@ def test_starter_plans_publish_real_headless_fixture_extraction_twice(
         else:
             route.abort()
 
-    launch = BrowserSession._launch
+    launch = BrowserSession.launch
 
     def routed_launch(browser: BrowserSession) -> None:
         assert browser.headless
         launch(browser)
         owners.setdefault(browser.directory.name, set()).add(get_ident())
-        browser._owned_page().context.route("**/*", route_source)
+        browser.owned_page().context.route("**/*", route_source)
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
     targets = {
         "facebook": "https://www.facebook.com/groups/123/",
         "reddit": "https://www.reddit.com/r/fixture/",

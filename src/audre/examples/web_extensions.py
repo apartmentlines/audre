@@ -7,6 +7,8 @@ exercise its ordinary local routes, registration and configuration inheritance.
 
 from __future__ import annotations
 
+from typing import override
+
 from collections.abc import Sequence
 
 from audre.analytics.contracts import (
@@ -51,7 +53,7 @@ class LinkedInLikeSchema:
 class LinkedInExampleAdapter:
     """Map collected example text and creator names into shared, escaped cards."""
 
-    name = "linkedin_example"
+    name: str = "linkedin_example"
 
     def supports(self, schema: SchemaContext) -> bool:
         """Use the stored schema, not the current entity's replacement definition."""
@@ -59,6 +61,7 @@ class LinkedInExampleAdapter:
 
     def present(self, record: StoredRecord, schema: SchemaContext) -> PresentedContent:
         """Return structured values without fetching, changing or interpreting shared metadata."""
+        del schema
         message, creator = record.payload.get("message"), record.payload.get("creator")
         return PresentedContent(
             kind=LinkedInLikeSchema.kind(record),
@@ -70,8 +73,9 @@ class LinkedInExampleAdapter:
 class CompactLinkedInAdapter(LinkedInExampleAdapter):
     """Demonstrate an entity-level display override with no metric implementation."""
 
-    name = "linkedin_compact"
+    name: str = "linkedin_compact"
 
+    @override
     def present(self, record: StoredRecord, schema: SchemaContext) -> PresentedContent:
         """Keep the main card compact while the shared raw disclosure retains every field."""
         content = super().present(record, schema)
@@ -84,8 +88,8 @@ class ImpressionTotal:
     """Accumulate latest observed values with constant numeric state and explicit eligibility."""
 
     def __init__(self) -> None:
-        self.total = 0
-        self.eligible = 0
+        self.total: int = 0
+        self.eligible: int = 0
 
     def add(self, records: Sequence[AnalyticsRecord]) -> None:
         """Count an observed zero, excluding absent/null values and booleans."""
@@ -109,8 +113,8 @@ class ImpressionTotal:
 class LinkedInExampleMetrics:
     """Declare independent classification and a source-specific current-value measure."""
 
-    name = "linkedin_metrics"
-    metrics = [
+    name: str = "linkedin_metrics"
+    metrics: list[MetricDefinition] = [
         MetricDefinition(
             name="observed_impressions",
             label="Latest observed impressions",
@@ -126,10 +130,12 @@ class LinkedInExampleMetrics:
 
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Classify detached source values independently of which display adapter is selected."""
+        del schema
         return LinkedInLikeSchema.kind(record)
 
     def accumulator(self, context: AggregationContext) -> MetricAccumulator:
         """Return fresh numeric state without retaining source payloads or opening resources."""
+        del context
         return ImpressionTotal()
 
 

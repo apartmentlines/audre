@@ -21,7 +21,7 @@ from audre.storage.data import DataService
 from audre.storage.database import Database
 from audre.storage.tables import RecordRow
 from audre.web.app import create_app
-from browse_support import BrowseFixture
+from .browse_support import BrowseFixture
 
 pytestmark = [
     pytest.mark.live,

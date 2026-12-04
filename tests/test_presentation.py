@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -64,7 +66,7 @@ def schema() -> SchemaContext:
 class SampleAdapter:
     """Represent a differently shaped extension without any framework dependency."""
 
-    name = "sample"
+    name: str = "sample"
 
     def supports(self, schema: SchemaContext) -> bool:
         """Require an explicitly declared extension field."""
@@ -73,6 +75,7 @@ class SampleAdapter:
 
     def present(self, record: StoredRecord, schema: SchemaContext) -> PresentedContent:
         """Expose a differently named text field through the common contract."""
+        del schema
         value = record.payload.get("message")
         return PresentedContent(body=value if isinstance(value, str) else None)
 
@@ -101,8 +104,8 @@ def test_contract_imports_do_not_load_web_or_collectors() -> None:
             sys.executable,
             "-c",
             "import sys; import audre.presentation.registry; "
-            "assert not any(n == 'flask' or n.startswith('audre.sites') "
-            "for n in sys.modules)",
+            + "assert not any(n == 'flask' or n.startswith('audre.sites') "
+            + "for n in sys.modules)",
         ],
         capture_output=True,
         text=True,
@@ -240,8 +243,9 @@ def test_overrides_and_unknown_names(record: StoredRecord, schema: SchemaContext
 class BrokenAdapter(SampleAdapter):
     """Simulate an extension that mutates its detached input then fails."""
 
-    name = "broken"
+    name: str = "broken"
 
+    @override
     def present(self, record: StoredRecord, schema: SchemaContext) -> PresentedContent:
         """Deliberately fail without exposing the exception message to readers or logs."""
         record.payload["message"] = "mutated"
@@ -296,7 +300,7 @@ def test_public_links_are_retained(url: str) -> None:
 class SampleProvider:
     """A provider can exist independently of a source-specific formatter."""
 
-    name = "sample_metrics"
+    name: str = "sample_metrics"
 
     def supports(self, schema: SchemaContext) -> bool:
         """Accept the synthetic example schema."""
@@ -304,6 +308,7 @@ class SampleProvider:
 
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Recognize a different source field without invoking any display code."""
+        del schema
         if record.payload.get("fail"):
             raise RuntimeError("secret analytics payload")
         return "post" if record.payload.get("category") == "article" else "record"
@@ -338,6 +343,7 @@ def test_source_values_use_snapshot_and_no_network(
 
     def forbidden(*args: object, **kwargs: object) -> None:
         """Fail any attempted network connection from a pure formatter."""
+        del args, kwargs
         raise AssertionError("network access from presentation")
 
     monkeypatch.setattr("socket.socket.connect", forbidden)

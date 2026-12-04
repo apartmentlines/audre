@@ -24,7 +24,7 @@ class MonotonicClock:
     """Advance independently from civil time to exercise wait and login accounting."""
 
     def __init__(self) -> None:
-        self.seconds = 100.0
+        self.seconds: float = 100.0
 
     def __call__(self) -> float:
         return self.seconds

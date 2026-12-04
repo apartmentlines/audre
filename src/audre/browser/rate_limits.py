@@ -107,16 +107,16 @@ class SiteCooldown:
         waiter: Callable[[float], object] | None = None,
         random: Random | None = None,
     ) -> None:
-        self.site = TypeAdapter(Name).validate_python(site)
-        self.policy = policy
-        self.cancellation = cancellation
-        self.clock = clock
-        self.waiter = waiter or cancellation.wait
-        self.random = random or Random()
-        self.directory = directory / "rate-limits"
-        self.path = self.directory / f"{site}.json"
-        self.lease = FileLease(self.directory / f"{site}.lock")
-        self.state = RateLimitState()
+        self.site: str = TypeAdapter(Name).validate_python(site)
+        self.policy: RateLimitPolicy = policy
+        self.cancellation: Cancellation = cancellation
+        self.clock: Callable[[], float] = clock
+        self.waiter: Callable[[float], object] = waiter or cancellation.wait
+        self.random: Random = random or Random()
+        self.directory: Path = directory / "rate-limits"
+        self.path: Path = self.directory / f"{site}.json"
+        self.lease: FileLease = FileLease(self.directory / f"{site}.lock")
+        self.state: RateLimitState = RateLimitState()
 
     def check(self) -> None:
         """Make long cooldowns and ownership contention promptly cancellable."""

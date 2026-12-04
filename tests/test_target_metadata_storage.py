@@ -19,7 +19,7 @@ from audre.storage.tables import (
     TargetRow,
 )
 from audre.storage.tracking import CollectionTracking
-from test_retrieval_tracking import NOW, TrackingFixture
+from .test_retrieval_tracking import NOW, TrackingFixture
 
 
 def test_descriptions_refresh_creation_date_is_immutable_and_every_count_is_recorded(

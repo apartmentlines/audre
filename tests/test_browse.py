@@ -38,7 +38,7 @@ from audre.storage.tables import (
 )
 from audre.storage.materialization import RecordMaterializer
 from audre.domain.contracts import StoredRecord
-from browse_support import BrowseFixture
+from .browse_support import BrowseFixture
 
 
 @pytest.fixture
@@ -117,7 +117,7 @@ def test_summary_cache_is_bounded_detached_and_invalidated(data: BrowseFixture) 
         assert summary.last_observed == data.now
         for index in range(catalog.CACHE_SIZE + 1):
             catalog.summary(session, "discussion", f"missing{index}", boundary)
-        assert len(catalog._summaries) == catalog.CACHE_SIZE
+    assert catalog.summary_cache_size == catalog.CACHE_SIZE
 
 
 def test_empty_feed_changes_entity_watermark(data: BrowseFixture) -> None:
@@ -136,6 +136,7 @@ def test_header_provider_failure_never_publishes_partial_counts(data: BrowseFixt
 
     def classify(record: StoredRecord, schema: SchemaContext) -> Classification:
         """Return one known post then a failed result to detect partial-sum mistakes."""
+        del schema
         return Classification(kind="post") if record.id == 1 else Classification(unavailable=True)
 
     catalog = BrowseCatalog(data.entities, classify)
@@ -620,11 +621,13 @@ def test_large_feed_has_bounded_materialization_and_batched_queries(
         executemany: bool,
     ) -> None:
         """Count reads only, excluding transaction-control events."""
+        del connection, context, cursor, executemany, parameters
         if statement.lstrip().upper().startswith(("SELECT", "WITH")):
             statements.append(statement)
 
     def track_load(session: Session, value: object) -> None:
         """Count actual ORM payload rows, including pagination lookahead."""
+        del session
         if isinstance(value, RecordRow):
             loaded.append(value.id)
 

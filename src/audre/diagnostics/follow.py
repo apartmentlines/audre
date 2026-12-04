@@ -23,17 +23,17 @@ class EventFollower:
         client: NotificationClient | None = None,
         reconcile: Callable[[], None] | None = None,
     ) -> None:
-        self.reader = reader
-        self.request = LocalEventQuery.model_validate(request.model_dump())
-        self.client = client
-        self.reconcile = reconcile
+        self.reader: EventReader = reader
+        self.request: LocalEventQuery = LocalEventQuery.model_validate(request.model_dump())
+        self.client: NotificationClient | None = client
+        self.reconcile: Callable[[], None] | None = reconcile
         self.subscription: EventSubscription | None = None
-        self.cancelled = Signal()
-        self.position = request.after_event_id or 0
+        self.cancelled: Signal = Signal()
+        self.position: int = request.after_event_id or 0
         self.resume_cursor: str | None = None
-        self.reason = "snapshot_complete"
+        self.reason: str = "snapshot_complete"
         self.initial_scan: EventScan | None = None
-        self.prepared = False
+        self.prepared: bool = False
 
     def prepare(self) -> None:
         """Validate and subscribe before replacing a working viewer or starting a worker."""

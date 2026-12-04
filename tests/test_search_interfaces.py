@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from typing import NoReturn
+from meilisearch import Client
+
 import asyncio
 import io
 import json
@@ -36,13 +39,14 @@ from audre.users.observation import AuthorizedObservation
 from audre.users.service import UserService
 from audre.web.app import WebApplication, create_app
 from audre.web.service import WebService
-from test_runner import RunnerFixture
-from test_search import SearchFixture
-from test_mcp_transport import HTTPServer, MCPClient
+from .test_runner import RunnerFixture
+from .test_search import SearchFixture
+from .test_mcp_transport import HTTPServer, MCPClient
 
 
 def test_run_survives_search_outage_then_indexes_pending(monkeypatch: pytest.MonkeyPatch) -> None:
     """Successful target publication survives index failure and is repaired without recollection."""
+    del monkeypatch
     runner = RunnerFixture()
     try:
         fake = SearchFixture(runner.database)
@@ -55,7 +59,7 @@ def test_run_survives_search_outage_then_indexes_pending(monkeypatch: pytest.Mon
             states = list(session.scalars(select(SearchRecordRow)))
             assert states and all(state.confirmed is None for state in states)
         fake.client.get_version.side_effect = None
-        fake.backend._retry_at = 0
+        fake.backend.retry_at = 0
         fake.writer.after_publication()
         fake.index.get_documents.assert_not_called()
         with runner.database.read() as session:
@@ -73,6 +77,7 @@ def test_management_cli_and_repl_status_sync_clear(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Shared command grammar handles disabled services, nonzero failures, confirmation and success."""
+    del tmp_path
     Initializer().initialize()
     setup = PathResolver().resolve()
     database = Database(setup.paths.database_url(setup.settings))
@@ -98,14 +103,20 @@ def test_management_cli_and_repl_status_sync_clear(
         fixture.publication.publish([fixture.publication.record("one")])
         service = SearchService(setup, database, Credentials({}))
         service.backend, service.writer = fixture.backend, fixture.writer
-        monkeypatch.setattr("audre.cli.shell.SearchService", lambda *args: service)
+
+        def selected_search_service(*args: object) -> SearchService:
+            """Use the isolated search service for shell commands."""
+            del args
+            return service
+
+        monkeypatch.setattr("audre.cli.shell.SearchService", selected_search_service)
         for command in ("search sync", "search clear --yes", "search sync"):
             output.seek(0)
             output.truncate()
             shell.onecmd_plus_hooks(command)
             assert shell.command_status == 0, output.getvalue()
         fixture.client.get_version.side_effect = MeilisearchCommunicationError("offline")
-        fixture.backend._checked_until = 0
+        fixture.backend.checked_until = 0
         output.seek(0)
         output.truncate()
         shell.onecmd_plus_hooks("search sync")
@@ -122,9 +133,15 @@ def test_mcp_discovery_outage_and_thread_offloading(
     """Configured tools remain discoverable through outages and synchronous SDK work runs off-loop."""
     setup = PathResolver().resolve()
     setup.settings.meilisearch.enabled = True
+
+    def unavailable_version(self: Client) -> NoReturn:
+        """Simulate an unavailable search endpoint."""
+        del self
+        raise MeilisearchCommunicationError("offline")
+
     monkeypatch.setattr(
         "audre.search.backend.Client.get_version",
-        lambda self: (_ for _ in ()).throw(MeilisearchCommunicationError("offline")),
+        unavailable_version,
     )
     tools = ObservationTools(setup, database, no_auth=True, credentials=Credentials({}))
     transport = ObservationTransport(
@@ -139,6 +156,7 @@ def test_mcp_discovery_outage_and_thread_offloading(
     threads: list[int] = []
 
     def query(text: str, parameters: dict[str, object]) -> dict[str, object]:
+        del parameters, text
         threads.append(get_ident())
         return {"hits": list(fake.documents.values()), "estimatedTotalHits": 1}
 
@@ -172,6 +190,7 @@ def test_current_mcp_grants_and_revocation(database: Database, tmp_path: Path) -
     assert authorized.search(principal, SearchQuery(), reader).hits
 
     def revoked(text: str, parameters: dict[str, object]) -> dict[str, object]:
+        del parameters, text
         users.revoke("reader", "sample")
         return {"hits": list(fake.documents.values()), "estimatedTotalHits": 1}
 
@@ -229,9 +248,15 @@ def test_web_startup_outage_filters_and_disabled_navigation(
         app = create_app(database, {})
         assert app.test_client().get("/search", base_url="http://127.0.0.1:8001").status_code == 404
         setup.settings.meilisearch.enabled = True
+
+        def unavailable_version(self: Client) -> NoReturn:
+            """Simulate an unavailable search endpoint."""
+            del self
+            raise MeilisearchCommunicationError("offline")
+
         monkeypatch.setattr(
             "audre.search.backend.Client.get_version",
-            lambda self: (_ for _ in ()).throw(MeilisearchCommunicationError("offline")),
+            unavailable_version,
         )
         service = WebService(setup, database, credentials=Credentials({}))
         browser = service.app.test_client()

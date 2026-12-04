@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.sites.traversal import TargetDeadline
+
 from audre.diagnostics.progress import CollectionProgress
 
 from datetime import UTC, datetime
@@ -52,17 +54,19 @@ class RedditRetrieval:
         settings: RedditRetrievalSettings,
         context: TargetReadContext,
     ) -> None:
-        self.site = site
-        self.requested_target = target
-        self.target = RedditTarget(target)
-        self.context = context
-        self.browser = context.browser
-        self.scope = CollectionScope(
+        self.site: FormLoginSite = site
+        self.requested_target: str = target
+        self.target: RedditTarget = RedditTarget(target)
+        self.context: TargetReadContext = context
+        self.browser: CollectionBrowserOperations = context.browser
+        self.scope: CollectionScope = CollectionScope(
             entity=context.entity.name, site="reddit", target=self.target.url
         )
-        self.deadline = context.attempt.target(self.scope, settings.collection_timeout_seconds)
-        self.accumulator = SourceAccumulator(context, self.target.url)
-        self.windows = {
+        self.deadline: TargetDeadline = context.attempt.target(
+            self.scope, settings.collection_timeout_seconds
+        )
+        self.accumulator: SourceAccumulator = SourceAccumulator(context, self.target.url)
+        self.windows: dict[str, SourceWindow] = {
             name: SourceWindow(
                 context.attempt.run_start,
                 settings,
@@ -71,14 +75,14 @@ class RedditRetrieval:
             for name in ("posts", "comments")
         }
         self.expanded: dict[str, RedditDiscussion] = {}
-        self.context_fetches = 0
+        self.context_fetches: int = 0
         self.unavailable: dict[str, IndividualUnavailable] = {}
         self.comment_exclusions: dict[str, IndividualExclusion] = {}
         self.comment_discards: dict[str, IndividualExclusion] = {}
-        self.discussion_expansions = 0
-        self.progress = CollectionProgress(context.emit, self.scope)
-        self.active_pass = "preflight"
-        self.feed_batches = 0
+        self.discussion_expansions: int = 0
+        self.progress: CollectionProgress = CollectionProgress(context.emit, self.scope)
+        self.active_pass: str = "preflight"
+        self.feed_batches: int = 0
 
     def check(self) -> None:
         """Honor cancellation, ownership and the same target budget at every work boundary."""

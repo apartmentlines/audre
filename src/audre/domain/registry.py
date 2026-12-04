@@ -12,7 +12,7 @@ class Registry[T]:
     """Register named implementations and reject ambiguous or missing references."""
 
     def __init__(self, kind: str) -> None:
-        self.kind = kind
+        self.kind: str = kind
         self._entries: dict[str, T] = {}
 
     def register(self, name: str, implementation: T) -> None:
@@ -45,6 +45,6 @@ class Components:
     """Independent site, step and provider registries for one application."""
 
     def __init__(self) -> None:
-        self.sites = Registry[Site]("site")
-        self.steps = Registry[StepImplementation]("step")
-        self.providers = Registry[Provider]("provider")
+        self.sites: Registry[Site] = Registry[Site]("site")
+        self.steps: Registry[StepImplementation] = Registry[StepImplementation]("step")
+        self.providers: Registry[Provider] = Registry[Provider]("provider")

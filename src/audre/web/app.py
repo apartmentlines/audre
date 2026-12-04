@@ -36,15 +36,19 @@ class WebApplication:
         registry: PresentationRegistry | None = None,
         search: SearchService | None = None,
     ) -> None:
-        self.settings = (settings or WebSettings()).model_copy(deep=True)
-        self.search = search
-        self.address = WebAddress.resolve(self.settings)
-        self.entities = {name: entity.model_copy(deep=True) for name, entity in entities.items()}
-        self.registry = registry if registry is not None else PresentationRegistry.builtins()
+        self.settings: WebSettings = (settings or WebSettings()).model_copy(deep=True)
+        self.search: SearchService | None = search
+        self.address: WebAddress = WebAddress.resolve(self.settings)
+        self.entities: dict[str, Entity] = {
+            name: entity.model_copy(deep=True) for name, entity in entities.items()
+        }
+        self.registry: PresentationRegistry = (
+            registry if registry is not None else PresentationRegistry.builtins()
+        )
         self.registry.adapters.resolve("generic")
         for entity in self.entities.values():
             self.registry.selections(entity.presentation)
-        self.presentation = PresentationService(self.registry)
+        self.presentation: PresentationService = PresentationService(self.registry)
         classification = ClassificationService(self.registry)
 
         def classify(record: StoredRecord, schema: SchemaContext) -> Classification:
@@ -52,11 +56,11 @@ class WebApplication:
             entity = self.entities.get(record.entity)
             return classification.classify(record, schema, entity.presentation if entity else None)
 
-        self.browse = BrowseQueries(
+        self.browse: BrowseQueries = BrowseQueries(
             database, self.entities, classify, max_context_records=self.settings.max_context_records
         )
-        self.analytics = AnalyticsService(database, self.entities, self.registry)
-        self.app = Flask(__name__)
+        self.analytics: AnalyticsService = AnalyticsService(database, self.entities, self.registry)
+        self.app: Flask = Flask(__name__)
         self.app.config.update(DEBUG=False, TESTING=False, MAX_CONTENT_LENGTH=65536)
         self.app.extensions["audre"] = self
         self.app.context_processor(
@@ -70,7 +74,7 @@ class WebApplication:
         self.app.register_error_handler(Exception, self.unexpected_error)
         from audre.web.routes import WebRoutes
 
-        self.routes = WebRoutes(self)
+        self.routes: WebRoutes = WebRoutes(self)
 
     def request_boundary(self) -> None:
         """Validate transport before reading data; never honor proxy or arbitrary redirect headers."""
@@ -131,6 +135,7 @@ class WebApplication:
 
     def database_error(self, error: SQLAlchemyError) -> Response:
         """Treat unavailable storage as an error without exposing SQL or database URLs."""
+        del error
         logger.warning("Web database read unavailable")
         return self.error("Stored data is temporarily unavailable. Retry this view.", 503)
 
@@ -140,6 +145,7 @@ class WebApplication:
 
     def unexpected_error(self, error: Exception) -> Response:
         """Sanitize unexpected failures without enabling the interactive debugger."""
+        del error
         logger.error("Web request failed")
         return self.error(
             "Unable to display stored data. Check local diagnostic logs and retry.", 500

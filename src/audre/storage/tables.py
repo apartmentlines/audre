@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+from sqlalchemy.types import TypeEngine
+
+from sqlalchemy import Constraint
+
+from typing import ClassVar
+
+from typing import override
+
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -29,9 +37,10 @@ from audre.domain.contracts import JsonObject
 class UTCDateTime(TypeDecorator[datetime]):
     """Normalize aware instants and restore UTC after SQLite's naive decoding."""
 
-    impl = DateTime(timezone=True)
-    cache_ok = True
+    impl: TypeEngine[datetime] | type[TypeEngine[datetime]] = DateTime(timezone=True)
+    cache_ok: bool | None = True
 
+    @override
     def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
         """Reject ambiguous local times before any database write."""
         if value is None:
@@ -40,6 +49,7 @@ class UTCDateTime(TypeDecorator[datetime]):
             raise ValueError("database timestamps must be timezone-aware")
         return value.astimezone(UTC)
 
+    @override
     def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
         """Return UTC-aware values consistently across database drivers."""
         if value is None:
@@ -50,7 +60,7 @@ class UTCDateTime(TypeDecorator[datetime]):
 class Base(DeclarativeBase):
     """Declarative base with stable names for portable migration constraints."""
 
-    metadata = MetaData(
+    metadata: ClassVar[MetaData] = MetaData(
         naming_convention={
             "ix": "ix_%(table_name)s_%(column_0_name)s",
             "uq": "uq_%(table_name)s_%(column_0_name)s",
@@ -64,14 +74,14 @@ class Base(DeclarativeBase):
 class EntityRow(Base):
     """A configured data namespace, usable for grants before collection."""
 
-    __tablename__ = "entities"
+    __tablename__: str = "entities"
     name: Mapped[str] = mapped_column(String(100), primary_key=True)
 
 
 class EntitySchemaRow(Base):
     """Immutable schema/meaning snapshot for interpreting a record version."""
 
-    __tablename__ = "entity_schemas"
+    __tablename__: str = "entity_schemas"
     entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
     version: Mapped[str] = mapped_column(String(100), primary_key=True)
     definition: Mapped[JsonObject] = mapped_column(JSON)
@@ -81,7 +91,7 @@ class EntitySchemaRow(Base):
 class PublicationRow(Base):
     """Permanent provenance independent of expiring diagnostic run/attempt rows."""
 
-    __tablename__ = "publications"
+    __tablename__: str = "publications"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str] = mapped_column(String(36), index=True)
     attempt_id: Mapped[str] = mapped_column(String(36), unique=True)
@@ -99,7 +109,7 @@ class PublicationRow(Base):
 class TargetResolutionRow(Base):
     """Committed target aliases; never execution position or uncommitted traversal state."""
 
-    __tablename__ = "target_resolutions"
+    __tablename__: str = "target_resolutions"
     entity: Mapped[str] = mapped_column(ForeignKey("entities.name"), primary_key=True)
     requested_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     requested: Mapped[str] = mapped_column(Text)
@@ -110,8 +120,10 @@ class TargetResolutionRow(Base):
 class TargetRow(Base):
     """Current descriptive metadata within an entity's canonical site target namespace."""
 
-    __tablename__ = "targets"
-    __table_args__ = (UniqueConstraint("entity", "site", "target_digest", name="uq_targets_scope"),)
+    __tablename__: str = "targets"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
+        UniqueConstraint("entity", "site", "target_digest", name="uq_targets_scope"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     entity: Mapped[str] = mapped_column(ForeignKey("entities.name"))
     site: Mapped[str] = mapped_column(String(100))
@@ -128,8 +140,8 @@ class TargetRow(Base):
 class TargetMetricRow(Base):
     """One dated measurement per target publication, including unchanged or unavailable counts."""
 
-    __tablename__ = "target_metrics"
-    __table_args__ = (
+    __tablename__: str = "target_metrics"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         CheckConstraint("member_count IS NULL OR member_count >= 0", name="nonnegative_members"),
         Index("ix_target_metrics_observed", "target_id", "observed_at"),
     )
@@ -142,8 +154,8 @@ class TargetMetricRow(Base):
 class FeedTrackingRow(Base):
     """Atomically committed per-community feed coverage independent of source records."""
 
-    __tablename__ = "feed_tracking"
-    __table_args__ = (
+    __tablename__: str = "feed_tracking"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         CheckConstraint(
             "newest_timestamp IS NULL OR newest_timestamp <= last_completed_run",
             name="timestamp_within_run",
@@ -162,8 +174,8 @@ class FeedTrackingRow(Base):
 class RecordRow(Base):
     """One generic source item with entity-local identity and parent constraints."""
 
-    __tablename__ = "records"
-    __table_args__ = (
+    __tablename__: str = "records"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         UniqueConstraint("entity", "identity_digest", name="uq_record_identity"),
         UniqueConstraint("entity", "id", name="uq_record_entity_id"),
         ForeignKeyConstraint(
@@ -204,7 +216,7 @@ class RecordRow(Base):
 class SearchIndexRow(Base):
     """Persist installation identity and an unfinished remote mutation independently of records."""
 
-    __tablename__ = "search_index"
+    __tablename__: str = "search_index"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     uid: Mapped[str] = mapped_column(String(64), unique=True)
     endpoint: Mapped[str | None] = mapped_column(Text)
@@ -217,7 +229,7 @@ class SearchIndexRow(Base):
 class SearchRecordRow(Base):
     """Retain desired state and deletion tombstones even after source records are removed."""
 
-    __tablename__ = "search_records"
+    __tablename__: str = "search_records"
     record_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     entity: Mapped[str] = mapped_column(String(100), index=True)
     desired: Mapped[str | None] = mapped_column(String(64))
@@ -229,7 +241,7 @@ class SearchRecordRow(Base):
 class RecordObservationRow(Base):
     """Permanent collection provenance, including recollection by other profiles."""
 
-    __tablename__ = "record_observations"
+    __tablename__: str = "record_observations"
     record_id: Mapped[int] = mapped_column(ForeignKey("records.id"), primary_key=True)
     publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"), primary_key=True)
     source_posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -242,8 +254,8 @@ class RecordObservationRow(Base):
 class RevisionRow(Base):
     """Previous record content retained by version policy, outside audit retention."""
 
-    __tablename__ = "record_revisions"
-    __table_args__ = (
+    __tablename__: str = "record_revisions"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         ForeignKeyConstraint(
             ["entity", "schema_version"], ["entity_schemas.entity", "entity_schemas.version"]
         ),
@@ -261,7 +273,7 @@ class RevisionRow(Base):
 class RunRow(Base):
     """Expirable profile-run audit state, never durable execution state."""
 
-    __tablename__ = "runs"
+    __tablename__: str = "runs"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     profile: Mapped[str] = mapped_column(String(100), index=True)
     config_reference: Mapped[str] = mapped_column(Text)
@@ -277,7 +289,7 @@ class RunRow(Base):
 class AttemptRow(Base):
     """Plan or target audit status, without resumable collection state."""
 
-    __tablename__ = "attempts"
+    __tablename__: str = "attempts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
     plan: Mapped[str] = mapped_column(String(100))
@@ -292,7 +304,7 @@ class AttemptRow(Base):
 class AttemptEntityRow(Base):
     """Explicit authorization scope for a plan attempt."""
 
-    __tablename__ = "attempt_entities"
+    __tablename__: str = "attempt_entities"
     attempt_id: Mapped[str] = mapped_column(
         ForeignKey("attempts.id", ondelete="CASCADE"), primary_key=True
     )
@@ -302,8 +314,10 @@ class AttemptEntityRow(Base):
 class EventStreamRow(Base):
     """Retain generation and committed event position independently of event retention."""
 
-    __tablename__ = "event_stream"
-    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+    __tablename__: str = "event_stream"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
+        CheckConstraint("id = 1", name="singleton"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     generation: Mapped[str] = mapped_column(String(36))
     high_water: Mapped[int] = mapped_column(Integer, default=0)
@@ -313,8 +327,10 @@ class EventStreamRow(Base):
 class EventGapRow(Base):
     """Record compact deletion intervals with minimal scope and no event contents."""
 
-    __tablename__ = "event_gaps"
-    __table_args__ = (CheckConstraint("first_id <= last_id", name="ordered_interval"),)
+    __tablename__: str = "event_gaps"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
+        CheckConstraint("first_id <= last_id", name="ordered_interval"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     first_id: Mapped[int] = mapped_column(Integer, index=True)
     last_id: Mapped[int] = mapped_column(Integer, index=True)
@@ -325,8 +341,8 @@ class EventGapRow(Base):
 class EventRow(Base):
     """Sanitized historical diagnostics committed independently of publication."""
 
-    __tablename__ = "events"
-    __table_args__ = (
+    __tablename__: str = "events"
+    __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         Index("ix_events_run_id_id", "run_id", "id"),
         Index("ix_events_operation_id", "operation", "id"),
         Index("ix_events_attempt_id_id", "attempt_id", "id"),
@@ -355,7 +371,7 @@ class EventRow(Base):
 class EventEntityRow(Base):
     """Entity-scoped event details, filterable before exposing remote summaries."""
 
-    __tablename__ = "event_entities"
+    __tablename__: str = "event_entities"
     event_id: Mapped[int] = mapped_column(
         ForeignKey("events.id", ondelete="CASCADE"), primary_key=True
     )
@@ -366,7 +382,7 @@ class EventEntityRow(Base):
 class ArtifactRow(Base):
     """Managed evidence metadata surviving file expiry until audit cleanup."""
 
-    __tablename__ = "artifacts"
+    __tablename__: str = "artifacts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     event_id: Mapped[int | None] = mapped_column(ForeignKey("events.id", ondelete="SET NULL"))
     run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
@@ -381,7 +397,7 @@ class ArtifactRow(Base):
 class UserRow(Base):
     """Stable local account subject and credential revocation generation."""
 
-    __tablename__ = "users"
+    __tablename__: str = "users"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     username: Mapped[str] = mapped_column(String(100), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
@@ -392,7 +408,7 @@ class UserRow(Base):
 class GrantRow(Base):
     """Explicit entity grants; deleting accounts never deletes entity content."""
 
-    __tablename__ = "user_grants"
+    __tablename__: str = "user_grants"
     user_id: Mapped[str] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
@@ -402,7 +418,7 @@ class GrantRow(Base):
 class OAuthClientRow(Base):
     """Persist OAuth registration metadata and a client-secret hash where used."""
 
-    __tablename__ = "oauth_clients"
+    __tablename__: str = "oauth_clients"
     client_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     client_secret_hash: Mapped[str | None] = mapped_column(Text)
     client_metadata: Mapped[JsonObject] = mapped_column(JSON)
@@ -412,7 +428,7 @@ class OAuthClientRow(Base):
 class OAuthCodeRow(Base):
     """One-use authorization codes stored by digest for Authlib grant handling."""
 
-    __tablename__ = "oauth_codes"
+    __tablename__: str = "oauth_codes"
     code_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     client_id: Mapped[str] = mapped_column(
         ForeignKey("oauth_clients.client_id", ondelete="CASCADE")
@@ -430,7 +446,7 @@ class OAuthCodeRow(Base):
 class OAuthTokenRow(Base):
     """Opaque token digests with resource binding, expiry and revocation state."""
 
-    __tablename__ = "oauth_tokens"
+    __tablename__: str = "oauth_tokens"
     token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     refresh_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
     client_id: Mapped[str] = mapped_column(
@@ -449,6 +465,6 @@ class OAuthTokenRow(Base):
 class ServiceSecretRow(Base):
     """Service-owned signing/session material protected by installation access."""
 
-    __tablename__ = "service_secrets"
+    __tablename__: str = "service_secrets"
     name: Mapped[str] = mapped_column(String(100), primary_key=True)
     value: Mapped[str] = mapped_column(Text)

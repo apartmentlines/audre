@@ -20,9 +20,9 @@ class IndividualUnavailable(AudreError):
 
     def __init__(self, post_id: str, reason: Literal["deleted", "removed", "unavailable"]) -> None:
         super().__init__("Source explicitly reported this individual discussion unavailable")
-        self.post_id = post_id
+        self.post_id: str = post_id
         self.reason: Literal["deleted", "removed", "unavailable"] = reason
-        self.verified_at = datetime.now(UTC)
+        self.verified_at: datetime = datetime.now(UTC)
 
 
 class DiscussionControl(Contract):
@@ -95,11 +95,11 @@ class DiscussionTraversal:
         deadline: TargetDeadline,
         check: Callable[[], None],
     ) -> None:
-        self.adapter = adapter
-        self.deadline = deadline
-        self.check = check
-        self.progress = TraversalProgress()
-        self.expansions = 0
+        self.adapter: DiscussionAdapter = adapter
+        self.deadline: TargetDeadline = deadline
+        self.check: Callable[[], None] = check
+        self.progress: TraversalProgress = TraversalProgress()
+        self.expansions: int = 0
 
     def checkpoint(self) -> None:
         """Check ownership/cancellation and the shared target budget between work units."""

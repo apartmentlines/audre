@@ -20,7 +20,7 @@ class BrowserActionTrace:
 
     def __init__(self, limit: int = 1000) -> None:
         self.entries: deque[JsonObject] = deque(maxlen=limit)
-        self.dropped = 0
+        self.dropped: int = 0
 
     def record(self, operation: str, started: float, error: str | None) -> None:
         """Accept no URL, selector, expression, entered value or network payload."""
@@ -47,10 +47,10 @@ class BrowserActionTrace:
 class BrowserEvidence:
     """Read an authenticated page without navigating, fetching assets or examining session state."""
 
-    excluded = "input, textarea, select, [contenteditable], iframe, canvas, svg, img, video"
+    excluded: str = "input, textarea, select, [contenteditable], iframe, canvas, svg, img, video"
 
     def __init__(self, redactor: SecretRedactor) -> None:
-        self.redactor = redactor
+        self.redactor: SecretRedactor = redactor
 
     def require_safe_page(
         self, page: Page, login_url: str, marker: str, challenge_paths: tuple[str, ...] = ()

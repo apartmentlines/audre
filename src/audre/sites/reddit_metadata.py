@@ -19,7 +19,7 @@ from audre.sites.traversal import TargetDeadline
 class RedditMetadata:
     """Use the source's community document because sidebar activity counts are not membership."""
 
-    snapshot = """() => {
+    snapshot: str = """() => {
         const text = document.body.innerText;
         if (text.length > 1048576) throw new Error('Reddit metadata exceeds parsing budget');
         return text;

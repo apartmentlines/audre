@@ -27,13 +27,13 @@ class DiscussionDOMState(Contract):
 class DiscussionDOM:
     """Walk scoped light/shadow DOM with finite parsing and settling budgets."""
 
-    expansion_pattern = (
+    expansion_pattern: str = (
         r"^(?:(?:View|Load|Show|See) (?:[0-9]+ |more |previous )*"
-        r"(?:comments?|repl(?:y|ies))|[0-9]+ repl(?:y|ies)|More replies|"
-        r"Expand comment|Read more|See more|Show more)$"
+        + r"(?:comments?|repl(?:y|ies))|[0-9]+ repl(?:y|ies)|More replies|"
+        + r"Expand comment|Read more|See more|Show more)$"
     )
 
-    inspector = """() => {
+    inspector: str = """() => {
         const visible = e => e.getClientRects().length > 0 &&
             getComputedStyle(e).visibility !== 'hidden' &&
             getComputedStyle(e).display !== 'none';
@@ -154,9 +154,9 @@ class DiscussionDOM:
         *,
         pattern: str | None = None,
     ) -> None:
-        self.browser = browser
-        self.deadline = deadline
-        self.expression = self.inspector.replace("ROOTS", roots).replace(
+        self.browser: CollectionBrowserOperations = browser
+        self.deadline: TargetDeadline = deadline
+        self.expression: str = self.inspector.replace("ROOTS", roots).replace(
             "PATTERN", json.dumps(pattern or self.expansion_pattern)
         )
 

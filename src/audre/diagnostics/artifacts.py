@@ -26,10 +26,10 @@ class ArtifactStore:
         settings: DiagnosticsSettings,
         redactor: SecretRedactor,
     ) -> None:
-        self.root = state_dir.resolve() / "diagnostics" / "artifacts"
-        self.database = database
-        self.settings = settings
-        self.redactor = redactor
+        self.root: Path = state_dir.resolve() / "diagnostics" / "artifacts"
+        self.database: Database = database
+        self.settings: DiagnosticsSettings = settings
+        self.redactor: SecretRedactor = redactor
 
     def write_text(
         self,

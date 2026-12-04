@@ -47,7 +47,7 @@ class InitializationResult(Contract):
 class Initializer:
     """Generate complete templates and initialize the selected database through Alembic."""
 
-    template_paths = (
+    template_paths: tuple[str, ...] = (
         ".env.example",
         "entities/facebook_groups.toml",
         "entities/reddit_subreddits.toml",
@@ -57,7 +57,7 @@ class Initializer:
     )
 
     def __init__(self, resolver: PathResolver | None = None) -> None:
-        self.resolver = resolver or PathResolver()
+        self.resolver: PathResolver = resolver or PathResolver()
 
     def initialize(self, overrides: DirectoryOverrides | None = None) -> InitializationResult:
         """Create missing files, preserve existing files and upgrade the selected schema."""

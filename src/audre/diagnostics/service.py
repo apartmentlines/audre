@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from audre.storage.database import Database
+
 import json
 import os
 import socket
@@ -39,11 +41,11 @@ class DiagnosticService:
     """Keep local maintenance and exports scoped to owned diagnostic resources."""
 
     def __init__(self, setup: Setup, writer: EventWriter) -> None:
-        self.setup = setup
-        self.writer = writer
-        self.database = writer.database
-        self.queries = DiagnosticQueries(self.database, setup.paths.state_dir)
-        self.artifacts = ArtifactStore(
+        self.setup: Setup = setup
+        self.writer: EventWriter = writer
+        self.database: Database = writer.database
+        self.queries: DiagnosticQueries = DiagnosticQueries(self.database, setup.paths.state_dir)
+        self.artifacts: ArtifactStore = ArtifactStore(
             setup.paths.state_dir, self.database, setup.settings.diagnostics, writer.redactor
         )
 
@@ -207,9 +209,9 @@ class DiagnosticService:
             "README.txt",
             self.writer.redactor.text(
                 f"AUDRE diagnostic export\nRun: {run_id}\nProfile: {summary['profile']}\n"
-                f"Outcome: {summary['outcome']}\nWarnings: {summary['warning_count']}\nErrors: {summary['error_count']}\n"
-                "See summary.json, events.jsonl, runtime.json and evidence.json.\n"
-                "Active-run summaries can change after export. No browser profiles or credential files are included.\n"
+                + f"Outcome: {summary['outcome']}\nWarnings: {summary['warning_count']}\nErrors: {summary['error_count']}\n"
+                + "See summary.json, events.jsonl, runtime.json and evidence.json.\n"
+                + "Active-run summaries can change after export. No browser profiles or credential files are included.\n"
             ),
         )
         self.write_json(

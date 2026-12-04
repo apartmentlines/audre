@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import io
 import json
 from datetime import UTC, datetime
@@ -22,7 +24,7 @@ from audre.diagnostics.events import EventWriter
 from audre.diagnostics.follow import EventFollower
 from audre.diagnostics.reader import EventReader
 from audre.diagnostics.redaction import SecretRedactor
-from audre.domain.contracts import Event
+from audre.domain.contracts import Event, JsonObject
 from audre.domain.errors import ConfigurationError
 from audre.domain.event_queries import LocalEventQuery
 from audre.storage.database import Database
@@ -33,16 +35,19 @@ class FlushedOutput(io.StringIO):
 
     def __init__(self, *, tty: bool = False, broken: bool = False) -> None:
         super().__init__()
-        self.tty = tty
-        self.broken = broken
-        self.flushes = 0
+        self.tty: bool = tty
+        self.broken: bool = broken
+        self.flushes: int = 0
 
+    @override
     def isatty(self) -> bool:
         return self.tty
 
+    @override
     def flush(self) -> None:
         self.flushes += 1
 
+    @override
     def write(self, value: str) -> int:
         if self.broken:
             raise BrokenPipeError()
@@ -53,11 +58,11 @@ class AlertHarness:
     """Simulate public cmd2 alert delivery while deliberately pausing its prompt."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.output = io.StringIO()
-        self.app = AudreShell(stdout=self.output, stdin=io.StringIO())
-        self.controller = ReplLogController(self.app)
+        self.output: io.StringIO = io.StringIO()
+        self.app: AudreShell = AudreShell(stdout=self.output, stdin=io.StringIO())
+        self.controller: ReplLogController = ReplLogController(self.app)
         self.alerts: list[RenderableType] = []
-        self.ready = Signal()
+        self.ready: Signal = Signal()
         monkeypatch.setattr(self.app, "add_alert", self.add)
         original = self.controller.deliver
 
@@ -68,6 +73,7 @@ class AlertHarness:
         monkeypatch.setattr(self.controller, "deliver", deliver)
 
     def add(self, *, msg: RenderableType, soft_wrap: bool = False) -> None:
+        del soft_wrap
         self.alerts.append(msg)
         self.ready.set()
 
@@ -82,7 +88,7 @@ def test_rendering_colors_literal_content_wrapping_and_plain_output(
     """Color is supplementary, malicious markup stays literal and details wrap."""
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
-    row = {
+    row: JsonObject = {
         "id": 1,
         "occurred_at": "2026-01-01T12:34:56Z",
         "severity": "warning",

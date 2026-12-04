@@ -12,6 +12,7 @@ class PromptShell(AudreShell):
 
     def do_question(self, statement: Statement) -> None:
         """Ask one exclusive question while background event display is suspended."""
+        del statement
         answer = self.read_input("EXCLUSIVE-QUESTION: ")
         self.poutput(f"ANSWER:{answer}")
 

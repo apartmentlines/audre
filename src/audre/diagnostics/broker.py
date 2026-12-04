@@ -52,21 +52,24 @@ class Registration:
 class NotificationBroker:
     """Multiplex independent subscribers and coalesce wakeups with a change counter."""
 
+    wake_read: socket.socket
+    wake_write: socket.socket
+
     def __init__(
         self, endpoint: NotificationEndpoint, settings: TransportSettings | None = None
     ) -> None:
-        self.endpoint = endpoint
-        self.settings = settings or TransportSettings()
-        self.selector = selectors.DefaultSelector()
+        self.endpoint: NotificationEndpoint = endpoint
+        self.settings: TransportSettings = settings or TransportSettings()
+        self.selector: selectors.BaseSelector = selectors.DefaultSelector()
         self.peers: set[Peer] = set()
         self.pending: dict[str, Registration] = {}
-        self.counter = 0
-        self.reason = "started"
+        self.counter: int = 0
+        self.reason: str = "started"
         self.completed: queue.Queue[str] = queue.Queue(maxsize=self.settings.maximum_pending)
         self.wake_read, self.wake_write = socket.socketpair()
         self.wake_read.setblocking(False)
         self.wake_write.setblocking(False)
-        self.idle_since = time.monotonic()
+        self.idle_since: float = time.monotonic()
 
     def serve(self) -> None:
         """Hold a lifetime lease and accept clients until the service is truly idle."""

@@ -78,9 +78,9 @@ class RecordNormalizer:
     """Apply configured identity/schema rules and emit parents before their children."""
 
     def __init__(self, entity: Entity, identities: IdentityResolution | None = None) -> None:
-        self.entity = entity
-        self.identities = identities or IdentityResolver()
-        self.payloads = PayloadValidator(entity)
+        self.entity: Entity = entity
+        self.identities: IdentityResolution = identities or IdentityResolver()
+        self.payloads: PayloadValidator = PayloadValidator(entity)
 
     def validate_entity(self) -> None:
         """Reject incompatible source schemas and depth-dependent identities before browsing.

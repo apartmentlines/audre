@@ -25,19 +25,21 @@ from audre.sites.traversal import TargetDeadline
 class FacebookDiscussion:
     """Capture source responses before navigation and keep all controls inside the active post."""
 
-    roots = """(() => {
+    roots: str = """(() => {
         const visible = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
         const visibleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
         const dialogs = visibleDialogs.filter(e=>!visibleDialogs.some(other=>other!==e && e.contains(other)));
         if (dialogs.length > 1) throw new Error('Ambiguous active discussion dialogs');
         return dialogs.length ? dialogs : [...document.querySelectorAll('main,[role="main"]')];
     })()"""
-    all_comments = (
+    all_comments: str = (
         '[role="button"]:visible:is(:text-is("All comments"),:has(:text-is("All comments")))'
     )
-    sort_control = '[role="button"]:visible:is(:text-is("Most relevant"),:has(:text-is("Most relevant")),:text-is("Newest"),:has(:text-is("Newest")))'
-    active_dialog = '[role="dialog"]:visible:not(:has([role="dialog"]:visible))'
-    unavailable_dialog = """() => {
+    sort_control: str = (
+        '[role="button"]:visible:is(:text-is("Most relevant"),:has(:text-is("Most relevant")),:text-is("Newest"),:has(:text-is("Newest")))'
+    )
+    active_dialog: str = '[role="dialog"]:visible:not(:has([role="dialog"]:visible))'
+    unavailable_dialog: str = """() => {
         const visible = e => e.getClientRects().length > 0
             && getComputedStyle(e).visibility !== 'hidden';
         const visibleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
@@ -61,15 +63,15 @@ class FacebookDiscussion:
         deadline: TargetDeadline,
     ) -> None:
         target.post_url(post_id)
-        self.browser = browser
-        self.site = site
-        self.target = target
-        self.post_id = post_id
-        self.deadline = deadline
-        self.data = FacebookData(target)
-        self.page = FacebookPage(browser, self.data)
-        self.dom = DiscussionDOM(browser, self.roots, deadline)
-        self.stack = ExitStack()
+        self.browser: CollectionBrowserOperations = browser
+        self.site: FormLoginSite = site
+        self.target: FacebookTarget = target
+        self.post_id: str = post_id
+        self.deadline: TargetDeadline = deadline
+        self.data: FacebookData = FacebookData(target)
+        self.page: FacebookPage = FacebookPage(browser, self.data)
+        self.dom: DiscussionDOM = DiscussionDOM(browser, self.roots, deadline)
+        self.stack: ExitStack[bool | None] = ExitStack()
         self.responses: ResponseMessages | None = None
 
     def __enter__(self) -> Self:
@@ -107,7 +109,7 @@ class FacebookDiscussion:
         notice = self.data.disabled_comment_notices.get(self.post_id)
         return self.browser.visible(
             f'{scope} :is(:text-is("No comments yet"),'
-            ':text-matches("^.+ turned off commenting for this post[.]$"))'
+            + ':text-matches("^.+ turned off commenting for this post[.]$"))'
         ) or (
             notice is not None
             and self.browser.visible(f"{scope} :text-is({json.dumps(notice, ensure_ascii=False)})")

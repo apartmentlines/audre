@@ -17,16 +17,16 @@ from audre.sites.collection import SourceItem, SourceReference
 class RedditTarget:
     """Keep subreddit identity case-insensitive and constrain all thread navigation."""
 
-    origin = "https://www.reddit.com"
-    hosts = {"reddit.com", "www.reddit.com"}
+    origin: str = "https://www.reddit.com"
+    hosts: set[str] = {"reddit.com", "www.reddit.com"}
 
     def __init__(self, url: str) -> None:
         location = urlsplit(url)
         match = re.fullmatch(r"/r/([A-Za-z0-9_]+)/?", location.path)
         if not self.valid_origin(url) or match is None:
             raise ConfigurationError("Reddit target must be an HTTPS subreddit URL")
-        self.name = match.group(1).lower()
-        self.url = f"{self.origin}/r/{self.name}/"
+        self.name: str = match.group(1).lower()
+        self.url: str = f"{self.origin}/r/{self.name}/"
 
     @classmethod
     def valid_origin(cls, url: str) -> bool:
@@ -115,7 +115,7 @@ class RedditData:
     """Accumulate observed threads without guessing missing content or parent identity."""
 
     def __init__(self, target: RedditTarget) -> None:
-        self.target = target
+        self.target: RedditTarget = target
         self.posts: dict[str, RedditPost] = {}
         self.comments: dict[str, RedditComment] = {}
         self.continuations: dict[str, None] = {}

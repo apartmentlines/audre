@@ -17,7 +17,7 @@ from audre.sites.facebook_data import FacebookTarget
 from audre.sites.facebook_feed_browser import FacebookFeedBrowser
 from audre.sites.facebook_feeds import FacebookFeedBatch, FacebookFeedMode
 from audre.sites.traversal import TargetDeadline
-from test_facebook_feeds import FacebookFeedPackets
+from .test_facebook_feeds import FacebookFeedPackets
 from audre.domain.interfaces import ResponseMessages
 
 
@@ -28,15 +28,15 @@ def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
 ) -> None:
     """Detach failed initial captures before restart, then capture fresh pagination responses."""
     fixture = FacebookFeedFixture()
-    launch = BrowserSession._launch
-    read_open = FacebookFeedBrowser._read_open
+    launch = BrowserSession.launch
+    read_open = FacebookFeedBrowser.read_open
     calls = 0
     captures: list[ResponseMessages] = []
 
     def routed_launch(session: BrowserSession) -> None:
         launch(session)
-        session._owned_page().context.route("**/*", fixture.route)
-        session._owned_page().set_viewport_size({"width": 1280, "height": 720})
+        session.owned_page().context.route("**/*", fixture.route)
+        session.owned_page().set_viewport_size({"width": 1280, "height": 720})
 
     def read(feed: FacebookFeedBrowser, mode: FacebookFeedMode) -> FacebookFeedBatch:
         nonlocal calls
@@ -48,18 +48,16 @@ def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
             raise BrowserTimeout("incomplete source page")
         return result
 
-    monkeypatch.setattr(BrowserSession, "_launch", routed_launch)
-    monkeypatch.setattr(FacebookFeedBrowser, "_read_open", read)
+    monkeypatch.setattr(BrowserSession, "launch", routed_launch)
+    monkeypatch.setattr(FacebookFeedBrowser, "read_open", read)
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     deadline = TargetDeadline(120)
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "restart-feed", PacingPolicy("fast")) as browser:
-            original = browser._owned_page()
+            original = browser.owned_page()
             with FacebookFeedBrowser(browser, Facebook(), target, deadline) as feed:
                 assert feed.open("CHRONOLOGICAL").entries[0].source_identity == "10"
-                assert (
-                    original.is_closed() and browser._owned_page().context is not original.context
-                )
+                assert original.is_closed() and browser.owned_page().context is not original.context
                 assert deadline.read_retries == 2 and deadline.browser_restarts == 1
                 assert len({id(capture) for capture in captures}) == 4
                 assert all(capture.drain() == [] for capture in captures[:-1])
@@ -71,16 +69,16 @@ def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
                         break
                 assert [entry.source_identity for entry in batch.entries] == ["20"]
                 assert fixture.responses == 1
-            assert not browser._response_captures
+            assert not browser.response_captures
 
 
 class FacebookFeedFixture:
     """Supply source-selected mode, source stream continuations and explicit terminal UI states."""
 
     def __init__(self) -> None:
-        self.condition = "normal"
-        self.responses = 0
-        self.navigations = 0
+        self.condition: str = "normal"
+        self.responses: int = 0
+        self.navigations: int = 0
 
     def route(self, route: Route) -> None:
         """Fulfill browser-generated requests locally without independent service calls."""
@@ -131,8 +129,8 @@ class FacebookFeedFixture:
             content_type="text/html",
             body=(
                 '<html><body><button aria-label="Account, your profile">Account</button>'
-                f'<main><div role="feed"><p>{content}</p><div style="height:2200px"></div></div></main>'
-                f"{scripts}<script>{effect}</script></body></html>"
+                + f'<main><div role="feed"><p>{content}</p><div style="height:2200px"></div></div></main>'
+                + f"{scripts}<script>{effect}</script></body></html>"
             ),
         )
 
@@ -149,8 +147,8 @@ def test_facebook_feed_browser_verifies_both_modes_and_captures_scrolled_source_
     target = FacebookTarget("https://www.facebook.com/groups/123/")
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
-            browser._owned_page().set_viewport_size({"width": 1280, "height": 720})
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().set_viewport_size({"width": 1280, "height": 720})
+            browser.owned_page().route("**/*", fixture.route)
             with FacebookFeedBrowser(browser, Facebook(), target, TargetDeadline(120)) as feeds:
                 initial = feeds.open("CHRONOLOGICAL")
                 assert fixture.navigations == (2 if condition == "blank-first" else 1)

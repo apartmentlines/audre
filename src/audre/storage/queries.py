@@ -27,7 +27,7 @@ class RecordQueries:
     """Provide local reads and an explicit entity-scope boundary for later authorization."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     def query(
         self,
@@ -123,27 +123,27 @@ class RecordQueries:
             has_more = len(matches) > request.page_size
             matches = matches[: request.page_size]
             observations = {row.id: self._observation(observation) for row, observation in matches}
-            rows = {row.id: row for row, observation in matches}
+            rows = {row.id: row for row, _ in matches}
             if request.mode == "new_in_context":
-                self._ancestors(session, rows, request.max_response_records, allowed_entities)
+                self.ancestors(session, rows, request.max_response_records, allowed_entities)
             if len(rows) > request.max_response_records:
                 raise AudreError(
                     "Response exceeds record limit; reduce page_size or increase max_response_records"
                 )
             ordered = (
-                [row for row, observation in matches]
+                [row for row, _ in matches]
                 if request.order != "id" and request.mode == "new_only"
-                else self._ordered(rows)
+                else self.ordered(rows)
             )
             values = [
                 QueryRecord(
-                    record=self._record(session, row),
+                    record=self.record(session, row),
                     is_match=row.id in observations,
                     matched_observation=observations.get(row.id),
                 )
                 for row in ordered
             ]
-            schemas = self._schemas(session, ordered)
+            schemas = self.schemas(session, ordered)
             following = (
                 CursorCodec.encode(
                     Cursor(
@@ -161,7 +161,7 @@ class RecordQueries:
                 records=values,
                 thread_root_unavailable=unavailable_root,
                 schemas=schemas,
-                target_metadata=self._targets(session, ordered),
+                target_metadata=self.targets(session, ordered),
                 total_matches=total,
                 snapshot_publication=cursor.horizon,
                 next_cursor=following,
@@ -172,7 +172,7 @@ class RecordQueries:
             return scope.bounded(result, request.max_response_bytes)
 
     @staticmethod
-    def timestamp(request: RecordQuery) -> ColumnElement[datetime | None]:
+    def timestamp(request: RecordQuery) -> ColumnElement[datetime | None] | ColumnElement[datetime]:
         """Select historical observation timestamps so pagination survives recollection."""
         return {
             "source_posted": RecordObservationRow.source_posted_at,
@@ -252,7 +252,7 @@ class RecordQueries:
             statement = statement.where(exists(provenance))
         return statement
 
-    def _ancestors(
+    def ancestors(
         self,
         session: Session,
         rows: dict[int, RecordRow],
@@ -286,7 +286,7 @@ class RecordQueries:
                 current = parent
 
     @staticmethod
-    def _ordered(rows: dict[int, RecordRow]) -> list[RecordRow]:
+    def ordered(rows: dict[int, RecordRow]) -> list[RecordRow]:
         """Emit parents first and siblings by source time, unknown dates last, then ID."""
         children: dict[int | None, list[RecordRow]] = defaultdict(list)
         for row in rows.values():
@@ -320,7 +320,7 @@ class RecordQueries:
         )
 
     @staticmethod
-    def _record(session: Session, row: RecordRow) -> StoredRecord:
+    def record(session: Session, row: RecordRow) -> StoredRecord:
         """Return all stored payload values and current shared metadata."""
         publication = session.get(PublicationRow, row.last_publication_id)
         if publication is None:
@@ -328,7 +328,7 @@ class RecordQueries:
         return RecordMaterializer.record(row, publication)
 
     @staticmethod
-    def _targets(session: Session, rows: list[RecordRow]) -> list[TargetInfo]:
+    def targets(session: Session, rows: list[RecordRow]) -> list[TargetInfo]:
         """Read current metadata once for each returned entity/target, including context."""
         grouped: dict[str, set[str]] = defaultdict(set)
         for row in rows:
@@ -340,6 +340,6 @@ class RecordQueries:
         ]
 
     @staticmethod
-    def _schemas(session: Session, rows: list[RecordRow]) -> list[JsonObject]:
+    def schemas(session: Session, rows: list[RecordRow]) -> list[JsonObject]:
         """Include each relevant schema snapshot exactly once, even across ancestors."""
         return RecordMaterializer.schemas(session, rows)

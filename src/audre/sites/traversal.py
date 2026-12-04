@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Generator
+
+from collections.abc import Callable, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
 import math
@@ -43,18 +45,18 @@ class SourceWindow:
     ) -> None:
         if run_start.tzinfo is None or run_start.utcoffset() is None:
             raise ValueError("Run boundary requires a timezone")
-        self.run_start = run_start.astimezone(UTC)
-        self.backstop = self.run_start - timedelta(days=settings.historical_backstop_days)
+        self.run_start: datetime = run_start.astimezone(UTC)
+        self.backstop: datetime = self.run_start - timedelta(days=settings.historical_backstop_days)
         if tracking.last_completed_run is not None and tracking.last_completed_run > self.run_start:
             raise AudreError("Committed feed coverage is newer than the attempt boundary")
-        self.cutoff = self.backstop
+        self.cutoff: datetime = self.backstop
         if tracking.last_completed_run is not None:
             self.cutoff = max(
                 self.backstop,
                 tracking.last_completed_run - timedelta(hours=settings.timestamp_overlap_hours),
             )
-        self.initial = tracking.last_completed_run is None
-        self.coverage_gap = (
+        self.initial: bool = tracking.last_completed_run is None
+        self.coverage_gap: tuple[datetime, datetime] | None = (
             (tracking.last_completed_run, self.backstop)
             if tracking.last_completed_run is not None
             and tracking.last_completed_run < self.backstop
@@ -71,7 +73,7 @@ class ChronologicalTraversal:
 
     def __init__(self, pass_name: Literal["posts", "comments"], window: SourceWindow) -> None:
         self.pass_name: Literal["posts", "comments"] = pass_name
-        self.window = window
+        self.window: SourceWindow = window
         self.observations: dict[str, FeedObservation] = {}
         self.seen: dict[str, datetime] = {}
         self.ordered: set[str] = set()
@@ -161,8 +163,8 @@ class ActivityTraversal:
     def __init__(self, window: SourceWindow, limit: int) -> None:
         if limit < 1:
             raise ValueError("Activity post limit must be positive")
-        self.window = window
-        self.limit = limit
+        self.window: SourceWindow = window
+        self.limit: int = limit
         self.observations: dict[str, FeedObservation] = {}
         self.seen: dict[str, datetime] = {}
         self.reason: (
@@ -215,7 +217,7 @@ class ActivityTraversal:
 class TraversalProgress:
     """Measure source evidence rather than DOM size or the number of actions attempted."""
 
-    stall_limit = 3
+    stall_limit: int = 3
 
     def __init__(self) -> None:
         self.identities: set[str] = set()
@@ -223,7 +225,7 @@ class TraversalProgress:
         self.completed_controls: set[str] = set()
         self.cursors: set[str] = set()
         self.cursor: str | None = None
-        self.stalled = 0
+        self.stalled: int = 0
 
     def loaded(
         self,
@@ -268,15 +270,15 @@ class TargetDeadline:
     def __init__(self, seconds: float, clock: Callable[[], float] = monotonic) -> None:
         if not math.isfinite(seconds) or seconds <= 0:
             raise ValueError("Collection timeout must be positive and finite")
-        self.seconds = seconds
-        self.clock = clock
-        self.started = clock()
-        self.excluded = 0.0
+        self.seconds: float = seconds
+        self.clock: Callable[[], float] = clock
+        self.started: float = clock()
+        self.excluded: float = 0.0
         self.pause_started: float | None = None
-        self.pause_depth = 0
-        self.login_active = False
-        self.read_retries = 0
-        self.browser_restarts = 0
+        self.pause_depth: int = 0
+        self.login_active: bool = False
+        self.read_retries: int = 0
+        self.browser_restarts: int = 0
 
     @property
     def elapsed(self) -> float:
@@ -299,7 +301,7 @@ class TargetDeadline:
         return min(maximum_ms, remaining * 1000)
 
     @contextmanager
-    def interactive_login(self) -> Iterator[None]:
+    def interactive_login(self) -> Generator[None]:
         """Exclude a deliberate human login handoff without forgiving an expired budget."""
         if self.login_active:
             raise AudreError("Target login deadline exclusion is already active")
@@ -311,7 +313,7 @@ class TargetDeadline:
             self.login_active = False
 
     @contextmanager
-    def pause(self) -> Iterator[None]:
+    def pause(self) -> Generator[None]:
         """Suspend a clock at an explicit trusted runner/browser boundary."""
         self.check()
         if self.pause_depth == 0:
@@ -332,15 +334,15 @@ class CollectionAttempt:
     def __init__(self, run_start: datetime, clock: Callable[[], float] = monotonic) -> None:
         if run_start.tzinfo is None or run_start.utcoffset() is None:
             raise ValueError("Attempt boundary requires a timezone")
-        self.run_start = run_start.astimezone(UTC).replace(microsecond=0)
-        self.clock = clock
+        self.run_start: datetime = run_start.astimezone(UTC).replace(microsecond=0)
+        self.clock: Callable[[], float] = clock
         self.deadlines: dict[tuple[str, str, str], TargetDeadline] = {}
         self.receipts: dict[tuple[str, str, str], TargetCollection] = {}
         self.policies: dict[tuple[str, str, str], JsonObject] = {}
         self.cooldown_pauses: dict[str, ExitStack] = {}
 
     @contextmanager
-    def site_cooldown(self, site: str) -> Iterator[None]:
+    def site_cooldown(self, site: str) -> Generator[None]:
         """Exclude only a browser-verified site traffic pause from active target clocks."""
         if site in self.cooldown_pauses:
             raise AudreError("Site cooldown exclusion is already active")

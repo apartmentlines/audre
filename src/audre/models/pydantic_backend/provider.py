@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from typing import cast
@@ -40,7 +42,7 @@ from audre.models.pydantic_backend.translation import Translation
 class CallSettings(BaseModel):
     """Validate bounded shared controls before sending provider-specific options."""
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", strict=True)
     max_tokens: int = Field(default=4096, gt=0)
     temperature: float | None = Field(default=None, ge=0, le=2)
     top_p: float | None = Field(default=None, ge=0, le=1)
@@ -53,7 +55,7 @@ class CallSettings(BaseModel):
 class PydanticProvider:
     """Perform one request; the plan runner owns retries and tool dispatch."""
 
-    provider_settings = {
+    provider_settings: dict[str, set[str]] = {
         "openai": {"openai_reasoning_effort"},
         "anthropic": {"anthropic_thinking"},
         "google": {"google_thinking_config"},
@@ -70,10 +72,10 @@ class PydanticProvider:
     ) -> None:
         if name not in PROVIDER_CREDENTIALS:
             raise ConfigurationError("Unsupported model provider")
-        self.name = name
-        self.credentials = credentials
-        self.transport = transport
-        self.configuration = configuration or ProviderSettings()
+        self.name: str = name
+        self.credentials: Credentials = credentials
+        self.transport: httpx2.AsyncBaseTransport | None = transport
+        self.configuration: ProviderSettings = configuration or ProviderSettings()
 
     def settings(self, values: JsonObject) -> ModelSettings:
         """Accept shared controls and only this provider's explicitly supported options."""
@@ -90,7 +92,7 @@ class PydanticProvider:
         settings["request_timeout"] = validated.timeout
         settings["timeout"] = validated.timeout
         settings["max_tokens"] = validated.max_tokens
-        return cast(ModelSettings, settings)
+        return cast(ModelSettings, cast(object, settings))
 
     async def router_profile(self, model: str, client: httpx2.AsyncClient) -> ModelProfile:
         """Check the selected OpenRouter model's advertised tools and structured output support."""

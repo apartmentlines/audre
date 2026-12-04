@@ -30,9 +30,11 @@ class AnalyticsService:
         entities: Mapping[str, Entity] | None = None,
         registry: PresentationRegistry | None = None,
     ) -> None:
-        self.database = database
-        self.registry = registry if registry is not None else PresentationRegistry.builtins()
-        self.browse = BrowseQueries(database, entities, self.classify)
+        self.database: Database = database
+        self.registry: PresentationRegistry = (
+            registry if registry is not None else PresentationRegistry.builtins()
+        )
+        self.browse: BrowseQueries = BrowseQueries(database, entities, self.classify)
 
     def classify(self, record: StoredRecord, schema: SchemaContext) -> Classification:
         """Reuse independently selected source classification for the compact header."""

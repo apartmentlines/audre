@@ -171,12 +171,12 @@ class SourceAccumulator:
     """Merge observations across passes and reuse scoped committed parents where available."""
 
     def __init__(self, context: TargetReadContext, target: str) -> None:
-        self.context = context
-        self.target = target
-        self.normalizer = RecordNormalizer(context.entity, context.identities)
+        self.context: TargetReadContext = context
+        self.target: str = target
+        self.normalizer: RecordNormalizer = RecordNormalizer(context.entity, context.identities)
         self.items: dict[tuple[str, str], SourceItem] = {}
         self.known: dict[tuple[str, str], CollectedRecord] = {}
-        self.duplicates = 0
+        self.duplicates: int = 0
         self.counts: Counter[str] = Counter()
 
     def add(self, items: Sequence[SourceItem]) -> None:

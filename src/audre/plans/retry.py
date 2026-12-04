@@ -17,9 +17,9 @@ class RetryPolicy:
     def __init__(
         self, settings: ExecutionSettings, library: StepLibrary, random: Random | None = None
     ) -> None:
-        self.settings = settings
-        self.library = library
-        self.random = random or Random()
+        self.settings: ExecutionSettings = settings
+        self.library: StepLibrary = library
+        self.random: Random = random or Random()
 
     def safe(self, plan: PreparedPlan) -> bool:
         """AI replay safety includes every tool it is allowed to dispatch."""

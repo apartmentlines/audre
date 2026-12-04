@@ -11,7 +11,7 @@ from audre.domain.target_queries import TargetIdentity, TargetQuery
 from audre.storage.cursors import CursorCodec
 from audre.storage.database import Database
 from audre.storage.observation_scope import ObservationScope
-from test_retrieval_tracking import TrackingFixture
+from .test_retrieval_tracking import TrackingFixture
 
 
 def test_scope_aliases_permissions_and_continuations(database: Database) -> None:

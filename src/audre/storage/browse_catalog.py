@@ -6,7 +6,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from threading import Lock
 
-from sqlalchemy import Select, func, select, true, union
+from sqlalchemy import Nullable, Select, func, select, true, union
 from sqlalchemy.orm import Session
 
 from audre.analytics.classification import Classification
@@ -29,18 +29,26 @@ type Classifier = Callable[[StoredRecord, SchemaContext], Classification]
 class BrowseCatalog:
     """Use caller-owned read snapshots and injected source classification only."""
 
-    BATCH_SIZE = 300
-    CACHE_SIZE = 64
+    BATCH_SIZE: int = 300
+    CACHE_SIZE: int = 64
 
     def __init__(
         self, entities: Mapping[str, Entity], classifier: Classifier | None = None
     ) -> None:
-        self.entities = {name: entity.model_copy(deep=True) for name, entity in entities.items()}
-        self.classifier = classifier
+        self.entities: dict[str, Entity] = {
+            name: entity.model_copy(deep=True) for name, entity in entities.items()
+        }
+        self.classifier: Classifier | None = classifier
         self._summaries: OrderedDict[
             tuple[object, str | None, str | None, int, int, int], EntitySummary
         ] = OrderedDict()
-        self._lock = Lock()
+        self._lock: Lock = Lock()
+
+    @property
+    def summary_cache_size(self) -> int:
+        """Return the number of cached summaries under the cache lock."""
+        with self._lock:
+            return len(self._summaries)
 
     def tabs(self, session: Session) -> list[EntityTab]:
         """Discover empty configured and stored-only namespaces without creating either."""
@@ -159,7 +167,8 @@ class BrowseCatalog:
         evidence_ids = union(observation_ids, feed_ids)
         first, last = session.execute(
             select(
-                func.min(PublicationRow.published_at), func.max(PublicationRow.published_at)
+                Nullable(func.min(PublicationRow.published_at)),
+                Nullable(func.max(PublicationRow.published_at)),
             ).where(PublicationRow.id.in_(evidence_ids))
         ).one()
         feed_boundary = session.scalar(

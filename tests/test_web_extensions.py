@@ -20,14 +20,14 @@ from audre.examples.web_extensions import ExampleWebExtensions
 from audre.storage.database import Database
 from audre.storage.publication import PublicationContext, Publisher
 from audre.web.app import create_app
-from test_web import Links
+from .test_web import Links
 
 
 class ExtensionFixture:
     """Publish synthetic data without adding a collector, storage adapter or route."""
 
     def __init__(self, database: Database, directory: Path) -> None:
-        self.database = database
+        self.database: Database = database
         folder = directory / "entities"
         folder.mkdir()
         folder.joinpath("linkedin_updates.toml").write_text(
@@ -45,8 +45,10 @@ class ExtensionFixture:
                 f'name = "{name}"\nparent = "linkedin_updates"\n{extra}'
             )
         loader = EntityLoader(directory)
-        self.entities = {name: loader.load(name) for name in ["linkedin_updates", *children]}
-        self.now = datetime(2026, 1, 10, tzinfo=UTC)
+        self.entities: dict[str, Entity] = {
+            name: loader.load(name) for name in ["linkedin_updates", *children]
+        }
+        self.now: datetime = datetime(2026, 1, 10, tzinfo=UTC)
 
     def record(
         self, entity: Entity, identity: str, payload: JsonObject, parent: str | None = None

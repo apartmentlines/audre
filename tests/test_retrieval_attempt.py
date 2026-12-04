@@ -9,8 +9,8 @@ from pydantic import ValidationError
 
 from audre.domain.errors import AudreError
 from audre.sites.traversal import CollectionAttempt
-from test_retrieval_contracts import CollectionFixture, NOW
-from test_traversal import MonotonicClock
+from .test_retrieval_contracts import CollectionFixture, NOW
+from .test_traversal import MonotonicClock
 
 
 def test_completed_target_reuse_is_detached_and_retry_discards_only_temporary_receipts() -> None:

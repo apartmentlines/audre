@@ -29,7 +29,7 @@ from audre.domain.contracts import Event
 from audre.domain.event_queries import LocalEventQuery
 from audre.storage.database import Database
 from audre.users.service import UserService
-from test_retrieval_tracking import TrackingFixture
+from .test_retrieval_tracking import TrackingFixture
 
 try:
     from lzma import decompress
@@ -40,9 +40,11 @@ except ModuleNotFoundError:
 class TerminalSession:
     """Bound every terminal read and keep captured bytes for useful failure reports."""
 
+    master: int
+
     def __init__(self, *, prompt_fixture: bool = False) -> None:
         self.master, slave = os.openpty()
-        self.process = subprocess.Popen(
+        self.process: subprocess.Popen[bytes] = subprocess.Popen(
             (
                 [sys.executable, str(Path(__file__).parent / "workers" / "repl_worker.py")]
                 if prompt_fixture
@@ -55,7 +57,7 @@ class TerminalSession:
             start_new_session=True,
         )
         os.close(slave)
-        self.captured = b""
+        self.captured: bytes = b""
 
     def send(self, value: str) -> None:
         os.write(self.master, value.encode())

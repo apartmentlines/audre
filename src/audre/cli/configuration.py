@@ -28,8 +28,8 @@ class ConfigurationView:
     """Expose resolved definitions and concise inventories from one configuration directory."""
 
     def __init__(self, root: Path) -> None:
-        self.root = root
-        self.loader = ConfigurationLoader(root)
+        self.root: Path = root
+        self.loader: ConfigurationLoader = ConfigurationLoader(root)
 
     def inspect(
         self, group: str, name: str | None = None, *, exclude_none: bool = False

@@ -14,7 +14,7 @@ class BrowserTransportError(AudreError):
 
     def __init__(self, reason: str) -> None:
         super().__init__(f"Browser transport interrupted ({reason})", ErrorCategory.TRANSIENT)
-        self.reason = reason
+        self.reason: str = reason
 
 
 class BrowserFailures:

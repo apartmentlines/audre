@@ -42,13 +42,13 @@ class Preflight:
         models: ModelService,
         database: Database,
     ) -> None:
-        self.configuration = configuration
-        self.entities = entities
-        self.identities = identities
-        self.sites = sites
-        self.pipeline = pipeline
-        self.models = models
-        self.database = database
+        self.configuration: ConfigurationLoader = configuration
+        self.entities: EntityLoader = entities
+        self.identities: IdentityResolver = identities
+        self.sites: Registry[Site] = sites
+        self.pipeline: Pipeline = pipeline
+        self.models: ModelService = models
+        self.database: Database = database
 
     def prepare(self, name: str, overrides: RunOverrides) -> PreparedProfile:
         """Reject overlaps, empty selected targets and invalid publication contracts."""
@@ -123,7 +123,7 @@ class Preflight:
             except ConfigurationError as exc:
                 raise ConfigurationError(
                     f"Plan {prepared.plan.name}: each target must execute independently; "
-                    f"use $plan.targets for collection inputs. {exc}"
+                    + f"use $plan.targets for collection inputs. {exc}"
                 ) from exc
         return replace(prepared, target_executions=tuple(executions))
 
@@ -166,7 +166,7 @@ class TrackingReader:
     """Copy verified per-feed coverage without keeping transactions open during browsing."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     def read(self, prepared: PreparedPlan) -> dict[tuple[str, str, str], dict[str, FeedTracking]]:
         """Close the snapshot before any navigation, model request or retry wait."""

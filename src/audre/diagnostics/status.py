@@ -32,8 +32,8 @@ class StatusObservations:
     """Reuse status projection while limiting each independent level of execution history."""
 
     def __init__(self, database: Database, state_dir: Path | None = None) -> None:
-        self.database = database
-        self.queries = DiagnosticQueries(database, state_dir)
+        self.database: Database = database
+        self.queries: DiagnosticQueries = DiagnosticQueries(database, state_dir)
 
     def query(
         self,

@@ -25,8 +25,8 @@ class SearchReader:
     """Hydrate current records; never trust indexed payloads as response content."""
 
     def __init__(self, database: Database, backend: SearchBackend) -> None:
-        self.database = database
-        self.backend = backend
+        self.database: Database = database
+        self.backend: SearchBackend = backend
 
     @staticmethod
     def quote(value: str) -> str:
@@ -193,25 +193,23 @@ class SearchReader:
                 queries = RecordQueries(self.database)
                 context = dict(matched)
                 if request.mode == "new_in_context":
-                    queries._ancestors(
+                    queries.ancestors(
                         session, context, request.max_response_records, allowed_entities
                     )
                 if len(context) > request.max_response_records:
                     raise AudreError("Complete search context exceeds max_response_records")
                 ordered = (
-                    queries._ordered(context)
+                    queries.ordered(context)
                     if request.mode == "new_in_context"
                     else list(matched.values())
                 )
                 records = RecordPage(
                     records=[
-                        QueryRecord(
-                            record=queries._record(session, row), is_match=row.id in matched
-                        )
+                        QueryRecord(record=queries.record(session, row), is_match=row.id in matched)
                         for row in ordered
                     ],
-                    schemas=queries._schemas(session, ordered),
-                    target_metadata=queries._targets(session, ordered),
+                    schemas=queries.schemas(session, ordered),
+                    target_metadata=queries.targets(session, ordered),
                     total_matches=len(matched),
                     snapshot_publication=session.scalar(select(func.max(PublicationRow.id))) or 0,
                     next_cursor=None,

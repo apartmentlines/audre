@@ -6,7 +6,7 @@ from __future__ import annotations
 class RedditPage:
     """Read source fields separately from voting, moderation and account interface text."""
 
-    snapshot = """() => {
+    snapshot: str = """() => {
         const posts = [...document.querySelectorAll('shreddit-post')];
         const comments = [...document.querySelectorAll('shreddit-comment')];
         if (posts.length > 2000 || comments.length > 20000)
@@ -64,7 +64,7 @@ class RedditPage:
             throw new Error('Reddit page exceeds the parsing budget');
         return data;
     }"""
-    unavailable = """() => {
+    unavailable: str = """() => {
         if (document.querySelector('shreddit-post')) return false;
         const text = document.body.innerText.toLowerCase();
         return ['this community is private', 'this community has been banned',

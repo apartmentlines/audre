@@ -13,9 +13,9 @@ class TemporaryWorkspace:
     """Delete attempt material on exit and recognize dead owners using kernel leases."""
 
     def __init__(self, cache_dir: Path) -> None:
-        self.root = cache_dir.resolve() / "attempts"
-        self.path = self.root / str(uuid4())
-        self.lease = FileLease(self.path / "owner.lock")
+        self.root: Path = cache_dir.resolve() / "attempts"
+        self.path: Path = self.root / str(uuid4())
+        self.lease: FileLease = FileLease(self.path / "owner.lock")
 
     def __enter__(self) -> Path:
         """Create fresh private temporary state; never select an earlier attempt."""

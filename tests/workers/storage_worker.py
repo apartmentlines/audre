@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import argparse
 import json
 import logging
@@ -24,6 +26,7 @@ from audre.storage.tables import RecordRow
 class CrashingPublisher(Publisher):
     """Exit after an actual record insert, before its encompassing transaction commits."""
 
+    @override
     def _insert(
         self,
         session: Session,

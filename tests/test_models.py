@@ -34,12 +34,12 @@ class ProviderFixture:
     """Speak each provider's wire format so the production SDK and adapter do the conversion."""
 
     def __init__(self, name: str) -> None:
-        self.name = name
+        self.name: str = name
         self.requests: list[JsonObject] = []
-        self.catalog_reads = 0
-        self.mode = "output"
-        self.status = 200
-        self.parameters = ["tools", "structured_outputs"]
+        self.catalog_reads: int = 0
+        self.mode: str = "output"
+        self.status: int = 200
+        self.parameters: list[str] = ["tools", "structured_outputs"]
         self.urls: list[str] = []
         self.timeouts: list[object] = []
 

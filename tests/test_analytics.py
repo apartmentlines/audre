@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import sqlite3
@@ -32,8 +34,8 @@ from audre.storage.tables import (
     RevisionRow,
     UserRow,
 )
-from browse_support import BrowseFixture
-from test_analytics_contracts import ReadingProvider
+from .browse_support import BrowseFixture
+from .test_analytics_contracts import ReadingProvider
 
 
 @pytest.fixture
@@ -273,6 +275,7 @@ def test_generic_analytics_read_only_without_payload_materialization(data: Brows
 
     def observed(row: RecordRow, context: object) -> None:
         """Count actual record materialization, not merely SQL query invocations."""
+        del context
         loaded.append(row.id)
 
     event.listen(RecordRow, "load", observed)
@@ -410,6 +413,7 @@ def test_discussion_unknown_schema_unknown_date_and_empty_cohort(data: BrowseFix
 class FailingDiscussion(DiscussionProvider):
     """Raise after earlier successful classification to test all-or-nothing derived measures."""
 
+    @override
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Payload failures must never appear in logs or become partial successful totals."""
         if record.payload.get("content") == "fail-classification-secret":
@@ -420,10 +424,12 @@ class FailingDiscussion(DiscussionProvider):
 class DiscussionReadings(ReadingProvider):
     """Add a metric independently of the selected formatter and discussion classifier."""
 
+    @override
     def supports(self, schema: SchemaContext) -> bool:
         """Use the controlled discussion schema, without a display implementation."""
         return schema.schema_version == "3"
 
+    @override
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Keep optional numeric calculations independent of basic kind interpretation."""
         return DiscussionProvider("test_readings", "3").classify(record, schema)
@@ -432,6 +438,7 @@ class DiscussionReadings(ReadingProvider):
 class FailingReadingClassification(DiscussionReadings):
     """Show that custom metrics cannot consume a failed kind as if it were known."""
 
+    @override
     def classify(self, record: StoredRecord, schema: SchemaContext) -> RecordKind:
         """Fail on a later selected record after earlier successful measurements."""
         return FailingDiscussion("failing_readings", "3").classify(record, schema)
@@ -548,6 +555,7 @@ def test_large_discussion_uses_bounded_payload_and_relationship_batches(
         executemany: bool,
     ) -> None:
         """Count SQL operations independently of wall-clock execution speed."""
+        del connection, context, cursor, executemany, parameters
         statements.append(statement)
 
     event.listen(data.database.engine, "before_cursor_execute", queried)

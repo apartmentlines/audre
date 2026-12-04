@@ -105,9 +105,9 @@ class HTTPServer:
     """Own a real ephemeral listener and stop its ASGI process loop after each test."""
 
     def __init__(self) -> None:
-        self.socket = socket.socket()
+        self.socket: socket.socket = socket.socket()
         self.socket.bind(("127.0.0.1", 0))
-        self.port = self.socket.getsockname()[1]
+        self.port: int = self.socket.getsockname()[1]
         self.server: uvicorn.Server | None = None
         self.thread: Thread | None = None
 
@@ -147,8 +147,8 @@ class MCPClient:
     """Send actual MCP JSON-RPC over HTTP without fabricating server responses."""
 
     def __init__(self, client: httpx.Client) -> None:
-        self.client = client
-        self.counter = 0
+        self.client: httpx.Client = client
+        self.counter: int = 0
 
     def request(self, method: str, params: dict[str, object] | None = None) -> httpx.Response:
         """Send one uniquely identified MCP request with the negotiated headers."""
@@ -183,8 +183,8 @@ class OAuthFlow:
     """Exercise real Authlib endpoints as a public PKCE client through a simulated ingress."""
 
     def __init__(self, http: httpx.Client, auth_method: str = "none") -> None:
-        self.http = http
-        self.verifier = "a" * 64
+        self.http: httpx.Client = http
+        self.verifier: str = "a" * 64
         registration = http.post(
             "/register",
             json={
@@ -197,8 +197,8 @@ class OAuthFlow:
             },
         )
         assert registration.status_code == 201, registration.text
-        self.client_id = registration.json()["client_id"]
-        self.client_secret = registration.json().get("client_secret")
+        self.client_id: str = registration.json()["client_id"]
+        self.client_secret: str | None = registration.json().get("client_secret")
 
     def parameters(self) -> dict[str, str]:
         """Construct a valid consent request for focused rejection checks."""
@@ -265,7 +265,7 @@ class OAuthBrowserIngress:
     """Forward real browser HTTPS requests to an isolated HTTP fixture without altering origins."""
 
     def __init__(self, http: httpx.Client) -> None:
-        self.http = http
+        self.http: httpx.Client = http
         self.form_headers: dict[str, str] = {}
 
     def route(self, route: Route) -> None:
@@ -314,7 +314,7 @@ def oauth_page(
     if request.param == "camoufox":
         with BrowserWorker() as worker:
             with worker.session(tmp_path / "oauth-browser", PacingPolicy("fast")) as browser:
-                yield browser._owned_page()
+                yield browser.owned_page()
     else:
         with sync_playwright() as driver:
             browser = driver.chromium.launch(executable_path=chromium_executable, headless=True)
@@ -1022,6 +1022,7 @@ def test_real_local_mcp_reads_and_rejects_mutations(
     listener: HTTPServer, database: Database, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Read schemas/data/diagnostics without accounts while enforcing the local HTTP boundary."""
+    del tmp_path
     caplog.set_level(logging.DEBUG, logger="audre.mcp.transport")
     Initializer().initialize()
     setup = PathResolver().resolve()

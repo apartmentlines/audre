@@ -44,9 +44,9 @@ class BrowseQueries:
         *,
         max_context_records: int = 2000,
     ) -> None:
-        self.database = database
-        self.catalog = BrowseCatalog(entities or {}, classifier)
-        self.max_context_records = max_context_records
+        self.database: Database = database
+        self.catalog: BrowseCatalog = BrowseCatalog(entities or {}, classifier)
+        self.max_context_records: int = max_context_records
 
     def query(self, request: BrowseRequest) -> BrowsePage:
         """Read one bounded match page without calculating a header or dashboard."""
@@ -98,7 +98,9 @@ class BrowseQueries:
             )
 
     @staticmethod
-    def timestamp(request: BrowseRequest | AnalyticsRequest) -> ColumnElement[datetime | None]:
+    def timestamp(
+        request: BrowseRequest | AnalyticsRequest,
+    ) -> ColumnElement[datetime | None] | ColumnElement[datetime]:
         """Select one shared timestamp column; never substitute for unknown source dates."""
         return {
             "source_posted": RecordRow.source_posted_at,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from flask import render_template, request, url_for
@@ -12,16 +11,14 @@ from audre.domain.browse import BrowseError
 from audre.domain.errors import AudreError
 from audre.search.contracts import SearchQuery, SearchResult
 from audre.web.parameters import WebParameters
-
-if TYPE_CHECKING:
-    from audre.web.app import WebApplication
+from audre.web.services import WebServices
 
 
 class SearchRoutes:
     """Keep all backend credentials and index operations out of browser-facing code."""
 
-    def __init__(self, application: WebApplication) -> None:
-        self.application = application
+    def __init__(self, application: WebServices) -> None:
+        self.application: WebServices = application
         if application.search is not None and application.search.backend.enabled:
             application.app.add_url_rule("/search", "search", self.search)
 

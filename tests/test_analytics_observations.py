@@ -13,7 +13,7 @@ from audre.analytics.service import AnalyticsService
 from audre.domain.browse import BrowseError
 from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
-from browse_support import BrowseFixture
+from .browse_support import BrowseFixture
 
 
 def test_analytics_matches_local_unknown_dates_and_empty_scopes(

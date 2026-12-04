@@ -30,15 +30,15 @@ class AncestryFixture:
     """Construct source references without inventing unavailable ancestor content."""
 
     def __init__(self, database: Database, entity: str = "discussion") -> None:
-        self.database = database
-        self.entity = Entity(
+        self.database: Database = database
+        self.entity: Entity = Entity(
             name=entity,
             display_name=entity,
             identity=IdentityDefinition(fields=["id"]),
             payload_schema={"type": "object", "required": ["id", "content"]},
             tracking_policy="version",
         )
-        self.now = datetime(2026, 11, 28, 12, tzinfo=UTC)
+        self.now: datetime = datetime(2026, 11, 28, 12, tzinfo=UTC)
 
     @staticmethod
     def identity(value: str) -> str:

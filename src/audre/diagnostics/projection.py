@@ -16,7 +16,7 @@ class EventProjection:
     """Hide shared context and retain only permitted entity-specific metadata."""
 
     def __init__(self, artifact_root: Path | None = None) -> None:
-        self.artifact_root = artifact_root
+        self.artifact_root: Path | None = artifact_root
 
     def event(self, session: Session, row: EventRow, allowed: frozenset[str] | None) -> JsonObject:
         """Return safe event fields; cursors do not alter these authorization checks."""

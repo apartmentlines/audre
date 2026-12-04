@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from cmd2 import Choices, Completions
 
 from audre.cli.options import CommandParser, CommonOptions
-
-if TYPE_CHECKING:
-    from audre.cli.shell import AudreShell
+from audre.cli.completion_provider import CompletionProvider
 
 
-def stored_entity_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def stored_entity_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer stored namespaces even after configuration and diagnostics are removed."""
     return app.completion_names("data_entities", arg_tokens, historical=True)
 
 
-def stored_target_choices(app: AudreShell, arg_tokens: dict[str, list[str]]) -> Choices:
+def stored_target_choices(app: CompletionProvider, arg_tokens: dict[str, list[str]]) -> Choices:
     """Offer canonical targets within the selected stored entity."""
     return app.completion_names("data_targets", arg_tokens, historical=True)
 
 
 def stored_target_completion(
-    app: AudreShell,
+    app: CompletionProvider,
     text: str,
     line: str,
     begidx: int,
@@ -31,6 +27,7 @@ def stored_target_completion(
     arg_tokens: dict[str, list[str]],
 ) -> Completions:
     """Replace a matched name or URL fragment with its canonical stored target."""
+    del begidx, endidx, line, text
     return Completions(items=list(stored_target_choices(app, arg_tokens)), is_sorted=True)
 
 

@@ -23,8 +23,8 @@ class DiagnosticQueries:
     """Keep all event consumers on one reader and status independent of event recording."""
 
     def __init__(self, database: Database, state_dir: Path | None = None) -> None:
-        self.database = database
-        self.reader = EventReader(database, state_dir)
+        self.database: Database = database
+        self.reader: EventReader = EventReader(database, state_dir)
 
     def events(
         self,

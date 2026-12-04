@@ -14,8 +14,8 @@ from audre.storage.data import DataService, DataSummary
 from audre.storage.database import Database
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.tables import EntityRow, EntitySchemaRow, PublicationRow, RecordRow, RevisionRow
-from test_retrieval_tracking import NOW, TrackingFixture
-from test_publication import Worker
+from .test_retrieval_tracking import NOW, TrackingFixture
+from .test_publication import Worker
 
 
 def test_clear_alias_removes_only_its_scope_and_allows_fresh_collection(database: Database) -> None:
@@ -106,13 +106,13 @@ def test_clear_rolls_back_all_deletions(
     data.publish(data.collection())
     service = DataService(database)
     before = service.show("discussion")
-    delete_scope = service._delete
+    delete_scope = service.delete_scope
 
     def fail(session: Session, entity: str, target: str | None) -> None:
         delete_scope(session, entity, target)
         raise RuntimeError("injected failure")
 
-    monkeypatch.setattr(service, "_delete", fail)
+    monkeypatch.setattr(service, "delete_scope", fail)
     with pytest.raises(RuntimeError, match="injected"):
         service.clear("discussion", None, lambda preview: True)
     assert service.show("discussion") == before

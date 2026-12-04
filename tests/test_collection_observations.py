@@ -11,7 +11,7 @@ from audre.domain.errors import ConfigurationError
 from audre.storage.collection_observations import CollectionObservations
 from audre.storage.data import DataService
 from audre.storage.database import Database
-from test_retrieval_tracking import TrackingFixture
+from .test_retrieval_tracking import TrackingFixture
 
 
 def test_inventory_summary_parity_empty_entities_and_grants(database: Database) -> None:
@@ -70,6 +70,7 @@ def test_collection_summary_record_counts_and_optional_cost(
     assert result.entities[0].records == 2
 
     def unexpected(*args: object) -> None:
+        del args
         raise AssertionError("Unrequested summary")
 
     monkeypatch.setattr(reader, "summary", unexpected)

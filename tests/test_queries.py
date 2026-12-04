@@ -38,9 +38,9 @@ class QueryFixture:
     """Create real publications with controlled dates and nested identities."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
-        self.service = RecordQueries(database)
-        self.entity = Entity(
+        self.database: Database = database
+        self.service: RecordQueries = RecordQueries(database)
+        self.entity: Entity = Entity(
             name="sample",
             display_name="Sample",
             identity=IdentityDefinition(fields=["id"]),
@@ -48,7 +48,7 @@ class QueryFixture:
             field_descriptions={"content": "Complete source text"},
             tracking_policy="version",
         )
-        self.now = datetime(2026, 1, 1, tzinfo=UTC)
+        self.now: datetime = datetime(2026, 1, 1, tzinfo=UTC)
 
     def record(
         self, identity: str, parent: str | None = None, source_time: datetime | None = None

@@ -78,7 +78,7 @@ class CardBuilder:
     """Share formatting, text bounds, safe URLs and permalink behavior across views."""
 
     def __init__(self, presentation: PresentationService) -> None:
-        self.presentation = presentation
+        self.presentation: PresentationService = presentation
 
     @staticmethod
     def time(value: datetime | None) -> str:

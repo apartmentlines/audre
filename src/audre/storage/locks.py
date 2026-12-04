@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import hashlib
 import os
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import gettempdir
@@ -27,8 +29,8 @@ class FileLease:
     """Use an OS-backed exclusive lease automatically released on process death."""
 
     def __init__(self, path: Path, *, existing_file: bool = False) -> None:
-        self.path = path.resolve()
-        self.existing_file = existing_file
+        self.path: Path = path.resolve()
+        self.existing_file: bool = existing_file
         self.stream: BinaryIO | None = None
 
     def acquire(self, timeout: float = 0, cancellation: Cancellation | None = None) -> None:
@@ -54,13 +56,13 @@ class FileLease:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise OwnershipUnavailable(f"Resource already owned: {self.path}") from exc
-                    self._wait(min(remaining, 0.05), cancellation)
+                    self.wait(min(remaining, 0.05), cancellation)
         except BaseException:
             stream.close()
             raise
 
     @staticmethod
-    def _wait(seconds: float, cancellation: Cancellation | None) -> None:
+    def wait(seconds: float, cancellation: Cancellation | None) -> None:
         """Make bounded contention waits interruptible."""
         if cancellation is not None:
             cancellation.wait(seconds)
@@ -90,10 +92,10 @@ class Ownership:
     """Separate profile, browser and database-publication ownership boundaries."""
 
     def __init__(self, database: Database) -> None:
-        self.database = database
+        self.database: Database = database
 
     @contextmanager
-    def profile(self, profile_path: Path) -> Iterator[None]:
+    def profile(self, profile_path: Path) -> Generator[None]:
         """Decline an overlapping resolved profile immediately, regardless of cache overrides."""
         resolved = profile_path.resolve()
         lease = FileLease(resolved.parent / ".ownership" / f"{resolved.name}.lock")
@@ -107,7 +109,7 @@ class Ownership:
             lease.release()
 
     @contextmanager
-    def browser(self, storage_directory: Path) -> Iterator[None]:
+    def browser(self, storage_directory: Path) -> Generator[None]:
         """Own the actual persistent browser directory across processes and aliases."""
         lease = FileLease(storage_directory.resolve() / ".audre-owner.lock")
         try:
@@ -120,7 +122,7 @@ class Ownership:
             lease.release()
 
     @contextmanager
-    def search(self, namespace: str, timeout: float = 2) -> Iterator[None]:
+    def search(self, namespace: str, timeout: float = 2) -> Generator[None]:
         """Serialize index writers independently of short publication transactions."""
         if self.database.engine.dialect.name == "sqlite":
             key = hashlib.sha256(namespace.encode()).hexdigest()
@@ -138,7 +140,7 @@ class Ownership:
     @contextmanager
     def publication(
         self, entities: Sequence[str], timeout: float = 30, cancellation: Cancellation | None = None
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Acquire all entity ownership before opening the publication transaction.
 
         SQLite serializes writers with a lease on the database inode itself,
@@ -168,7 +170,7 @@ class Ownership:
         cancellation: Cancellation | None,
         *,
         ordered: bool = True,
-    ) -> Iterator[None]:
+    ) -> Generator[None]:
         """Isolate PostgreSQL/MariaDB advisory SQL pending production-dialect verification."""
         dialect = self.database.engine.dialect.name
         if dialect not in {"postgresql", "mysql", "mariadb"}:
@@ -197,7 +199,7 @@ class Ownership:
                             break
                         if time.monotonic() >= deadline:
                             raise OwnershipUnavailable(f"Entity publication already owned: {name}")
-                        FileLease._wait(0.05, cancellation)
+                        FileLease.wait(0.05, cancellation)
                 yield
             finally:
                 for key in reversed(acquired):

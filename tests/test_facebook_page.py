@@ -17,8 +17,8 @@ class BlankPageFixture:
     """Count document requests while checking positive readiness."""
 
     def __init__(self) -> None:
-        self.body = ""
-        self.navigations = 0
+        self.body: str = ""
+        self.navigations: int = 0
 
     def route(self, route: Route) -> None:
         """Keep every request local and return the selected incomplete page."""
@@ -35,7 +35,7 @@ def test_facebook_navigation_does_not_multiply_enclosing_read_retries(
     url = "https://www.facebook.com/groups/123/posts/10/"
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "blank-page", PacingPolicy("fast")) as browser:
-            browser._owned_page().route("**/*", fixture.route)
+            browser.owned_page().route("**/*", fixture.route)
 
             def ready() -> None:
                 """Require a positive marker rather than treating a reload as recovery."""

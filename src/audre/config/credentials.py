@@ -26,7 +26,7 @@ class Credentials:
     """Keep resolved values out of automatic representations and diagnostics."""
 
     def __init__(self, values: Mapping[str, str]) -> None:
-        self._values = dict(values)
+        self._values: dict[str, str] = dict(values)
 
     def get(self, variable: str) -> str | None:
         """Read a fixed variable only at the operation that needs it."""

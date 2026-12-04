@@ -23,8 +23,8 @@ class TargetObservations:
     """Apply client boundaries around the same target queries used by local readers."""
 
     def __init__(self, database: Database, config_dir: Path | None = None) -> None:
-        self.database = database
-        self.config_dir = config_dir
+        self.database: Database = database
+        self.config_dir: Path | None = config_dir
 
     def reader(self, entity: str) -> TargetQueries:
         """Recognize configured empty entities without caching configuration across requests."""

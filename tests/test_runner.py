@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from audre.config.paths import Setup
+
+from typing import override
+
 import json
 import socket
 from collections.abc import Iterator, Mapping
@@ -68,17 +72,13 @@ from audre.storage.tables import (
 class MemoryBrowser(BrowserSession):
     """Exercise worker and profile ownership without invoking an external browser for control tests."""
 
-    recovered = False
+    recovered: bool = False
 
-    def __enter__(self) -> MemoryBrowser:
-        self.worker.check_owner()
-        self._lease.acquire()
-        return self
+    @override
+    def launch(self) -> None:
+        """Keep the acquired session lease without starting a browser."""
 
-    def close(self) -> None:
-        self.worker.check_owner()
-        self._lease.release()
-
+    @override
     def manual_login(self, url: str) -> None:
         self.worker.check_owner()
         self.recovered = True
@@ -87,6 +87,7 @@ class MemoryBrowser(BrowserSession):
 class MemoryWorker(BrowserWorker):
     """Use real leases with a deterministic browser boundary in runner control-flow tests."""
 
+    @override
     def session(
         self,
         directory: Path,
@@ -107,14 +108,14 @@ class ControlledSite:
     """Return schema-valid observations or fail at a selected collection boundary."""
 
     def __init__(self, name: str) -> None:
-        self.name = name
-        self.collection_settings = (
-            FacebookRetrievalSettings if name == "facebook" else RedditRetrievalSettings
-        )
-        self.login_url = f"https://{name}.example/login"
-        self.mode = "success"
-        self.calls = 0
-        self.credentials_attempted = 0
+        self.name: str = name
+        self.collection_settings: (
+            type[FacebookRetrievalSettings] | type[RedditRetrievalSettings]
+        ) = (FacebookRetrievalSettings if name == "facebook" else RedditRetrievalSettings)
+        self.login_url: str = f"https://{name}.example/login"
+        self.mode: str = "success"
+        self.calls: int = 0
+        self.credentials_attempted: int = 0
         self.threads: list[int] = []
         self.windows: list[FeedTracking] = []
         self.boundaries: list[datetime] = []
@@ -122,8 +123,8 @@ class ControlledSite:
         self.temporaries: list[Path] = []
         self.records: list[CollectedRecord] = []
         self.barrier: Barrier | None = None
-        self.owner = get_ident()
-        self.posted = datetime.now(UTC) - timedelta(days=1)
+        self.owner: int = get_ident()
+        self.posted: datetime = datetime.now(UTC) - timedelta(days=1)
 
     def canonical_target(self, target: str) -> str:
         return FacebookTarget(target).url if self.name == "facebook" else RedditTarget(target).url
@@ -139,6 +140,7 @@ class ControlledSite:
         return self.mode != "auth" or isinstance(browser, MemoryBrowser) and browser.recovered
 
     def login(self, browser: BrowserOperations, credentials: Mapping[str, str]) -> bool:
+        del browser, credentials
         self.credentials_attempted += 1
         return False
 
@@ -258,13 +260,15 @@ class RunnerFixture:
 
     def __init__(self) -> None:
         Initializer().initialize()
-        self.setup = PathResolver().resolve()
+        self.setup: Setup = PathResolver().resolve()
         self.setup.settings.execution.initial_backoff_seconds = 0.001
         self.setup.settings.execution.jitter_fraction = 0
-        self.database = Database(self.setup.paths.database_url(self.setup.settings))
-        self.writer = EventWriter(self.database, SecretRedactor())
-        self.sites = {name: ControlledSite(name) for name in ("facebook", "reddit")}
-        self.registry = Registry[Site]("site")
+        self.database: Database = Database(self.setup.paths.database_url(self.setup.settings))
+        self.writer: EventWriter = EventWriter(self.database, SecretRedactor())
+        self.sites: dict[str, ControlledSite] = {
+            name: ControlledSite(name) for name in ("facebook", "reddit")
+        }
+        self.registry: Registry[Site] = Registry[Site]("site")
         for name, site in self.sites.items():
             self.registry.register(name, site)
             path = self.setup.paths.config_dir / "plans" / f"collect_{name}.toml"
@@ -278,8 +282,8 @@ class RunnerFixture:
                     ),
                 )
             )
-        self.library = StepLibrary.builtins(self.registry)
-        self.service = RunService(
+        self.library: StepLibrary = StepLibrary.builtins(self.registry)
+        self.service: RunService = RunService(
             self.setup,
             Credentials({}),
             self.writer,
@@ -570,7 +574,13 @@ def test_unverified_interactive_login_defers_without_false_success(
     runner: RunnerFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runner.sites["facebook"].mode = "auth"
-    monkeypatch.setattr(MemoryBrowser, "manual_login", lambda browser, url: None)
+
+    def unverified_login(browser: MemoryBrowser, url: str) -> None:
+        """Leave authentication unverified after the simulated login."""
+        del browser, url
+        return None
+
+    monkeypatch.setattr(MemoryBrowser, "manual_login", unverified_login)
     result = runner.service.run("default", interactive=True)
     assert result.run.outcome == Outcome.DEFERRED
     assert result.attempts[0].attempt.outcome == Outcome.DEFERRED
@@ -581,6 +591,7 @@ def test_browser_cleanup_failure_retains_committed_targets(runner: RunnerFixture
     class FailedCleanup(MemoryWorker):
         """Represent failure closing the shared browser after target publication."""
 
+        @override
         def __exit__(self, *args: object) -> None:
             super().__exit__(*args)
             raise OSError("Controlled browser cleanup failure")

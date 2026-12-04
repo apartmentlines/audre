@@ -26,9 +26,9 @@ class SearchWriter:
     """Submit bounded replacement batches and confirm only successfully completed tasks."""
 
     def __init__(self, database: Database, backend: SearchBackend) -> None:
-        self.database = database
-        self.backend = backend
-        self.deadline = 0.0
+        self.database: Database = database
+        self.backend: SearchBackend = backend
+        self.deadline: float = 0.0
         self.progress: SearchProgress | None = None
 
     def identity(self) -> str:

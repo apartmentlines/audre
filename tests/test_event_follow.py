@@ -60,6 +60,7 @@ def test_healthy_idle_follow_does_not_query_database(
         return original(subscription)
 
     def count_query(*args: object) -> None:
+        del args
         nonlocal query_count
         query_count += 1
 
@@ -177,7 +178,7 @@ def test_reconnect_resumes_from_acknowledged_position(database: Database) -> Non
         result = worker.submit(FollowFixture.consume, follower, ready, 2)
         try:
             assert ready.wait(5)
-            notifier = database._event_notifications
+            notifier = database.event_notifications
             assert notifier is not None
             broker = notifier.client.children[0]
             broker.kill()
@@ -197,6 +198,7 @@ def test_finite_history_never_connects_to_notification_service(
     identifier = writer.append(FollowFixture.event("history"))
 
     def reject_connection(*args: object) -> None:
+        del args
         raise AssertionError("Historical reads must not connect")
 
     monkeypatch.setattr(NotificationClient, "connect", reject_connection)

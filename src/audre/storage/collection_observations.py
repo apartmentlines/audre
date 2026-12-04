@@ -24,8 +24,8 @@ class CollectionObservations:
     """Discover names before loading selected definitions or aggregating selected records."""
 
     def __init__(self, database: Database, config_dir: Path | None = None) -> None:
-        self.database = database
-        self.config_dir = config_dir
+        self.database: Database = database
+        self.config_dir: Path | None = config_dir
 
     def names(self, session: Session, allowed: frozenset[str] | None) -> tuple[set[str], set[str]]:
         """Filter configured and stored names before inspecting any entity contents."""

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audre.domain.errors import ConfigurationError
-from audre.storage.database import Database
+from audre.storage.interfaces import DatabaseSessions
 from audre.storage.tables import EventEntityRow, EventGapRow, EventStreamRow
 
 
@@ -29,7 +29,7 @@ class EventStream:
         return row
 
     @classmethod
-    def rotate(cls, database: Database) -> str:
+    def rotate(cls, database: DatabaseSessions) -> str:
         """Invalidate cursors after a restore while retaining event ordering.
 
         :param database: Restored database with all other clients stopped.

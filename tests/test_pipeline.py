@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import override
+
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,7 +33,8 @@ from audre.models.service import ModelService
 from audre.plans.ai import AIImplementation, AISettings
 from audre.plans.context import ExecutionContext
 from audre.plans.pipeline import Pipeline
-from audre.plans.steps import EmptySettings, RegisteredStep, RegisteredTool, StepLibrary
+from audre.plans.steps import RegisteredStep, StepLibrary
+from audre.plans.tools import EmptySettings, RegisteredTool
 
 
 class Numbers(Contract):
@@ -49,8 +52,8 @@ class Total(Contract):
 class Sum:
     """Deterministic semantic reference implementation and explicitly registered model tool."""
 
-    input_type = Numbers
-    output_type = Total
+    input_type: type[Numbers] = Numbers
+    output_type: type[Total] = Total
 
     def __init__(self) -> None:
         self.threads: list[int] = []
@@ -65,19 +68,20 @@ class Sum:
 class Double:
     """Consume the same upstream contract regardless of how its value was obtained."""
 
-    input_type = Total
-    output_type = Total
+    input_type: type[Total] = Total
+    output_type: type[Total] = Total
 
     def execute(self, inputs: BaseModel, context: StepContext) -> Total:
         """Compute a downstream value whose correctness depends on upstream semantics."""
+        del context
         return Total(total=Total.model_validate(inputs).total * 2)
 
 
 class Increment:
     """Use the immediately preceding in-memory iteration without durable resume state."""
 
-    input_type = Total
-    output_type = Total
+    input_type: type[Total] = Total
+    output_type: type[Total] = Total
 
     def execute(self, inputs: BaseModel, context: StepContext) -> Total:
         """Advance from the input seed or this attempt's last validated output."""
@@ -94,10 +98,11 @@ class ScriptedProvider:
 
     def __init__(self) -> None:
         self.requests: list[ModelRequest] = []
-        self.mode = "tool"
+        self.mode: str = "tool"
 
     def capabilities(self, model: str) -> ModelCapabilities:
         """Expose the fixture's supported contract without contacting an external account."""
+        del model
         return ModelCapabilities(structured_output=True, tools=True, structured_tools=True)
 
     def request(self, request: ModelRequest) -> ModelResult:
@@ -131,18 +136,18 @@ class PipelineFixture:
     """Assemble real pipeline services around deterministic semantic examples."""
 
     def __init__(self, directory: Path) -> None:
-        self.directory = directory
+        self.directory: Path = directory
         self.events: list[Event] = []
-        self.provider = ScriptedProvider()
+        self.provider: ScriptedProvider = ScriptedProvider()
         providers = Registry[Provider]("provider")
         providers.register("fixture", self.provider)
-        self.models = ModelService(
+        self.models: ModelService = ModelService(
             Credentials({}),
             providers,
             settings=ModelsSettings(provider="fixture", model="fixture-model"),
         )
-        self.sum = Sum()
-        self.library = StepLibrary()
+        self.sum: Sum = Sum()
+        self.library: StepLibrary = StepLibrary()
         self.library.schemas.register("numbers", Numbers)
         self.library.schemas.register("total", Total)
         self.library.steps.register("sum", RegisteredStep(self.sum))
@@ -153,7 +158,7 @@ class PipelineFixture:
             "ai_sum",
             RegisteredStep(AIImplementation(Numbers, Total, self.library.tools), "ai", AISettings),
         )
-        self.pipeline = Pipeline(self.library)
+        self.pipeline: Pipeline = Pipeline(self.library)
 
     def emit(self, event: Event) -> None:
         """Retain correlated fixture metrics, not source values or model conversations."""
@@ -369,11 +374,12 @@ def test_preflight_rejects_known_invalid_plans_before_operations(
 class BrowserRead:
     """Read a controlled page through the owned browser capability on an AI-selected tool call."""
 
-    input_type = EmptySettings
-    output_type = Total
+    input_type: type[EmptySettings] = EmptySettings
+    output_type: type[Total] = Total
 
     def execute(self, inputs: BaseModel, context: StepContext) -> Total:
         """Read only the registered fixture selector; the model cannot choose arbitrary actions."""
+        del inputs
         context.check()
         return Total(total=int(context.browsers["fixture"].text("#value")))
 
@@ -381,6 +387,7 @@ class BrowserRead:
 class ModelSum(Sum):
     """Use Python control flow while explicitly invoking the shared model boundary."""
 
+    @override
     def execute(self, inputs: BaseModel, context: StepContext) -> Total:
         """Pass the effective selection and propagate normalized model failures."""
         result = context.models.request(
@@ -440,6 +447,7 @@ def test_conversation_budget_tool_failure_and_reference_types(tmp_path: Path) ->
     class FailingSum(Sum):
         """Model an actual read interruption that the plan runner must handle."""
 
+        @override
         def execute(self, inputs: BaseModel, context: StepContext) -> Total:
             raise AudreError("Fixture read temporarily unavailable", ErrorCategory.TRANSIENT, 3)
 
@@ -512,7 +520,7 @@ def test_collection_preflight_limits_targets_entities_and_sites(tmp_path: Path) 
 @pytest.mark.browser
 def test_ai_tool_uses_owned_headless_browser_and_direct_model_backend(tmp_path: Path) -> None:
     """Exercise AI browser dispatch and an actual synchronous SDK call in a Playwright worker."""
-    from test_models import MODELS, ProviderFixture
+    from .test_models import MODELS, ProviderFixture
 
     fixture = PipelineFixture(tmp_path)
     fixture.library.schemas.register("empty", EmptySettings)

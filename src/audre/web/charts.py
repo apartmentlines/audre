@@ -42,7 +42,7 @@ class ChartBar:
 class Charts:
     """Keep computation outside templates without emitting trusted HTML or JavaScript."""
 
-    TIME_LABELS = {
+    TIME_LABELS: dict[str, str] = {
         "source_posted": "Source posted",
         "first_published": "First collected (first publication)",
         "content_changed": "Content changed",

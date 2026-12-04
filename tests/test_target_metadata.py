@@ -23,9 +23,9 @@ from audre.sites.facebook_metadata import FacebookMetadata
 from audre.sites.reddit_data import RedditTarget
 from audre.sites.reddit_metadata import RedditMetadata
 from audre.sites.traversal import TargetDeadline
-from metadata_support import MetadataFixture
-from test_facebook_retrieval import FacebookRetrievalFixture
-from test_reddit_retrieval import RedditRetrievalFixture
+from .metadata_support import MetadataFixture
+from .test_facebook_retrieval import FacebookRetrievalFixture
+from .test_reddit_retrieval import RedditRetrievalFixture
 
 NOW = datetime(2026, 11, 30, tzinfo=UTC)
 FACEBOOK = "https://www.facebook.com/groups/123/"
@@ -36,8 +36,8 @@ class MetadataSource:
     """Expose mutation points in captured source shapes without reproducing parser logic."""
 
     def __init__(self, site: str) -> None:
-        self.site = site
-        self.document = MetadataFixture.document(site)
+        self.site: str = site
+        self.document: JsonObject = MetadataFixture.document(site)
 
     def fields(self) -> JsonObject:
         """Return raw fields used for date/count source corruption tests."""
@@ -202,7 +202,7 @@ def test_browser_metadata_readers_use_captured_source_shapes(tmp_path: Path) -> 
 
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "metadata", PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", route)
+            browser.owned_page().context.route("**/*", route)
             facebook = FacebookMetadata.read(
                 browser, Facebook(), FacebookTarget(FACEBOOK), TargetDeadline(60)
             )
@@ -247,7 +247,7 @@ def test_metadata_failure_prevents_feed_collection_and_reports_the_failed_field(
 
     with BrowserWorker() as worker:
         with worker.session(tmp_path / site, PacingPolicy("fast")) as browser:
-            browser._owned_page().context.route("**/*", route)
+            browser.owned_page().context.route("**/*", route)
             with pytest.raises(AudreError, match="source_created_at"):
                 fixture.collector(browser).collect()
     assert all(

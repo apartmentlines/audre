@@ -44,14 +44,14 @@ class UserView(Contract):
 class UserService:
     """Keep account mutation and fresh permission resolution outside CLI/OAuth adapters."""
 
-    minimum_password_length = 12
-    maximum_password_length = 1024
+    minimum_password_length: int = 12
+    maximum_password_length: int = 1024
 
     def __init__(self, database: Database, config_dir: Path) -> None:
-        self.database = database
-        self.entities = EntityLoader(config_dir)
-        self.hasher = PasswordHasher()
-        self._dummy_hash = self.hasher.hash(secrets.token_urlsafe(32))
+        self.database: Database = database
+        self.entities: EntityLoader = EntityLoader(config_dir)
+        self.hasher: PasswordHasher = PasswordHasher()
+        self._dummy_hash: str = self.hasher.hash(secrets.token_urlsafe(32))
 
     @staticmethod
     def normalize_username(username: str) -> str:
@@ -64,7 +64,7 @@ class UserService:
         ):
             raise ConfigurationError(
                 "Username must contain 1–100 printable characters after lowercasing, "
-                "without leading or trailing whitespace"
+                + "without leading or trailing whitespace"
             )
         return normalized
 

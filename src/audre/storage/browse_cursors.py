@@ -35,7 +35,7 @@ class BrowseCursor(Contract):
 class BrowseCursorCodec:
     """Validate untrusted navigation tokens; cursors confer no access privileges."""
 
-    MAX_CHARACTERS = 4096
+    MAX_CHARACTERS: int = 4096
 
     @staticmethod
     def fingerprint(request: BrowseRequest, database_identity: str) -> str:

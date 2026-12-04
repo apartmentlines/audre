@@ -39,8 +39,8 @@ class ScopedEvents:
     """Attach the current run, attempt, plan and step without retaining result values."""
 
     def __init__(self, destination: EventSink, context: StepRuntime) -> None:
-        self.destination = destination
-        self.context = context
+        self.destination: EventSink = destination
+        self.context: StepRuntime = context
 
     def emit(self, event: Event) -> None:
         """Reject cross-scope diagnostics and fill omitted ownership fields."""
@@ -63,8 +63,8 @@ class ScopedModels:
     """Apply effective step selection and diagnostic correlation at dynamic call boundaries."""
 
     def __init__(self, service: ModelService, context: StepRuntime) -> None:
-        self.service = service
-        self.context = context
+        self.service: ModelService = service
+        self.context: StepRuntime = context
 
     def request(self, request: ModelRequest) -> ModelResult:
         """Issue one model request on this worker and record usage without conversation values."""

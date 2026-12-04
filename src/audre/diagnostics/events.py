@@ -30,9 +30,9 @@ class EventWriter:
     def __init__(
         self, database: Database, redactor: SecretRedactor, record_level: SeverityName = "debug"
     ) -> None:
-        self.database = database
-        self.redactor = redactor
-        self.record_level = Severity(record_level)
+        self.database: Database = database
+        self.redactor: SecretRedactor = redactor
+        self.record_level: Severity = Severity(record_level)
         database.enable_event_notifications()
 
     def bind(self, context: EventContext) -> BoundEvents:
@@ -119,7 +119,7 @@ class AuditLifecycle:
     """Persist states and transitions without using audit rows to resume work."""
 
     def __init__(self, writer: EventWriter) -> None:
-        self.writer = writer
+        self.writer: EventWriter = writer
 
     def start_run(
         self,

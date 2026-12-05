@@ -14,3 +14,5 @@ Use the update_plan tool to create this exact master task list for the goal -- y
 * Create goal-specific target lists and validate both profiles
 * Run Facebook and Reddit queues in parallel; run targets sequentially within each queue and handle failures as requested
 * Verify all Facebook and Reddit target outcomes and published records
+
+When you give progress updates on the goal, make sure to include which target number is active for each plan, and a completed/total stat for each plan.

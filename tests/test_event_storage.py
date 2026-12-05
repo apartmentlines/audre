@@ -132,15 +132,36 @@ def test_writer_order_is_commit_order(database: Database, database_path: Path) -
         ]
 
 
+def test_event_writer_commits_while_reader_keeps_snapshot(
+    database: Database, database_path: Path
+) -> None:
+    """Reading a stable snapshot must not block another profile's diagnostic commit."""
+    writer = EventWriter(database, SecretRedactor())
+    assert writer.append(StreamFixture.event("first")) == 1
+    other = Database(URL.create("sqlite", database=str(database_path)))
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            with database.read() as session:
+                assert list(session.scalars(select(EventRow.message))) == ["first"]
+                pending = workers.submit(
+                    EventWriter(other, SecretRedactor()).append, StreamFixture.event("second")
+                )
+                assert pending.result(timeout=3) == 2
+                assert list(session.scalars(select(EventRow.message))) == ["first"]
+        assert StreamFixture.position(database) == 2
+    finally:
+        other.close()
+
+
 def test_event_writer_waits_for_slow_transaction(database: Database, database_path: Path) -> None:
-    """A concurrent publication lasting six seconds must not abort another run's events."""
+    """A long publication must not abort another run's diagnostic events."""
     entered, release, waiting, completed = Signal(), Signal(), Signal(), Signal()
 
     def slow_writer() -> None:
         with database.transaction() as session:
             EventWriter(database, SecretRedactor()).write(session, StreamFixture.event("first"))
             entered.set()
-            assert release.wait(15)
+            assert release.wait(45)
 
     def event_writer() -> int | None:
         other = Database(URL.create("sqlite", database=str(database_path)))
@@ -157,7 +178,7 @@ def test_event_writer_waits_for_slow_transaction(database: Database, database_pa
         second = workers.submit(event_writer)
         try:
             assert waiting.wait(5)
-            assert not completed.wait(6)
+            assert not completed.wait(31)
         finally:
             release.set()
         first.result(timeout=5)

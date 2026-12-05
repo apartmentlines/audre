@@ -22,11 +22,15 @@ from audre.domain.interfaces import ResponseMessages
 
 
 @pytest.mark.browser
-def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
+@pytest.mark.parametrize(("failures", "read_retries", "restarts"), [(1, 1, 0), (3, 2, 1)])
+def test_feed_recovery_rebuilds_capture_and_keeps_following_response_pages(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+    read_retries: int,
+    restarts: int,
 ) -> None:
-    """Detach failed initial captures before restart, then capture fresh pagination responses."""
+    """Replace failed pages or browsers and continue capturing source pagination."""
     fixture = FacebookFeedFixture()
     launch = BrowserSession.launch
     read_open = FacebookFeedBrowser.read_open
@@ -44,7 +48,7 @@ def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
         result = read_open(feed, mode)
         assert feed.responses is not None
         captures.append(feed.responses)
-        if calls <= 3:
+        if calls <= failures:
             raise BrowserTimeout("incomplete source page")
         return result
 
@@ -57,9 +61,14 @@ def test_feed_restart_rebuilds_capture_and_keeps_following_response_pages(
             original = browser.owned_page()
             with FacebookFeedBrowser(browser, Facebook(), target, deadline) as feed:
                 assert feed.open("CHRONOLOGICAL").entries[0].source_identity == "10"
-                assert original.is_closed() and browser.owned_page().context is not original.context
-                assert deadline.read_retries == 2 and deadline.browser_restarts == 1
-                assert len({id(capture) for capture in captures}) == 4
+                assert original.is_closed()
+                if restarts:
+                    assert browser.owned_page().context is not original.context
+                else:
+                    assert browser.owned_page().context is original.context
+                assert deadline.read_retries == read_retries
+                assert deadline.browser_restarts == restarts
+                assert len({id(capture) for capture in captures}) == failures + 1
                 assert all(capture.drain() == [] for capture in captures[:-1])
                 batch = feed.read()
                 for _ in range(4):
@@ -148,7 +157,7 @@ def test_facebook_feed_browser_verifies_both_modes_and_captures_scrolled_source_
     with BrowserWorker() as worker:
         with worker.session(tmp_path / "facebook", PacingPolicy("fast")) as browser:
             browser.owned_page().set_viewport_size({"width": 1280, "height": 720})
-            browser.owned_page().route("**/*", fixture.route)
+            browser.owned_page().context.route("**/*", fixture.route)
             with FacebookFeedBrowser(browser, Facebook(), target, TargetDeadline(120)) as feeds:
                 initial = feeds.open("CHRONOLOGICAL")
                 assert fixture.navigations == (2 if condition == "blank-first" else 1)

@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 class Database:
     """Share an engine across services while giving every operation its own session."""
 
-    SQLITE_BUSY_TIMEOUT_MS: int = 30_000
+    SQLITE_BUSY_TIMEOUT_MS: int = 60_000
 
     def __init__(self, url: str | URL) -> None:
         self.engine: Engine = create_engine(url, hide_parameters=True)
@@ -39,13 +39,14 @@ class Database:
 
     @staticmethod
     def _configure_sqlite(connection: sqlite3.Connection, entry: ConnectionPoolEntry) -> None:
-        """Enable constraints and bounded contention on every SQLite connection."""
+        """Enable WAL, constraints and bounded contention on every SQLite connection."""
         del entry
         connection.isolation_level = None
         cursor = connection.cursor()
         try:
-            cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute(f"PRAGMA busy_timeout={Database.SQLITE_BUSY_TIMEOUT_MS}")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
         finally:
             cursor.close()
 

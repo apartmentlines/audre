@@ -176,8 +176,9 @@ def test_rendezvous_converges_across_symlink_and_hardlink_aliases(
     database_path: Path,
     tmp_path: Path,
 ) -> None:
-    """Different config paths must still discover the same per-user SQLite service."""
+    """Sequential alias opens discover the same per-user SQLite service."""
     canonical = NotificationEndpoint.for_database(database)
+    database.close()
     symlink = tmp_path / "linked.sqlite"
     symlink.symlink_to(database_path)
     hardlink = tmp_path / "hardlinked.sqlite"

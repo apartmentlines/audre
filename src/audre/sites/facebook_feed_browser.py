@@ -115,7 +115,6 @@ class FacebookFeedBrowser:
             site="facebook",
             target=self.target.url,
             source_id=mode,
-            fresh_page=False,
         ).run(lambda browser: self._open(mode))
 
     def _open(self, mode: FacebookFeedMode) -> FacebookFeedBatch:

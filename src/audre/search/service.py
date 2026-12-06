@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from meilisearch import Client
 from meilisearch.errors import MeilisearchApiError
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, select
 
 from audre.config.credentials import CredentialResolver, Credentials
 from audre.config.paths import Setup
@@ -43,40 +43,27 @@ class SearchService:
         with self.database.read() as session:
             index = session.get(SearchIndexRow, 1)
             submitted = index.submitted if index and index.task_id is not None else {}
-            after = 0
-            while True:
-                rows = list(
-                    session.scalars(
-                        select(RecordRow)
-                        .where(RecordRow.id > after)
-                        .order_by(RecordRow.id)
-                        .limit(250)
-                    )
-                )
-                if not rows:
-                    break
-                targets = SearchProjection.targets(session, rows)
-                for row in rows:
-                    state = session.get(SearchRecordRow, row.id)
-                    fingerprint = SearchProjection.document(
-                        row, targets.get((row.entity, row.target))
-                    )["fingerprint"]
-                    category = (
-                        "pending"
-                        if str(row.id) in submitted
-                        else (
-                            "failed"
-                            if state and state.failure
-                            else (
-                                "missing"
-                                if state is None or state.confirmed is None
-                                else "indexed" if state.confirmed == fingerprint else "stale"
-                            )
-                        )
-                    )
-                    counts[category] += 1
-                    counts["current"] += 1
-                after = rows[-1].id
+            category = case(
+                (RecordRow.id.in_([int(identifier) for identifier in submitted]), "pending"),
+                (SearchRecordRow.failure != "", "failed"),
+                (SearchRecordRow.confirmed.is_(None), "missing"),
+                (
+                    and_(
+                        SearchRecordRow.confirmed == SearchRecordRow.desired,
+                        SearchRecordRow.projection_version == SearchProjection.VERSION,
+                    ),
+                    "indexed",
+                ),
+                else_="stale",
+            ).label("category")
+            for name, count in session.execute(
+                select(category, func.count())
+                .select_from(RecordRow)
+                .outerjoin(SearchRecordRow, SearchRecordRow.record_id == RecordRow.id)
+                .group_by(category)
+            ):
+                counts[name] = count
+                counts["current"] += count
             deletions = (
                 session.scalar(
                     select(func.count())

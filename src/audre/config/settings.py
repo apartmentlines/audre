@@ -61,7 +61,8 @@ class DiagnosticsSettings(Contract):
     """Independent age-based retention and opt-in sensitive-content capture."""
 
     record_level: SeverityName = "debug"
-    event_retention_days: int = Field(default=30, ge=1)
+    event_retention_days: int = Field(default=7, ge=1)
+    run_retention_days: int = Field(default=30, ge=1)
     artifact_retention_days: int = Field(default=7, ge=1)
     delete_events: bool = True
     delete_artifacts: bool = True

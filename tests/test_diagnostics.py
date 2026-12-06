@@ -198,7 +198,7 @@ def test_capture_controls_and_expired_evidence(database: Database, tmp_path: Pat
         path = store.path(row.relative_path)
         assert path.read_text() == "[REDACTED]"
         assert path.stat().st_mode & 0o777 == 0o600
-        assert row.expires_at == now + timedelta(days=7)
+        assert row.expires_at is None
     assert store.reference(reference.id).availability == "available"
     path.unlink()
     assert store.reference(reference.id).availability == "unavailable"

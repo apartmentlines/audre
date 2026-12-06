@@ -100,6 +100,9 @@ def test_evidence_availability_bounds_ownership_and_read_only(
             assert row is not None
             if name == "expired":
                 row.expires_at = fixture.now - timedelta(seconds=1)
+                row.availability = "expired"
+            elif name == "good":
+                row.expires_at = fixture.now - timedelta(days=30)
             elif name == "missing":
                 fixture.store.path(row.relative_path).unlink()
             elif name == "active":
@@ -113,7 +116,12 @@ def test_evidence_availability_bounds_ownership_and_read_only(
                 path.unlink()
                 path.symlink_to(tmp_path / "private.txt")
     (tmp_path / "private.txt").write_text("private browser credentials")
-    before_files = {str(path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    reader_locks = Path(f"{database.engine.url.database}-shm")
+    before_files = {
+        str(path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file() and path != reader_locks
+    }
     with database.read() as session:
         before_rows = [
             dict(row) for row in session.execute(select(ArtifactRow.__table__)).mappings()
@@ -145,7 +153,9 @@ def test_evidence_availability_bounds_ownership_and_read_only(
             result.availability == "unavailable" and result.content is None and result.kind is None
         )
     assert before_files == {
-        str(path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()
+        str(path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file() and path != reader_locks
     }
     with database.read() as session:
         assert before_rows == [

@@ -49,7 +49,17 @@ class StorageWorker:
         """Run one isolated process experiment selected by pytest."""
         parser = argparse.ArgumentParser()
         parser.add_argument(
-            "action", choices=["profile", "browser", "publication", "publish", "crash", "temporary"]
+            "action",
+            choices=[
+                "profile",
+                "browser",
+                "publication",
+                "publish",
+                "crash",
+                "temporary",
+                "collection",
+                "cleanup",
+            ],
         )
         parser.add_argument("--database", type=Path, required=True)
         parser.add_argument("--resource", type=Path)
@@ -78,6 +88,11 @@ class StorageWorker:
                     sys.stdin.readline()
                 return 0
             ownership = Ownership(database)
+            if args.action in {"collection", "cleanup"}:
+                with ownership.collection(cleanup=args.action == "cleanup"):
+                    print("ready", flush=True)
+                    sys.stdin.readline()
+                return 0
             lease = (
                 ownership.profile(args.resource)
                 if args.action == "profile"

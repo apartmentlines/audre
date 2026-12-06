@@ -19,6 +19,7 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | Connect an MCP client and manage its access | [Connect clients](mcp.md) |
 | Run MCP and Meilisearch as Linux user services | [Install user services](mcp.md#run-as-user-services-on-linux) |
 | Diagnose a failure, follow logs, or export evidence | [Troubleshoot AUDRE](diagnostics.md) |
+| Clean up old diagnostics and reclaim SQLite space | [Clean up diagnostics](diagnostics.md#clean-up-diagnostics) |
 | Customize a workflow | [Configure advanced plans](pipelines.md) |
 | Use an AI step | [Configure models](models.md) |
 | Have an agent operate or repair AUDRE | [Use the agent skills](runs.md#use-an-agent) |

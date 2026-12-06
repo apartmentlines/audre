@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
 import os
 from pathlib import Path
 import stat
@@ -78,9 +77,7 @@ class EvidenceObservations:
             if row is None or not self.authorized(session, row, allowed_entities):
                 return result
             result.kind = row.kind
-            if row.availability == "expired" or (
-                row.expires_at is not None and row.expires_at <= datetime.now(UTC)
-            ):
+            if row.availability == "expired":
                 result.availability = "expired"
                 return result
             if row.availability != "available":

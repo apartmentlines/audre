@@ -31,9 +31,12 @@ from audre.diagnostics.redaction import SecretRedactor
 from audre.plans.runner import RunService
 from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.data import DataService
+from audre.storage.tables import RunRow
 from audre.users.service import UserService
 from .test_runner import MemoryWorker, RunnerFixture
 from .test_retrieval_tracking import TrackingFixture
+from .test_diagnostic_cleanup import CleanupFixture
+from audre.diagnostics.compaction import CompactionResult, SQLiteCompaction
 
 
 class TerminalInput(io.StringIO):
@@ -42,6 +45,95 @@ class TerminalInput(io.StringIO):
     @override
     def isatty(self) -> bool:
         return True
+
+
+def test_diagnostic_cleanup_cli_and_repl_preview_confirmation_and_vacuum(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Share direct/REPL behavior, preserving previews and refusing unconfirmed deletion."""
+    fixture = CleanupFixture(commands.runner.database, commands.runner.setup.paths.state_dir)
+    old = fixture.run(40)
+    fixture.run(0)
+    direct = subprocess.run(
+        [sys.executable, "-m", "audre", "diagnostics", "cleanup", "--dry-run", "--json"],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert direct.returncode == 0, direct.stderr
+    preview = json.loads(direct.stdout)["data"]["cleanup"]
+    assert preview["counts"]["events"] == 1
+    assert preview["compaction"]["after_bytes"] is None
+    assert commands.command("diagnostics cleanup")["status"] == "configuration"
+    assert (
+        commands.command("diagnostics cleanup --keep-events 0h --yes")["status"] == "configuration"
+    )
+    protected = commands.command(f"diagnostics cleanup --keep-run {old} --dry-run")
+    assert protected["data"]["cleanup"]["counts"]["events"] == 0
+    commands.shell.stdin = TerminalInput()
+
+    def decline(*args: object, **kwargs: object) -> str:
+        del args, kwargs
+        return "n"
+
+    monkeypatch.setattr(commands.shell, "read_input", decline)
+    assert commands.command("diagnostics cleanup")["status"] == "cancelled"
+    assert commands.shell.command_status == 130
+    with Ownership(commands.runner.database).collection():
+        assert commands.command("diagnostics cleanup --yes")["status"] == "ownership_unavailable"
+        assert commands.shell.command_status == 4
+    result = commands.command("diagnostics cleanup --yes")["data"]["cleanup"]
+    assert result["counts"]["events"] == 1
+    assert result["compaction"]["after_bytes"] is not None
+    assert result["compaction"]["error"] is None
+    assert (
+        commands.command("diagnostics cleanup --dry-run")["data"]["cleanup"]["counts"]["events"]
+        == 0
+    )
+
+
+def test_cleanup_reports_committed_deletion_when_compaction_fails(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed rebuild returns nonzero plus deletion counts, without implying rollback."""
+    fixture = CleanupFixture(commands.runner.database, commands.runner.setup.paths.state_dir)
+    fixture.run(40)
+    fixture.run(0)
+
+    def fail(compactor: SQLiteCompaction, result: CompactionResult) -> None:
+        del compactor
+        result.error = "Controlled compaction failure after committed deletion"
+
+    monkeypatch.setattr(SQLiteCompaction, "compact", fail)
+    result = commands.command("diagnostics cleanup --yes")
+    assert result["status"] == "error" and commands.shell.command_status == 1
+    assert result["data"]["cleanup"]["counts"]["events"] == 1
+    assert "compaction failed" in result["data"]["message"]
+    assert fixture.preview().counts.events == 0
+
+
+def test_status_and_run_completion_never_delete_diagnostics(
+    commands: CommandFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Observation and collection leave expired diagnostics for explicit cleanup."""
+    fixture = CleanupFixture(commands.runner.database, commands.runner.setup.paths.state_dir)
+    old = fixture.run(40)
+    fixture.run(0)
+
+    def reject(compactor: SQLiteCompaction, result: CompactionResult) -> None:
+        del compactor, result
+        pytest.fail("An ordinary command tried to rebuild SQLite")
+
+    monkeypatch.setattr(SQLiteCompaction, "compact", reject)
+    assert commands.command("status")["status"] == "success"
+    assert commands.command("run default")["status"] == "succeeded"
+    with commands.runner.database.read() as session:
+        assert session.get(RunRow, str(old)) is not None
+    assert fixture.preview().counts.events == 1
 
 
 def test_data_commands_show_target_metadata_and_complete_names(commands: CommandFixture) -> None:

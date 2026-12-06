@@ -8,33 +8,25 @@ import json
 import os
 import socket
 import zipfile
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import select
 
 from audre.config.loader import ConfigurationLoader
 from audre.config.paths import Setup
 from audre.diagnostics.artifacts import ArtifactStore
+from audre.diagnostics.cleanup import DiagnosticCleanup
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.diagnostics.runtime import RuntimeMetadata
-from audre.diagnostics.stream import EventStream
-from audre.domain.contracts import Contract, JsonObject, Outcome
+from audre.domain.contracts import JsonObject, Outcome
 from audre.domain.errors import AudreError, ConfigurationError
 from audre.domain.event_queries import EventQuery, StatusQuery
 from audre.plans.recovery import CrashRecovery
 from audre.storage.locks import FileLease, Ownership, OwnershipUnavailable
-from audre.storage.tables import ArtifactRow, EventRow, RunRow
-
-
-class RetentionResult(Contract):
-    """Count deleted diagnostic objects without confusing them with published records."""
-
-    events: int = 0
-    runs: int = 0
-    artifacts: int = 0
+from audre.storage.tables import ArtifactRow, RunRow
 
 
 class DiagnosticService:
@@ -47,6 +39,9 @@ class DiagnosticService:
         self.queries: DiagnosticQueries = DiagnosticQueries(self.database, setup.paths.state_dir)
         self.artifacts: ArtifactStore = ArtifactStore(
             setup.paths.state_dir, self.database, setup.settings.diagnostics, writer.redactor
+        )
+        self.cleanup: DiagnosticCleanup = DiagnosticCleanup(
+            self.database, setup.settings.diagnostics, self.artifacts
         )
 
     def reconcile(self) -> None:
@@ -71,90 +66,6 @@ class DiagnosticService:
                     CrashRecovery(self.writer).reconcile(reference, host, datetime.now(UTC))
             except OwnershipUnavailable:
                 continue
-
-    def maintain(self, now: datetime | None = None) -> RetentionResult:
-        """Expire only inactive managed diagnostics; data and permanent provenance are untouched."""
-        self.reconcile()
-        now = now or datetime.now(UTC)
-        result = RetentionResult()
-        self.artifacts.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lease = FileLease(self.artifacts.root / ".maintenance.lock")
-        lease.acquire(timeout=5)
-        try:
-            self.expire_artifacts(now, result)
-            self.expire_events(now, result)
-        finally:
-            lease.release()
-        return result
-
-    @staticmethod
-    def terminal() -> list[str]:
-        """Share the explicit terminal-state set between retention boundaries."""
-        return [str(outcome) for outcome in Outcome if outcome.terminal]
-
-    def expire_artifacts(self, now: datetime, result: RetentionResult) -> None:
-        """Delete known inactive files and preserve availability tombstones for surviving events."""
-        settings = self.setup.settings.diagnostics
-        if not settings.delete_artifacts:
-            return
-        cutoff = now - timedelta(days=settings.artifact_retention_days)
-        with self.database.transaction() as session:
-            active_runs = select(RunRow.id).where(RunRow.outcome.not_in(self.terminal()))
-            rows = session.scalars(
-                select(ArtifactRow).where(
-                    ArtifactRow.active.is_(False),
-                    ArtifactRow.availability == "available",
-                    ArtifactRow.created_at < cutoff,
-                    or_(ArtifactRow.run_id.is_(None), ArtifactRow.run_id.not_in(active_runs)),
-                )
-            )
-            for row in rows:
-                path = self.artifacts.path(row.relative_path)
-                if path.is_file():
-                    path.unlink()
-                    result.artifacts += 1
-                row.availability = "expired"
-                row.expires_at = now
-
-    def expire_events(self, now: datetime, result: RetentionResult) -> None:
-        """Keep active runs and independent record provenance while deleting expired audit rows."""
-        settings = self.setup.settings.diagnostics
-        if not settings.delete_events:
-            return
-        cutoff = now - timedelta(days=settings.event_retention_days)
-        with self.database.transaction() as session:
-            active_runs = select(RunRow.id).where(RunRow.outcome.not_in(self.terminal()))
-            active_artifact_events = select(ArtifactRow.event_id).where(
-                ArtifactRow.active.is_(True), ArtifactRow.event_id.is_not(None)
-            )
-            event_filters = (
-                EventRow.occurred_at < cutoff,
-                or_(EventRow.run_id.is_(None), EventRow.run_id.not_in(active_runs)),
-                EventRow.id.not_in(active_artifact_events),
-            )
-            result.events = (
-                session.scalar(select(func.count()).select_from(EventRow).where(*event_filters))
-                or 0
-            )
-            identifiers = session.scalars(
-                select(EventRow.id).where(*event_filters).order_by(EventRow.id)
-            )
-            EventStream.record_deletions(session, identifiers)
-            session.execute(delete(EventRow).where(*event_filters))
-            remaining_events = select(EventRow.run_id).where(EventRow.run_id.is_not(None))
-            active_artifacts = select(ArtifactRow.run_id).where(
-                ArtifactRow.active.is_(True), ArtifactRow.run_id.is_not(None)
-            )
-            run_filters = (
-                RunRow.outcome.in_(self.terminal()),
-                RunRow.finished_at < cutoff,
-                RunRow.id.not_in(remaining_events),
-                RunRow.id.not_in(active_artifacts),
-            )
-            result.runs = (
-                session.scalar(select(func.count()).select_from(RunRow).where(*run_filters)) or 0
-            )
-            session.execute(delete(RunRow).where(*run_filters))
 
     def export(self, run_id: UUID) -> Path:
         """Create a private local ZIP with sanitized logs, metadata and supported evidence."""
@@ -183,14 +94,7 @@ class DiagnosticService:
                         relative_path=path.name,
                         kind="export",
                         created_at=now,
-                        expires_at=(
-                            now
-                            + timedelta(
-                                days=self.setup.settings.diagnostics.artifact_retention_days
-                            )
-                            if self.setup.settings.diagnostics.delete_artifacts
-                            else None
-                        ),
+                        expires_at=None,
                         availability="available",
                         active=False,
                     )

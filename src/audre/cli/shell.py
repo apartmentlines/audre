@@ -32,6 +32,7 @@ from audre.cli.run_events import RunEventView
 from audre.cli.record_arguments import RecordArguments
 from audre.cli.data_arguments import DataArguments
 from audre.cli.data_output import DataOutput
+from audre.cli.diagnostic_arguments import DiagnosticArguments
 from audre.cli.search_arguments import SearchArguments
 from audre.search.service import SearchService
 from audre.search.backend import SearchUnavailable
@@ -60,6 +61,7 @@ from audre.diagnostics.redaction import SecretRedactor
 from audre.diagnostics.events import EventWriter
 from audre.diagnostics.context import EventContext
 from audre.diagnostics.service import DiagnosticService
+from audre.diagnostics.cleanup import CleanupPreview, CleanupRequest
 from audre.diagnostics.follow import EventFollower
 from audre.diagnostics.reader import EventReader
 from audre.domain.contracts import Event, JsonObject, Outcome
@@ -468,12 +470,6 @@ class AudreShell(Cmd):
             data = result.model_dump(mode="json")
             data["message"] = f"Run {result.run.id.value}: {outcome}"
             self.present(str(outcome), data)
-            try:
-                DiagnosticService(setup, writer).maintain()
-            except Exception:
-                logging.getLogger(__name__).warning(
-                    "Diagnostic maintenance did not complete; run outcome is unchanged"
-                )
 
     @with_argparser(mcp_parser)
     def do_mcp(self, args: argparse.Namespace) -> None:
@@ -544,7 +540,7 @@ class AudreShell(Cmd):
         request = self.status_query(args)
         with self.configured(args) as (options, setup, _, writer):
             service = DiagnosticService(setup, writer)
-            service.maintain()
+            service.reconcile()
             flags: list[str] = []
             for name in ("config", "data", "state", "cache"):
                 path = getattr(options.directories, f"{name}_dir")
@@ -739,10 +735,64 @@ class AudreShell(Cmd):
 
     @with_argparser(export_parser)
     def do_diagnostics(self, args: argparse.Namespace) -> None:
-        """Export one run locally without sending evidence to any external service."""
-        with self.configured(args) as (_, setup, _, writer):
-            path = DiagnosticService(setup, writer).export(args.run_id)
-            self.present("success", {"message": f"Diagnostic bundle: {path}", "path": str(path)})
+        """Export evidence or preview and confirm retention under exclusive maintenance ownership."""
+        with self.configured(args) as (options, setup, _, writer):
+            service = DiagnosticService(setup, writer)
+            if args.action == "export":
+                path = service.export(args.run_id)
+                self.present(
+                    "success", {"message": f"Diagnostic bundle: {path}", "path": str(path)}
+                )
+                return
+            request = CleanupRequest(
+                keep_events=args.keep_events,
+                keep_summaries=args.keep_summaries,
+                keep_artifacts=args.keep_artifacts,
+                keep_run=args.keep_run,
+                include_exports=args.include_exports,
+            )
+
+            def confirm(preview: CleanupPreview) -> bool:
+                """Keep confirmation outside database transactions and stdout JSON envelopes."""
+                for line in DiagnosticArguments.summary(preview):
+                    self.perror(line, apply_style=False)
+                if args.yes:
+                    return True
+                if options.non_interactive or not self.stdin.isatty():
+                    raise ConfigurationError(
+                        "Diagnostic cleanup requires --yes without an interactive terminal"
+                    )
+                return self.read_input(
+                    "Delete these diagnostics? [y/N] ", history=[]
+                ).strip().lower() in {"y", "yes"}
+
+            result = service.cleanup.execute(request, confirm, dry_run=args.dry_run)
+            if result is None:
+                self.command_status = 130
+                self.present("cancelled", {"message": "Diagnostic cleanup declined"})
+                return
+            if not options.machine:
+                for line in DiagnosticArguments.summary(result):
+                    self.poutput(line, apply_style=False)
+            failed = result.compaction is not None and result.compaction.error is not None
+            if failed:
+                self.command_status = 1
+            self.present(
+                "error" if failed else "success",
+                {
+                    "message": (
+                        "Diagnostics deleted; SQLite compaction failed"
+                        if failed
+                        else (
+                            "Diagnostic cleanup preview"
+                            if args.dry_run
+                            else "Diagnostic cleanup completed"
+                        )
+                    ),
+                    "dry_run": args.dry_run,
+                    "cleanup": result.model_dump(mode="json"),
+                },
+            )
 
     def read_password(self, args: argparse.Namespace, options: InvocationOptions) -> str:
         """Read a private password without placing it in command history or arguments."""

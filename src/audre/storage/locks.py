@@ -15,10 +15,12 @@ from threading import Event as Cancellation
 from typing import BinaryIO
 
 import portalocker
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 
-from audre.domain.errors import AudreError, ErrorCategory
+from audre.domain.errors import AudreError, ConfigurationError, ErrorCategory
 from audre.storage.database import Database
+from audre.storage.tables import MaintenanceGuardRow
 
 
 class OwnershipUnavailable(AudreError):
@@ -26,11 +28,12 @@ class OwnershipUnavailable(AudreError):
 
 
 class FileLease:
-    """Use an OS-backed exclusive lease automatically released on process death."""
+    """Use an OS-backed shared or exclusive lease released on process death."""
 
-    def __init__(self, path: Path, *, existing_file: bool = False) -> None:
+    def __init__(self, path: Path, *, existing_file: bool = False, shared: bool = False) -> None:
         self.path: Path = path.resolve()
         self.existing_file: bool = existing_file
+        self.shared: bool = shared
         self.stream: BinaryIO | None = None
 
     def acquire(self, timeout: float = 0, cancellation: Cancellation | None = None) -> None:
@@ -49,7 +52,8 @@ class FileLease:
                 if cancellation is not None and cancellation.is_set():
                     raise AudreError("Ownership wait cancelled", ErrorCategory.CANCELLATION)
                 try:
-                    portalocker.lock(stream, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    mode = portalocker.LOCK_SH if self.shared else portalocker.LOCK_EX
+                    portalocker.lock(stream, mode | portalocker.LOCK_NB)
                     self.stream = stream
                     return
                 except portalocker.exceptions.LockException as exc:
@@ -93,6 +97,55 @@ class Ownership:
 
     def __init__(self, database: Database) -> None:
         self.database: Database = database
+
+    @contextmanager
+    def collection(self, *, cleanup: bool = False) -> Generator[None]:
+        """Exclude maintenance for the whole run while permitting concurrent collectors.
+
+        SQLite aliases share a device/inode-keyed OS lease separate from publication.
+        Server databases hold a shared or exclusive lock on a dedicated singleton row.
+        All locks are released automatically when the owning process/connection dies.
+        """
+        message = (
+            "Diagnostic cleanup unavailable: a collection or cleanup is active"
+            if cleanup
+            else "Collection unavailable: diagnostic cleanup is active"
+        )
+        if self.database.engine.dialect.name == "sqlite":
+            path = self.database.engine.url.database
+            if path in (None, "", ":memory:"):
+                raise ConfigurationError("Collection ownership requires durable database storage")
+            stat = Path(path).stat()
+            lease = FileLease(
+                Path(gettempdir()) / "audre-maintenance" / f"{stat.st_dev}-{stat.st_ino}.lock",
+                shared=not cleanup,
+            )
+            try:
+                lease.acquire()
+            except OwnershipUnavailable as exc:
+                raise OwnershipUnavailable(message) from exc
+            try:
+                yield
+            finally:
+                lease.release()
+        else:
+            statement = (
+                select(MaintenanceGuardRow.id)
+                .where(MaintenanceGuardRow.id == 1)
+                .with_for_update(read=not cleanup, nowait=True)
+            )
+            with self.database.engine.connect() as connection, connection.begin():
+                try:
+                    present = connection.scalar(statement)
+                except OperationalError as exc:
+                    code = getattr(exc.orig, "sqlstate", getattr(exc.orig, "pgcode", None))
+                    arguments = exc.orig.args if exc.orig is not None else ()
+                    if code == "55P03" or (arguments and arguments[0] in {1205, 3572}):
+                        raise OwnershipUnavailable(message) from exc
+                    raise
+                if present is None:
+                    raise ConfigurationError("Maintenance schema missing; run audre init")
+                yield
 
     @contextmanager
     def profile(self, profile_path: Path) -> Generator[None]:

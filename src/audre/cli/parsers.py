@@ -9,6 +9,7 @@ from cmd2 import Choices
 
 from audre.cli.options import CommandParser, CommonOptions
 from audre.cli.log_arguments import LogArguments
+from audre.cli.diagnostic_arguments import DiagnosticArguments
 from audre.domain.contracts import Outcome
 from audre.cli.completion_provider import CompletionProvider
 
@@ -239,12 +240,30 @@ def logs_parser() -> CommandParser:
 
 
 def export_parser() -> CommandParser:
-    """Expose local export without accepting arbitrary source directories or credentials."""
-    parser = CommandParser(description="Export a private local diagnostic bundle")
+    """Expose local diagnostic exports and collection-exclusive cleanup."""
+    parser = CommandParser(description="Export diagnostic evidence or clean up expired diagnostics")
     subcommands = parser.add_subparsers(dest="action", required=True)
     export = subcommands.add_parser("export", help="Bundle one run's summary, logs and evidence")
     export.add_argument("run_id", type=UUID, choices_provider=run_choices)
     CommonOptions.add(export)
+    cleanup = subcommands.add_parser(
+        "cleanup",
+        help="Preview and delete expired diagnostics while idle",
+        description=(
+            "Delete expired diagnostics only when no collections are active. "
+            + "SQLite VACUUM runs after deletion, before collections can resume. "
+            + "Retention settings supply the default durations."
+        ),
+    )
+    cleanup.add_argument(
+        "--keep-run",
+        type=UUID,
+        action="append",
+        default=[],
+        choices_provider=run_choices,
+        help="Preserve this run and its evidence; repeat for additional runs",
+    )
+    DiagnosticArguments.cleanup(cleanup)
     return parser
 
 

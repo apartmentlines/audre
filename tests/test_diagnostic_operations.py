@@ -13,10 +13,11 @@ import pytest
 from sqlalchemy import select, func
 
 from audre.diagnostics.service import DiagnosticService
+from audre.diagnostics.cleanup import CleanupCounts, CleanupRequest
 from audre.domain.contracts import Event, Outcome
 from audre.domain.errors import AudreError
 from audre.domain.event_queries import StatusQuery
-from audre.storage.locks import Ownership
+from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.tables import ArtifactRow, EventRow, PublicationRow, RecordRow, RunRow
 from .test_runner import RunnerFixture
 
@@ -49,7 +50,11 @@ def test_private_export_contains_run_logs_versions_and_explicit_evidence_availab
         row = session.get(ArtifactRow, str(missing.id))
         assert row is not None
         service.artifacts.path(row.relative_path).unlink()
-    service.maintain(now)
+    with fixture.database.transaction() as session:
+        row = session.get(ArtifactRow, str(expired.id))
+        assert row is not None
+        service.artifacts.path(row.relative_path).unlink()
+        row.availability = "expired"
     first = service.export(run_id.value)
     second = service.export(run_id.value)
     assert first.stat().st_mode & 0o777 == 0o600
@@ -104,6 +109,7 @@ def test_retention_protects_live_runs_active_evidence_and_permanent_publications
 ) -> None:
     fixture, service = diagnostics
     completed = fixture.service.run("default")
+    fixture.service.run("default")
     now = datetime.now(UTC)
     old = now - timedelta(days=40)
     fixture.setup.settings.diagnostics.snapshots = True
@@ -127,9 +133,9 @@ def test_retention_protects_live_runs_active_evidence_and_permanent_publications
         assert row is not None
         row.active = True
     with Ownership(fixture.database).profile(profile_path):
-        removed = service.maintain(now)
-        assert removed.events > 0 and removed.runs == 1 and removed.artifacts == 1
-        assert service.artifacts.reference(expired.id).availability == "expired"
+        with pytest.raises(OwnershipUnavailable):
+            service.cleanup.execute(CleanupRequest(), lambda _: True, now=now)
+        assert service.artifacts.reference(expired.id).availability == "available"
         assert service.artifacts.reference(active.id).availability == "available"
         assert service.artifacts.reference(live_artifact.id).availability == "available"
         assert (
@@ -141,8 +147,17 @@ def test_retention_protects_live_runs_active_evidence_and_permanent_publications
         service.queries.status(StatusQuery(run_id=live.id.value))[0]["outcome"]
         == Outcome.INTERRUPTED
     )
+    removed = service.cleanup.execute(CleanupRequest(), lambda _: True, now=now)
+    assert removed is not None
+    assert (
+        removed.counts.events > 0
+        and removed.counts.runs == 1
+        and removed.counts.artifact_files == 1
+    )
     with fixture.database.read() as session:
-        assert session.scalar(select(func.count()).select_from(PublicationRow)) == 2
+        assert session.get(ArtifactRow, str(expired.id)) is None
+    with fixture.database.read() as session:
+        assert session.scalar(select(func.count()).select_from(PublicationRow)) == 4
         assert session.scalar(select(func.count()).select_from(RecordRow)) == 2
     assert all(
         path.exists()
@@ -162,9 +177,11 @@ def test_retention_switches_and_path_escape_protection(
     fixture.writer.emit(
         Event(occurred_at=old, severity="warning", operation="fixture", message="Retained warning")
     )
-    assert service.maintain(now).model_dump() == {"events": 0, "runs": 0, "artifacts": 0}
+    retained = service.cleanup.execute(CleanupRequest(), lambda _: True, now=now)
+    assert retained is not None and retained.counts == CleanupCounts()
     settings.delete_events = True
-    assert service.maintain(now).events == 1
+    removed = service.cleanup.execute(CleanupRequest(), lambda _: True, now=now)
+    assert removed is not None and removed.counts.events == 1
     assert service.artifacts.reference(artifact.id).availability == "available"
     outside = fixture.setup.paths.state_dir / "protected.txt"
     outside.write_text("preserve me")
@@ -174,5 +191,5 @@ def test_retention_switches_and_path_escape_protection(
         row.relative_path = "../../protected.txt"
     settings.delete_artifacts = True
     with pytest.raises(AudreError, match="escapes"):
-        service.maintain(now)
+        service.cleanup.execute(CleanupRequest(), lambda _: True, now=now)
     assert outside.read_text() == "preserve me"

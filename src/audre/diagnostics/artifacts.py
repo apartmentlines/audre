@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
@@ -91,11 +91,7 @@ class ArtifactStore:
                         relative_path=relative,
                         kind=kind,
                         created_at=now,
-                        expires_at=(
-                            (now + timedelta(days=self.settings.artifact_retention_days))
-                            if self.settings.delete_artifacts
-                            else None
-                        ),
+                        expires_at=None,
                         availability="available",
                         active=False,
                     )

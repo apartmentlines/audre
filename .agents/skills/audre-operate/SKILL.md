@@ -83,7 +83,7 @@ login waits from an operation exceeding its expected deadline.
 | --- | --- |
 | Configuration error | Correct the reported setting within the requested scope, then validate again. |
 | Deferred or unverified login | Hand off `audre login PROFILE SITE --config-dir /path/to/config` to a human with a terminal and display; resume after the saved session is verified. |
-| Ownership unavailable | Identify the active run or login window and wait for its owner; retain ownership files. |
+| Ownership unavailable | Identify the active run, login window, or [diagnostic cleanup](../../../docs/diagnostics.md#clean-up-diagnostics) and wait for its owner; retain ownership files. |
 | Transient retry or site cooldown | Let AUDRE's retry policy proceed. Preserve cooldown state across restarts. |
 | Search unavailable or index coverage incomplete | Verify publication separately; repair the optional index with the requested installation's [search recovery workflow](../../../docs/search.md#check-coverage-and-recover). Do not recollect successfully published data solely to repair search. |
 | Failed target/pass, parser exception, or inconsistent results | Inspect the affected attempt, export evidence, and route a demonstrated code defect to `audre-repair` when repair is in scope. |

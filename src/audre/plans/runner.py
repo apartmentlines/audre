@@ -175,8 +175,8 @@ class RunService:
     ) -> RunResult:
         """Decline profile overlap immediately and keep every plan's commit independent."""
         path = self.configuration.path("profiles", profile).resolve()
-        self.search.backend.available()
-        with Ownership(self.database).profile(path):
+        with Ownership(self.database).collection(), Ownership(self.database).profile(path):
+            self.search.backend.available()
             prepared = self.validate(profile, overrides)
             CrashRecovery(self.writer).reconcile(str(path), socket.gethostname(), datetime.now(UTC))
             TemporaryWorkspace.cleanup_abandoned(self.setup.paths.cache_dir)

@@ -4,11 +4,9 @@
 
 ```sh
 audre status
-audre status --limit 50
 ```
 
-Status defaults to the 10 newest runs. Long terminal output from status and
-records opens a pager: Space advances, `q` exits. Use `--no-pager` to print directly.
+Long terminal output opens a pager: Space advances, `q` exits.
 
 Replace `RUN_ID` below with an ID from the output:
 
@@ -18,10 +16,9 @@ audre logs --run RUN_ID --severity warning
 audre logs --run RUN_ID --severity debug --tail all
 ```
 
-Detailed status shows outcomes, publication counts, retries, and recent activity
-for each plan and target. Plan counts already include their targets; do not add
-both totals together. An old error can remain visible after recovery; use the
-current outcome to judge whether execution is still failing.
+Plan counts already include their targets; do not add both totals together.
+An old error can remain visible after recovery; use the current outcome to judge
+whether execution is still failing.
 
 Copy the failing target's attempt ID from status and pass it as
 `--attempt ATTEMPT_ID` to either command. In logs, a plan attempt ID selects only
@@ -50,22 +47,15 @@ In a second terminal, show retained history and continue with new events:
 audre logs --run RUN_ID --tail all --follow
 ```
 
-Use `--tail 0 --follow` for new events only. Without a tail or time filter, logs
-show the latest 50 matches, oldest first. `--tail N` selects the latest N.
 A run-specific follow ends when the run's final state is drained. Ctrl-C detaches
 the viewer and leaves collection running. Live following requires Unix and a local
 SQLite database; historical queries remain available without live following.
 
 ```sh
-audre logs --site reddit --severity debug --tail 100
 audre logs --since 2026-11-28T00:00:00Z --until 2026-11-29T00:00:00Z
-audre logs --operation rate_limit.wait --tail all
 ```
 
-Replace the sample dates with your desired interval. Time filters include `since`
-and exclude `until`. Severity is a minimum. Repeat a filter for alternatives;
-combine different filters to narrow results. `audre help logs` lists all filters.
-`--limit` controls batch size, not the total retained history selected.
+Replace the sample dates with your desired interval.
 
 In the interactive shell, following leaves the prompt usable:
 
@@ -123,40 +113,34 @@ settings, version information, and available evidence. Missing or expired eviden
 is identified. Export does not send the bundle to a model or external service.
 Browser profiles, `.env` files, cookies, and credentials are excluded.
 
-## Configure recording and retention
+## Clean up diagnostics
 
-Edit the existing `[diagnostics]` table in `audre.toml`:
-
-```toml
-[diagnostics]
-record_level = "debug"
-event_retention_days = 30
-artifact_retention_days = 7
-delete_events = true
-delete_artifacts = true
-screenshots = false
-snapshots = false
-traces = false
+```sh
+audre diagnostics cleanup --dry-run
+audre diagnostics cleanup
 ```
 
-`record_level` chooses what is stored: `debug`, `info`, `warning`, or `error`.
-Viewing with `--debug` or `--severity debug` cannot recover detail that was never
-recorded. Retention days must be positive; set the corresponding `delete_*` flag
-to false to keep events or artifacts indefinitely. Cleanup leaves collected
-records, configuration, and browser sessions intact.
+## Configure recording and retention
+
+```sh
+audre config settings diagnostics
+audre edit audre.toml
+```
+
+Edit the `[diagnostics]` table. Retention settings supply defaults for
+`diagnostics cleanup`; they do not schedule deletion.
+
+`record_level` controls what is stored. Viewing with `--debug` or `--severity debug`
+cannot recover detail that was never recorded.
 
 Enable screenshots, text snapshots, or action traces before reproducing an issue
 that needs browser evidence. Capture occurs at the end of an attempt and may be
 unavailable for pages already closed. Screenshots and snapshots can contain source
-content; retain and share bundles accordingly. Action traces are AUDRE operation
-summaries, not Playwright trace archives.
+content; retain and share bundles accordingly.
 
 ## Use command output in automation
 
-Most commands support `--json` with a single result envelope. Run progress goes
-to stderr. `logs --json` emits NDJSON with `event`, `checkpoint`, `notice`, `error`,
-and `end` records; checkpoints carry resume cursors. A successful log query
-returns zero even if the run being inspected failed.
+A successful log query returns zero even if the run being inspected failed.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -164,7 +148,7 @@ returns zero even if the run being inspected failed.
 | 1 | Runtime failure or interrupted execution |
 | 2 | Invalid configuration/usage or required interaction unavailable |
 | 3 | Login deferred or saved login unverified |
-| 4 | Profile or browser ownership unavailable |
+| 4 | Profile, browser, or diagnostic maintenance ownership unavailable |
 | 130 | Cancellation or declined deletion |
 
 For mixed run outcomes, an actual failure takes precedence over cancellation or

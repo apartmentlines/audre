@@ -7,7 +7,8 @@ identity_mode = "host"
 
 [diagnostics]
 record_level = "debug"
-event_retention_days = 30
+event_retention_days = 7
+run_retention_days = 30
 artifact_retention_days = 7
 delete_events = true
 delete_artifacts = true

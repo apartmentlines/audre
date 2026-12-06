@@ -270,6 +270,13 @@ class RevisionRow(Base):
     publication_id: Mapped[int] = mapped_column(ForeignKey("publications.id"))
 
 
+class MaintenanceGuardRow(Base):
+    """Coordinate collectors and exclusive maintenance on server databases."""
+
+    __tablename__: str = "maintenance_guard"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
 class RunRow(Base):
     """Expirable profile-run audit state, never durable execution state."""
 

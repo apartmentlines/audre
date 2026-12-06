@@ -1,7 +1,7 @@
 # AUDRE
 
-AUDRE collects discussions data, stores the results locally, and provides a web
-reader and read-only MCP access.
+AUDRE (Automated Unified Data Retrieval and Extraction) collects discussions data,
+stores the results locally, and provides a web reader and read-only MCP access.
 
 Supported entities:
 

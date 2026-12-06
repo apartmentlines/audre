@@ -766,13 +766,24 @@ class AudreShell(Cmd):
                     "Delete these diagnostics? [y/N] ", history=[]
                 ).strip().lower() in {"y", "yes"}
 
-            result = service.cleanup.execute(request, confirm, dry_run=args.dry_run)
+            def progress(message: str) -> None:
+                """Flush phase notices immediately and keep JSON stdout clean."""
+                print(message, file=sys.stderr, flush=True)
+
+            result = service.cleanup.execute(
+                request, confirm, dry_run=args.dry_run, notify=progress
+            )
             if result is None:
                 self.command_status = 130
                 self.present("cancelled", {"message": "Diagnostic cleanup declined"})
                 return
             if not options.machine:
-                for line in DiagnosticArguments.summary(result):
+                lines = (
+                    DiagnosticArguments.summary(result)
+                    if args.dry_run
+                    else DiagnosticArguments.completed(result)
+                )
+                for line in lines:
                     self.poutput(line, apply_style=False)
             failed = result.compaction is not None and result.compaction.error is not None
             if failed:

@@ -1,4 +1,4 @@
-"""Parse retention durations and present diagnostic cleanup previews."""
+"""Parse retention durations and present diagnostic cleanup previews and results."""
 
 from __future__ import annotations
 
@@ -56,7 +56,10 @@ class DiagnosticArguments:
         ):
             boundary = cutoff.astimezone().isoformat() if cutoff else "disabled"
             yield f"{label}: expire before {boundary}"
-        yield "Run-associated retention uses completion time; latest completed runs are preserved."
+        yield (
+            "Run-associated retention uses completion time; "
+            "the latest completed run per current profile is preserved."
+        )
         for run in preview.protected_runs:
             yield f"Preserve {run.profile} / {run.id}: {', '.join(run.reasons)}"
         counts = preview.counts
@@ -71,13 +74,37 @@ class DiagnosticArguments:
         if not preview.include_exports:
             yield "Diagnostic ZIP exports are preserved."
         if preview.compaction is not None:
-            if preview.compaction.error:
-                yield preview.compaction.error
-            elif preview.compaction.after_bytes is not None:
-                yield f"SQLite compacted: {preview.compaction.before_bytes} → {preview.compaction.after_bytes} allocated bytes."
-            else:
-                yield (
-                    "SQLite VACUUM will run after deletion, with collections still locked out. "
-                    + "It may need up to twice the database size in free disk space."
-                )
+            yield (
+                "SQLite VACUUM will run after deletion, with collections still locked out. "
+                + "It may need up to twice the database size in free disk space."
+            )
         yield "Collected data, publication history, checkpoints, and browser sessions are preserved."
+
+    @staticmethod
+    def completed(result: CleanupPreview) -> Iterator[str]:
+        """Report actual deletions and compaction without repeating the retention policy."""
+        counts = result.counts
+        deleted = [
+            f"{count:,} {singular if count == 1 else plural}"
+            for count, singular, plural in (
+                (counts.events, "event", "events"),
+                (counts.runs, "run summary", "run summaries"),
+                (counts.attempts, "attempt summary", "attempt summaries"),
+            )
+            if count
+        ]
+        yield f"Deleted {', '.join(deleted)}." if deleted else "No diagnostic rows deleted."
+        if counts.artifacts or counts.artifact_files or counts.artifact_metadata:
+            yield (
+                f"Artifacts expired: {counts.artifacts:,}; files removed: "
+                f"{counts.artifact_files:,} ({counts.artifact_bytes:,} bytes); "
+                f"obsolete metadata rows removed: {counts.artifact_metadata:,}."
+            )
+        else:
+            yield "No artifacts removed."
+        if result.compaction is not None:
+            if result.compaction.error:
+                yield result.compaction.error
+            elif result.compaction.after_bytes is not None:
+                reclaimed = result.compaction.before_bytes - result.compaction.after_bytes
+                yield f"Database compacted; reclaimed {reclaimed / 1_048_576:,.1f} MiB."

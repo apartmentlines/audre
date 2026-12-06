@@ -9,11 +9,23 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import Field
-from sqlalchemy import SQLColumnExpression, Select, and_, delete, false, func, or_, select, true
+from sqlalchemy import (
+    SQLColumnExpression,
+    Select,
+    and_,
+    delete,
+    false,
+    func,
+    or_,
+    select,
+    true,
+    tuple_,
+)
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from audre.config.settings import DiagnosticsSettings
+from audre.config.loader import ConfigurationLoader
 from audre.diagnostics.artifacts import ArtifactStore
 from audre.diagnostics.compaction import CompactionResult, SQLiteCompaction
 from audre.diagnostics.stream import EventStream
@@ -158,11 +170,16 @@ class DiagnosticCleanup:
     batch_size: int = 250
 
     def __init__(
-        self, database: Database, settings: DiagnosticsSettings, artifacts: ArtifactStore
+        self,
+        database: Database,
+        settings: DiagnosticsSettings,
+        artifacts: ArtifactStore,
+        configuration: ConfigurationLoader,
     ) -> None:
         self.database: Database = database
         self.settings: DiagnosticsSettings = settings
         self.artifacts: ArtifactStore = artifacts
+        self.configuration: ConfigurationLoader = configuration
 
     @contextmanager
     def ownership(self) -> Generator[None]:
@@ -191,9 +208,12 @@ class DiagnosticCleanup:
         *,
         dry_run: bool = False,
         now: datetime | None = None,
+        notify: Callable[[str], None] | None = None,
     ) -> CleanupPreview | None:
         """Hold ownership across preview, confirmation, and all deletion batches."""
         with self.ownership():
+            if notify is not None:
+                notify("Preparing cleanup preview…")
             instant = now or datetime.now(UTC)
             preview = self.preview(request, instant)
             compaction = SQLiteCompaction(self.database)
@@ -203,8 +223,12 @@ class DiagnosticCleanup:
                 return preview
             if not confirm(preview):
                 return None
+            if notify is not None:
+                notify("Deleting diagnostics…")
             preview.counts = self.remove(CleanupSelection(preview), instant)
             if preview.compaction is not None:
+                if notify is not None:
+                    notify("Compacting database…")
                 compaction.compact(preview.compaction)
             return preview
 
@@ -265,6 +289,11 @@ class DiagnosticCleanup:
 
     def protected_runs(self, request: CleanupRequest) -> list[ProtectedRun]:
         """Keep the latest finished run per configured profile and explicit run selections."""
+        profiles = [
+            (str(self.configuration.path("profiles", path.stem).resolve()), path.stem)
+            for path in (self.configuration.config_dir / "profiles").glob("*.toml")
+            if path.is_file()
+        ]
         ranked = select(
             RunRow.id,
             func.row_number()
@@ -273,7 +302,10 @@ class DiagnosticCleanup:
                 order_by=(RunRow.finished_at.desc(), RunRow.id.desc()),
             )
             .label("position"),
-        ).where(RunRow.finished_at.is_not(None))
+        ).where(
+            RunRow.finished_at.is_not(None),
+            tuple_(RunRow.config_reference, RunRow.profile).in_(profiles),
+        )
         latest = ranked.subquery()
         with self.database.read() as session:
             latest_ids = set(session.scalars(select(latest.c.id).where(latest.c.position == 1)))

@@ -41,7 +41,10 @@ class DiagnosticService:
             setup.paths.state_dir, self.database, setup.settings.diagnostics, writer.redactor
         )
         self.cleanup: DiagnosticCleanup = DiagnosticCleanup(
-            self.database, setup.settings.diagnostics, self.artifacts
+            self.database,
+            setup.settings.diagnostics,
+            self.artifacts,
+            ConfigurationLoader(setup.paths.config_dir),
         )
 
     def reconcile(self) -> None:

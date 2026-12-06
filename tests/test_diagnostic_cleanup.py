@@ -14,6 +14,7 @@ from sqlalchemy import URL, func, select
 from sqlalchemy.orm import Session
 
 from audre.config.settings import DiagnosticsSettings
+from audre.config.loader import ConfigurationLoader
 from audre.diagnostics.artifacts import ArtifactStore
 from audre.diagnostics.cleanup import CleanupPreview, CleanupRequest, DiagnosticCleanup
 from audre.diagnostics.compaction import CompactionResult, SQLiteCompaction
@@ -37,16 +38,22 @@ class CleanupFixture:
         self.database: Database = database
         self.now: datetime = datetime.now(UTC)
         self.settings: DiagnosticsSettings = DiagnosticsSettings(snapshots=True)
+        self.configuration: ConfigurationLoader = ConfigurationLoader(directory / "config")
         self.artifacts: ArtifactStore = ArtifactStore(
             directory, database, self.settings, SecretRedactor()
         )
-        self.cleanup: DiagnosticCleanup = DiagnosticCleanup(database, self.settings, self.artifacts)
+        self.cleanup: DiagnosticCleanup = DiagnosticCleanup(
+            database, self.settings, self.artifacts, self.configuration
+        )
 
     def run(
         self, days: int, *, profile: str = "default", duration: int = 1, events: int = 1
     ) -> UUID:
         """Create a completed run with evidence at its start and one terminal attempt."""
         identifier = uuid4()
+        profile_path = self.configuration.path("profiles", profile)
+        profile_path.parent.mkdir(parents=True, exist_ok=True)
+        profile_path.write_text(f'name = "{profile}"\n')
         finished = self.now - timedelta(days=days)
         started = finished - timedelta(days=duration)
         with self.database.transaction() as session:
@@ -54,7 +61,7 @@ class CleanupFixture:
                 RunRow(
                     id=str(identifier),
                     profile=profile,
-                    config_reference=profile,
+                    config_reference=str(profile_path.resolve()),
                     owner_pid=1,
                     owner_host="test",
                     owner_token="test",
@@ -99,6 +106,37 @@ class CleanupFixture:
         )
         assert result is not None
         return result
+
+
+def test_latest_protection_uses_only_current_profile_paths(
+    database: Database, tmp_path: Path
+) -> None:
+    """Removed profiles and relocated configs age out unless a run is explicitly kept."""
+    fixture = CleanupFixture(database, tmp_path)
+    retired = fixture.run(60, profile="retired")
+    obsolete = fixture.run(40, profile="facebook")
+    selected = fixture.run(50, profile="facebook")
+    current = fixture.run(90, profile="facebook")
+    recent = fixture.run(2, profile="retired")
+    fixture.configuration.path("profiles", "retired").unlink()
+    with database.transaction() as session:
+        for identifier in (obsolete, selected):
+            row = session.get(RunRow, str(identifier))
+            assert row is not None
+            row.config_reference = str(tmp_path / str(identifier) / "facebook.toml")
+    request = CleanupRequest(keep_run=[selected])
+    preview = fixture.preview(request)
+    assert {run.id for run in preview.protected_runs} == {str(current), str(selected)}
+    assert preview.counts.events == preview.counts.runs == 2
+    result = fixture.cleanup.execute(request, lambda _: True, now=fixture.now)
+    assert result is not None and result.counts == preview.counts
+    with database.read() as session:
+        assert set(session.scalars(select(RunRow.id))) == {str(current), str(selected), str(recent)}
+        assert session.get(RunRow, str(retired)) is None
+    fixture.configuration.path("profiles", "facebook").unlink()
+    preview = fixture.preview()
+    assert preview.protected_runs == []
+    assert preview.counts.events == preview.counts.runs == 2
 
 
 def test_policy_preserves_complete_recent_latest_and_selected_runs(
@@ -306,6 +344,7 @@ def test_collection_holds_guard_during_browser_work_and_rejects_cleanup() -> Non
             fixture.setup.settings.diagnostics,
             SecretRedactor(),
         ),
+        ConfigurationLoader(fixture.setup.paths.config_dir),
     )
 
     def worker() -> MemoryWorker:

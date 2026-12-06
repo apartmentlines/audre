@@ -117,6 +117,44 @@ def test_failed_request_is_not_empty_success_and_reset_ignores_old_requests() ->
     assert buffer.drain() == []
 
 
+@pytest.mark.parametrize("boundary", ["response", "body"])
+@pytest.mark.parametrize("reset", [False, True])
+@pytest.mark.parametrize(
+    "payload", [b"discarded source", b"\xff", BrowserError("NS_ERROR_NET_RESET")]
+)
+def test_interrupted_capture_does_not_retain_late_body(
+    monkeypatch: pytest.MonkeyPatch, boundary: str, reset: bool, payload: bytes | Exception
+) -> None:
+    """A callback resumed after capture cleanup cannot restore discarded source content."""
+    buffer = ResponseBuffer("https://www.facebook.com/api/graphql/", lambda: None)
+    request = CapturedRequest(payload)
+    captured = cast(Request, cast(object, request))
+    buffer.started(captured)
+    read_body = request.value.body
+    interrupt = buffer.reset if reset else buffer.clear
+
+    def interrupted_response() -> Response:
+        """Complete a response lookup after the owner interrupts the capture."""
+        interrupt()
+        return cast(Response, cast(object, request.value))
+
+    def interrupted_body() -> bytes:
+        """Complete a body read after the owner interrupts the capture."""
+        interrupt()
+        return read_body()
+
+    if boundary == "response":
+        monkeypatch.setattr(request, "response", interrupted_response)
+    else:
+        monkeypatch.setattr(request.value, "body", interrupted_body)
+    buffer.finished(captured)
+    assert buffer.drain() == []
+    fresh = cast(Request, cast(object, CapturedRequest(b"fresh source")))
+    buffer.started(fresh)
+    buffer.finished(fresh)
+    assert buffer.drain() == ["fresh source"]
+
+
 class StreamingResponse(BaseHTTPRequestHandler):
     """Hold a source body after headers until the browser proves it remains responsive."""
 
@@ -132,7 +170,8 @@ class StreamingResponse(BaseHTTPRequestHandler):
             self.wfile.write(b"complete source")
         else:
             self.wfile.write(
-                b"""<button id="read" onclick="fetch('/stream').then(r=>r.text()).then(()=>document.body.dataset.done='yes')">Read</button>"""
+                b"""<button id="read" onclick="fetch('/stream').then(r=>r.text())"""
+                + b""".then(()=>document.body.dataset.done='yes')">Read</button>"""
             )
 
     @override

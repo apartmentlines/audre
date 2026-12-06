@@ -8,15 +8,14 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from importlib.resources import files
-import tomllib
+from pathlib import Path
 from uuid import UUID
 
 import pytest
 
-from audre.config.entities import PayloadValidator
+from audre.config.entities import EntityLoader, PayloadValidator
 from audre.domain.contracts import (
     AttemptId,
-    Entity,
     JsonObject,
     PresentationBinding,
     RunId,
@@ -180,11 +179,7 @@ def test_starter_formatting_and_independent_classification(
     site: str, entity_name: str, record: StoredRecord
 ) -> None:
     """Built-ins retain observed text and kinds without inventing titles, media or metrics."""
-    entity = Entity.model_validate(
-        tomllib.loads(
-            files("audre.config").joinpath(f"templates/entities/{entity_name}.toml").read_text()
-        )
-    )
+    entity = EntityLoader(Path(str(files("audre.config").joinpath("templates")))).load(entity_name)
     schema = SchemaContext.from_snapshot(PayloadValidator(entity).metadata())
     record.entity, record.schema_version = entity.name, entity.schema_version
     record.payload = {
@@ -347,10 +342,8 @@ def test_source_values_use_snapshot_and_no_network(
         raise AssertionError("network access from presentation")
 
     monkeypatch.setattr("socket.socket.connect", forbidden)
-    entity = Entity.model_validate(
-        tomllib.loads(
-            files("audre.config").joinpath("templates/entities/facebook_groups.toml").read_text()
-        )
+    entity = EntityLoader(Path(str(files("audre.config").joinpath("templates")))).load(
+        "facebook_groups"
     )
     snapshot = PayloadValidator(entity).metadata()
     entity.payload_schema = {"type": "object"}
@@ -371,11 +364,7 @@ def test_builtin_defaults_without_presentation_config(
 ) -> None:
     """Recognize stored built-in namespaces and their published schemas without config edits."""
     entity_name = "facebook_groups" if site == "facebook" else "reddit_subreddits"
-    entity = Entity.model_validate(
-        tomllib.loads(
-            files("audre.config").joinpath(f"templates/entities/{entity_name}.toml").read_text()
-        )
-    )
+    entity = EntityLoader(Path(str(files("audre.config").joinpath("templates")))).load(entity_name)
     entity.schema_version = version
     entity.presentation = None
     schema = SchemaContext.from_snapshot(PayloadValidator(entity).metadata())

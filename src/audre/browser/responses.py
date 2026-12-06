@@ -59,6 +59,8 @@ class ResponseBuffer:
             return
         try:
             response = request.response()
+            if request not in self._requests or self._failure is not None:
+                return
             if response is None:
                 self.reject(
                     BrowserTransportError("missing_response"),
@@ -70,6 +72,8 @@ class ResponseBuffer:
             if self._failure is not None:
                 return
             body = response.body()
+            if request not in self._requests or self._failure is not None:
+                return
             if self._size + len(body) > self.max_bytes:
                 self.reject(
                     AudreError("Collection response budget exceeded"),
@@ -80,12 +84,15 @@ class ResponseBuffer:
             self._requests[request] = body.decode("utf-8")
             self._size += len(body)
         except UnicodeError as exc:
-            self.reject(
-                AudreError("Collection response is not valid UTF-8"),
-                "decode",
-                type(exc).__name__,
-            )
+            if request in self._requests and self._failure is None:
+                self.reject(
+                    AudreError("Collection response is not valid UTF-8"),
+                    "decode",
+                    type(exc).__name__,
+                )
         except BrowserError as exc:
+            if request not in self._requests or self._failure is not None:
+                return
             error = BrowserFailures.normalize(exc)
             self.reject(
                 error,

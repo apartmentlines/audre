@@ -14,6 +14,7 @@ import sys
 from urllib.request import urlopen
 
 import pytest
+from alembic.script import ScriptDirectory
 
 from audre.cli.options import InvocationOptions
 from audre.cli.shell import AudreShell
@@ -152,16 +153,19 @@ def test_missing_database_is_not_created(installation: Setup) -> None:
         database.close()
 
 
-def test_stale_database_requires_explicit_upgrade(installation: Setup) -> None:
+def test_stale_database_requires_explicit_upgrade(
+    installation: Setup, migration_scripts: ScriptDirectory
+) -> None:
     """The web lifecycle never runs migrations implicitly."""
     database = Database(installation.paths.database_url(installation.settings))
+    required = migration_scripts.get_current_head()
     try:
         with database.transaction() as session:
             session.connection().exec_driver_sql("UPDATE alembic_version SET version_num = '0006'")
         with pytest.raises(ConfigurationError) as error:
             WebService(installation, database)
         assert str(error.value) == (
-            "Database upgrade required (current revision: 0006; required: 0010). "
+            f"Database upgrade required (current revision: 0006; required: {required}). "
             + "Run audre init with the same directory flags to apply pending database migrations"
         )
         with database.read() as session:
@@ -195,16 +199,20 @@ def test_database_without_migration_metadata_is_identified(
         database.close()
 
 
-def test_unrecognized_database_revision_is_not_reported_as_an_upgrade(installation: Setup) -> None:
-    """A revision from another application version requires compatible code, not a guessed upgrade."""
+def test_unrecognized_database_revision_is_not_reported_as_an_upgrade(
+    installation: Setup, migration_scripts: ScriptDirectory
+) -> None:
+    """An unrecognized revision requires compatible code rather than a guessed upgrade."""
     database = Database(installation.paths.database_url(installation.settings))
+    required = migration_scripts.get_current_head()
     try:
         with database.transaction() as session:
             session.connection().exec_driver_sql("UPDATE alembic_version SET version_num = '9999'")
         with pytest.raises(ConfigurationError) as error:
             WebService(installation, database)
         assert str(error.value) == (
-            "Database revision 9999 is not recognized by this Audre version (required: 0010). "
+            "Database revision 9999 is not recognized by this Audre version "
+            + f"(required: {required}). "
             + "Use an Audre version that supports this database"
         )
         with database.read() as session:

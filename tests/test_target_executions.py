@@ -371,8 +371,9 @@ def test_complete_pipeline_validation_is_independent_for_python_and_ai_targets(
             configuration.replace('kind = "python"', 'kind = "ai"')
             .replace(
                 'implementation = "facebook_collect"',
-                'implementation = "ai_collect"\nobjective = "Collect the supplied target"\ntools = ["facebook_collect"]',
+                'implementation = "ai_collect"\nobjective = "Collect the supplied target"',
             )
+            .replace("tools = []", 'tools = ["facebook_collect"]')
             .replace("[steps.settings]", "[steps.settings.tool_settings.facebook_collect]")
         )
     path.write_text(configuration + """
@@ -382,7 +383,10 @@ kind = "python"
 implementation = "final_validation"
 input_schema = "collected_records"
 output_schema = "collected_records"
-inputs = { records = "$steps.collect.records", targets = "$steps.collect.targets", collections = "$steps.collect.collections" }
+[steps.inputs]
+records = "$steps.collect.records"
+targets = "$steps.collect.targets"
+collections = "$steps.collect.collections"
 """)
     result = runner.service.run("default")
     assert result.run.outcome == Outcome.FAILED
@@ -437,8 +441,9 @@ def test_ai_cannot_collect_a_sibling_target(runner: RunnerFixture) -> None:
         .replace('kind = "python"', 'kind = "ai"')
         .replace(
             'implementation = "facebook_collect"',
-            'implementation = "ai_collect"\nobjective = "Collect the supplied target"\ntools = ["facebook_collect"]',
+            'implementation = "ai_collect"\nobjective = "Collect the supplied target"',
         )
+        .replace("tools = []", 'tools = ["facebook_collect"]')
         .replace("[steps.settings]", "[steps.settings.tool_settings.facebook_collect]")
     )
     result = runner.service.run("default")

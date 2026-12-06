@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from alembic import command
+from alembic.script import ScriptDirectory
 import pytest
 from sqlalchemy import select
 
@@ -22,7 +23,9 @@ from audre.storage.database import Database
 from audre.storage.tables import EntityRow, UserRow
 
 
-def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> None:
+def test_initializer_generates_parsable_complete_templates(
+    tmp_path: Path, migration_scripts: ScriptDirectory
+) -> None:
     """A clean installation has definitions but no users, targets or collected data."""
     result = Initializer().initialize()
     config = Path(result.paths["config"])
@@ -30,19 +33,9 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
     assert result.database_initialized
     assert result.database_update is not None
     assert result.database_update.previous_revisions == []
-    assert result.database_update.current_revisions == ["0011"]
+    assert result.database_update.current_revisions == sorted(migration_scripts.get_heads())
     assert [migration.revision for migration in result.database_update.migrations] == [
-        "0001",
-        "0002",
-        "0003",
-        "0004",
-        "0005",
-        "0006",
-        "0007",
-        "0008",
-        "0009",
-        "0010",
-        "0011",
+        revision.revision for revision in reversed(list(migration_scripts.walk_revisions()))
     ]
     assert result.next_steps
     loader = ConfigurationLoader(config)
@@ -70,7 +63,9 @@ def test_initializer_generates_parsable_complete_templates(tmp_path: Path) -> No
     assert (config / "audre.toml").stat().st_mode & 0o777 == 0o600
 
 
-def test_repeated_init_preserves_edits_data_and_saved_paths(tmp_path: Path) -> None:
+def test_repeated_init_preserves_edits_data_and_saved_paths(
+    tmp_path: Path, migration_scripts: ScriptDirectory
+) -> None:
     """The config directory alone rediscovers a custom setup without replacing edits."""
     config = tmp_path / "custom config"
     overrides = DirectoryOverrides(
@@ -93,8 +88,8 @@ def test_repeated_init_preserves_edits_data_and_saved_paths(tmp_path: Path) -> N
         assert not repeated.created and len(repeated.preserved) == 7
         assert repeated.paths == initial.paths
         assert repeated.database_update is not None
-        assert repeated.database_update.previous_revisions == ["0011"]
-        assert repeated.database_update.current_revisions == ["0011"]
+        assert repeated.database_update.previous_revisions == sorted(migration_scripts.get_heads())
+        assert repeated.database_update.current_revisions == sorted(migration_scripts.get_heads())
         assert repeated.database_update.migrations == []
         assert repeated.next_steps == []
         with database.read() as session:
@@ -116,7 +111,9 @@ def test_existing_explicit_database_is_used(tmp_path: Path) -> None:
     assert not (Path(result.paths["data"]) / "audre.sqlite3").exists()
 
 
-def test_direct_command_flags_json_help_and_errors(tmp_path: Path) -> None:
+def test_direct_command_flags_json_help_and_errors(
+    tmp_path: Path, migration_scripts: ScriptDirectory
+) -> None:
     """Installed direct commands use cmd2 definitions and distinguish parse failures."""
     command = [sys.executable, "-m", "audre"]
     result = subprocess.run(
@@ -129,11 +126,13 @@ def test_direct_command_flags_json_help_and_errors(tmp_path: Path) -> None:
     assert envelope["status"] == "success" and envelope["schema_version"] == 1
     assert envelope["data"]["database_initialized"]
     assert envelope["data"]["database_update"]["previous_revisions"] == []
-    assert envelope["data"]["database_update"]["current_revisions"] == ["0011"]
-    assert envelope["data"]["database_update"]["migrations"][-1] == {
-        "revision": "0011",
-        "description": "Provide a shared/exclusive coordination row independent of collection writes.",
-    }
+    assert envelope["data"]["database_update"]["current_revisions"] == sorted(
+        migration_scripts.get_heads()
+    )
+    assert envelope["data"]["database_update"]["migrations"] == [
+        {"revision": revision.revision, "description": revision.doc}
+        for revision in reversed(list(migration_scripts.walk_revisions()))
+    ]
     error = subprocess.run(
         [*command, "init", "--invalid", "--json"],
         capture_output=True,
@@ -180,11 +179,11 @@ def test_shell_reuses_commands_without_leaking_options(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("revision", "restore_file"),
-    [("0007", False), ("0011", False), ("0007", True), ("0011", True)],
+    ("upgrade", "restore_file"),
+    [(True, False), (False, False), (True, True), (False, True)],
 )
 def test_init_reports_only_the_work_performed(
-    tmp_path: Path, revision: str, restore_file: bool
+    tmp_path: Path, migration_scripts: ScriptDirectory, upgrade: bool, restore_file: bool
 ) -> None:
     """Exercise database-only, configuration-only, combined and no-op calls on real schemas."""
     config = tmp_path / "existing"
@@ -192,12 +191,13 @@ def test_init_reports_only_the_work_performed(
     Initializer().initialize(overrides)
     setup = PathResolver().resolve(overrides)
     database = Database(setup.paths.database_url(setup.settings))
+    head = migration_scripts.get_current_head()
     try:
-        if revision == "0007":
+        if upgrade:
             with database.engine.begin() as connection:
                 migration_config = database.migration_config()
                 migration_config.attributes["connection"] = connection
-                command.downgrade(migration_config, revision)
+                command.downgrade(migration_config, "0007")
         with database.transaction() as session:
             session.add(EntityRow(name="retained"))
         if restore_file:
@@ -213,21 +213,16 @@ def test_init_reports_only_the_work_performed(
         assert "Initialization complete" not in text
         assert "Next steps" not in text
         assert "Configure targets" not in text
-        if revision == "0007":
-            assert "Database upgraded from schema revision 0007 to 0011." in text
+        if upgrade:
+            assert f"Database upgraded from schema revision 0007 to {head}." in text
             assert "Applied database migrations:" in text
-            assert (
-                "0010: Track rebuildable search state and deletion recovery independently of source rows."
-                in text
-            )
-            assert (
-                "0011: Provide a shared/exclusive coordination row independent of collection writes."
-                in text
-            )
+            for migration in migration_scripts.iterate_revisions("heads", "0007"):
+                assert f"{migration.revision}: {migration.doc}" in text
             assert "Database initialized" not in text
         else:
             assert (
-                "Database schema already up to date (revision 0011); no migrations applied." in text
+                f"Database schema already up to date (revision {head}); no migrations applied."
+                in text
             )
             assert "Applied database migrations" not in text
         if restore_file:
@@ -237,7 +232,7 @@ def test_init_reports_only_the_work_performed(
         else:
             assert "Configuration: no files needed to be created." in text
             assert "Preserved 7 existing configuration files." in text
-        assert ("Nothing to do." in text) == (revision == "0011" and not restore_file)
+        assert ("Nothing to do." in text) == (not upgrade and not restore_file)
         assert (config / "audre.toml").read_bytes() == original
         with database.read() as session:
             assert session.get(EntityRow, "retained") is not None
@@ -245,13 +240,15 @@ def test_init_reports_only_the_work_performed(
                 session.connection()
                 .exec_driver_sql("SELECT version_num FROM alembic_version")
                 .scalar()
-                == "0011"
+                == head
             )
     finally:
         database.close()
 
 
-def test_fresh_init_reports_configuration_database_and_next_steps(tmp_path: Path) -> None:
+def test_fresh_init_reports_configuration_database_and_next_steps(
+    tmp_path: Path, migration_scripts: ScriptDirectory
+) -> None:
     """First-time initialization reports both operations and includes relevant setup guidance."""
     output = io.StringIO()
     shell = AudreShell(
@@ -263,7 +260,9 @@ def test_fresh_init_reports_configuration_database_and_next_steps(tmp_path: Path
     assert shell.command_status == 0
     text = output.getvalue()
     assert "Created 7 missing configuration files:" in text
-    assert "Database initialized at schema revision 0011." in text
+    assert (
+        f"Database initialized at schema revision {migration_scripts.get_current_head()}." in text
+    )
     assert "Applied database migrations:" in text
     assert "Next steps:" in text
     assert "Nothing to do" not in text

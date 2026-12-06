@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError, StatementError
 
@@ -80,14 +81,18 @@ class StorageFixture:
         )
 
 
-def test_clean_upgrade_idempotence_and_schema_drift(database: Database) -> None:
+def test_clean_upgrade_idempotence_and_schema_drift(
+    database: Database, migration_scripts: ScriptDirectory
+) -> None:
     """Migrations create the complete model and safely revisit an existing database."""
     assert set(inspect(database.engine).get_table_names()) == set(Base.metadata.tables) | {
         "alembic_version"
     }
     database.upgrade()
     with database.engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "0011"
+        assert set(connection.scalars(text("SELECT version_num FROM alembic_version"))) == set(
+            migration_scripts.get_heads()
+        )
         assert connection.scalar(text("PRAGMA foreign_keys")) == 1
         config = database.migration_config()
         config.attributes["connection"] = connection

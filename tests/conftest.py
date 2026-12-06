@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
 from pathlib import Path
 from random import Random
 import subprocess
@@ -12,6 +13,7 @@ import os
 from typing import NoReturn
 
 import pytest
+from alembic.script import ScriptDirectory
 from meilisearch._httprequests import HttpRequests
 from sqlalchemy import URL
 
@@ -73,6 +75,12 @@ def isolated_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     """Keep configuration, data, sessions and caches out of the real installation."""
     for category in ("CONFIG", "DATA", "STATE", "CACHE"):
         monkeypatch.setenv(f"XDG_{category}_HOME", str(tmp_path / category.lower()))
+
+
+@pytest.fixture
+def migration_scripts() -> ScriptDirectory:
+    """Inspect packaged migrations without depending on a particular schema head."""
+    return ScriptDirectory(str(files("audre.storage").joinpath("migrations")))
 
 
 @pytest.fixture

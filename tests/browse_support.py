@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from importlib.resources import files
-import tomllib
+from pathlib import Path
 from uuid import uuid4
 
-from audre.config.entities import IdentityResolver
+from audre.config.entities import EntityLoader, IdentityResolver
 from audre.domain.contracts import AttemptId, CollectedRecord, Entity, JsonObject, RunId
 from audre.domain.targets import TargetMetadata
 from audre.domain.retrieval import CollectionCompletion, CollectionScope, FeedCompletion
@@ -21,13 +21,9 @@ class BrowseFixture:
     def __init__(self, database: Database) -> None:
         self.database: Database = database
         self.now: datetime = datetime(2026, 1, 10, tzinfo=UTC)
-        self.entity: Entity = Entity.model_validate(
-            tomllib.loads(
-                files("audre.config")
-                .joinpath("templates/entities/facebook_groups.toml")
-                .read_text()
-            )
-        )
+        self.entity: Entity = EntityLoader(
+            Path(str(files("audre.config").joinpath("templates")))
+        ).load("facebook_groups")
         self.entity.name = "discussion"
         self.entities: dict[str, Entity] = {self.entity.name: self.entity}
 

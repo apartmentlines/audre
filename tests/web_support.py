@@ -8,14 +8,14 @@ from typing import override
 
 from datetime import timedelta
 from importlib.resources import files
+from pathlib import Path
 from threading import Thread
-import tomllib
 from typing import cast
 
 from flask import Flask
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from audre.config.entities import IdentityResolver
+from audre.config.entities import EntityLoader, IdentityResolver
 from audre.domain.contracts import (
     CollectedRecord,
     Entity,
@@ -73,7 +73,8 @@ class WebShowcase:
             posted=self.data.now - timedelta(days=1),
             content=(
                 "What makes a neighborhood feel like home?\n\n"
-                + "We’re collecting ideas for a shared courtyard: comfortable seating, native plants, "
+                + "We’re collecting ideas for a shared courtyard: "
+                + "comfortable seating, native plants, "
                 + "and a place to meet your neighbors. What would you add?"
             ),
         )
@@ -115,12 +116,8 @@ class WebShowcase:
         self.data.publish(records, empty_target="A target with verified empty feed evidence")
         self.entities: dict[str, Entity] = dict(self.data.entities)
         reddit = BrowseFixture(database)
-        reddit.entity = Entity.model_validate(
-            tomllib.loads(
-                files("audre.config")
-                .joinpath("templates/entities/reddit_subreddits.toml")
-                .read_text()
-            )
+        reddit.entity = EntityLoader(Path(str(files("audre.config").joinpath("templates")))).load(
+            "reddit_subreddits"
         )
         reddit.entities = {reddit.entity.name: reddit.entity}
         reddit.publish(

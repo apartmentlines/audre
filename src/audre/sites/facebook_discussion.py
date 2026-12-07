@@ -236,9 +236,9 @@ class FacebookDiscussion:
         )
 
     def expand(self, control: DiscussionControl) -> None:
-        """Use the fresh source-derived selector, preserving normal pacing and response capture."""
+        """Revalidate the source token after pacing before clicking its current control."""
         self.deadline.check()
-        self.browser.click(control.selector)
+        self.browser.click(lambda: self.dom.resolve(control.token))
 
     def items(self) -> list[SourceItem]:
         """Require every observed comment's explicit context before completing the discussion."""

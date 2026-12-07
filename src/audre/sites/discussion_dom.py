@@ -9,6 +9,7 @@ from playwright.sync_api import TimeoutError as BrowserTimeout
 from pydantic import Field
 
 from audre.domain.contracts import Contract
+from audre.domain.errors import AudreError
 from audre.domain.interfaces import CollectionBrowserOperations
 from audre.sites.discussion import DiscussionControl
 from audre.sites.traversal import TargetDeadline
@@ -180,6 +181,18 @@ class DiscussionDOM:
             raise BrowserTimeout("Discussion content did not settle before the operation deadline")
         self.deadline.check()
         return DiscussionDOMState.model_validate(self.browser.evaluate(self.expression))
+
+    def resolve(self, token: str) -> str | None:
+        """Rebind the selected source control after a pacing break without choosing a neighbor."""
+        self.deadline.check()
+        state = DiscussionDOMState.model_validate(
+            self.browser.evaluate(self.expression, timeout_ms=self.deadline.timeout_ms())
+        )
+        self.deadline.check()
+        matches = [control.selector for control in state.controls if control.token == token]
+        if len(matches) > 1:
+            raise AudreError("Discussion control has an ambiguous source identity")
+        return matches[0] if matches and not state.busy else None
 
     @staticmethod
     def fingerprint(value: object) -> str:

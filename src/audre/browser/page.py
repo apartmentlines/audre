@@ -240,11 +240,18 @@ class BrowserPage:
             self.traffic.succeeded()
         self.pacing.review()
 
-    def click(self, selector: str) -> None:
-        """Use Camoufox cursor humanization and Playwright actionability waits."""
-        page = self.owned_page()
+    def click(self, selector: str | Callable[[], str | None]) -> None:
+        """Resolve source-bound controls after pacing, then use normal actionability waits."""
+        self.owned_page()
         self.pacing.action("click")
-        self._call(lambda: page.locator(selector).click(), "click")
+
+        def perform() -> None:
+            """Click only a control that remains actionable after pacing."""
+            resolved = selector() if callable(selector) else selector
+            if resolved is not None:
+                self.owned_page().locator(resolved).click()
+
+        self._call(perform, "click")
 
     def fill(self, selector: str, value: str, *, paced: bool = False) -> None:
         """Enter text without logging values, including private login inputs."""

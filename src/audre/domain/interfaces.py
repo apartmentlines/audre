@@ -35,8 +35,8 @@ class BrowserOperations(Protocol):
         """Navigate with readiness waits and the selected pacing policy."""
         ...
 
-    def click(self, selector: str) -> None:
-        """Click through the owner-bound browser facade."""
+    def click(self, selector: str | Callable[[], str | None]) -> None:
+        """Resolve callable selectors after pacing; skip controls that are no longer actionable."""
         ...
 
     def text(self, selector: str) -> str:

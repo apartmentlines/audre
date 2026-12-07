@@ -399,6 +399,72 @@ def test_facebook_pending_pagination_cannot_finish_without_a_control(tmp_path: P
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("change", ["insert", "remove", "relabel", "busy", "ambiguous"])
+def test_facebook_expansion_keeps_its_source_identity_during_pacing(
+    tmp_path: Path, change: str
+) -> None:
+    """Revalidate changed, retired, loading, or ambiguous controls after a pacing break."""
+
+    def wait(seconds: float) -> bool:
+        """Mutate the source during the scheduled sustained-work break."""
+        if seconds >= 10:
+            browser.owned_page().evaluate(
+                """change => {
+                    const section = document.querySelector('section');
+                    if (change === 'insert' || change === 'ambiguous') {
+                        const extra = section.cloneNode(true);
+                        if (change === 'insert') extra.querySelector('a').href =
+                            'https://www.facebook.com/groups/123/posts/10/?comment_id=300';
+                        extra.querySelector('button').setAttribute('onclick', "document.body.dataset.clicked='300'");
+                        document.querySelector('main').prepend(extra);
+                    } else if (change === 'remove') section.querySelector('button').remove();
+                    else if (change === 'relabel') section.querySelector('button').textContent = 'View 2 replies';
+                    else document.querySelector('main').setAttribute('aria-busy', 'true');
+                }""",
+                change,
+            )
+        return False
+
+    pacing = PacingPolicy("human", waiter=wait)
+    pacing.actions = 49
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "changing-controls", pacing) as browser:
+            browser.owned_page().set_content(
+                "<main>"
+                + "".join(
+                    '<section><div role="article"><a href="https://www.facebook.com/'
+                    + f'groups/123/posts/10/?comment_id={identifier}">Comment</a></div>'
+                    + f"<div><button onclick=\"document.body.dataset.clicked='{identifier}'\">View 1 reply</button></div></section>"
+                    for identifier in (100, 200)
+                )
+                + "</main>"
+            )
+            adapter = FacebookDiscussion(
+                browser,
+                Facebook(),
+                FacebookTarget("https://www.facebook.com/groups/123/"),
+                "10",
+                TargetDeadline(30),
+            )
+            control = adapter.dom.read().controls[0]
+            assert control.token == "100:view 1 reply"
+            if change == "ambiguous":
+                with pytest.raises(AudreError, match="ambiguous source identity"):
+                    adapter.expand(control)
+            else:
+                adapter.expand(control)
+            assert browser.evaluate("() => document.body.dataset.clicked") == (
+                "100" if change == "insert" else None
+            )
+            if change in {"relabel", "busy"}:
+                browser.owned_page().evaluate(
+                    "document.querySelector('main').removeAttribute('aria-busy')"
+                )
+                adapter.expand(adapter.dom.read().controls[0])
+                assert browser.evaluate("() => document.body.dataset.clicked") == "100"
+
+
+@pytest.mark.browser
 def test_facebook_sibling_reply_controls_use_their_own_comment_identity(tmp_path: Path) -> None:
     """Resolve identical reply labels outside articles and reject an unscoped shared wrapper."""
     with BrowserWorker() as worker:

@@ -10,6 +10,7 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | Run only selected plans or targets | [Select collection work](runs.md#run-selected-plans-or-targets) |
 | Choose SQLite, MariaDB, or PostgreSQL storage | [Choose database storage](configuration.md#choose-database-storage) |
 | Log in, run collection, schedule jobs, or stop a run | [Run and schedule collection](runs.md) |
+| Run parallel profiles with automatic target repair and resume | [Supervise profiles](supervision.md) |
 | Adjust collection windows or understand coverage | [Understand collected data](collection.md) |
 | Inspect a run's published records from the command line | [Inspect published records](collection.md#inspect-published-records) |
 | Inspect entity counts and target metadata, or clear collected data | [Manage stored entity data](collection.md#manage-stored-entity-data) |

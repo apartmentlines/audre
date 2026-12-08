@@ -39,6 +39,7 @@ dev = ["pytest==9.2.0", "basedpyright==1.40.2", "flake8==7.5.0", "black==26.10.1
 
 [project.scripts]
 audre = "audre.cli.main:main"
+audre-supervise = "audre.supervisor.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/audre"]

@@ -5,9 +5,9 @@ a { color: var(--accent); text-underline-offset: .18em; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid #bd6615; outline-offset: 4px; }
 .masthead, main, footer { max-width: 1180px; margin: 0 auto; padding: 24px 32px; }
-.masthead { display: flex; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
-.brand { font-size: 30px; font-weight: 750; letter-spacing: -.07em; text-decoration: none; color: var(--ink); }
-.brand-dot { color: var(--accent); }
+.masthead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 1px solid var(--line); }
+.brand { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; font-size: 30px; font-weight: 750; letter-spacing: -.07em; text-decoration: none; color: var(--ink); }
+.brand img { display: block; }
 .eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
 h1 { font-size: clamp(28px, 4vw, 38px); letter-spacing: -.035em; line-height: 1.2; margin: 16px 0; }
 h2 { font-size: 22px; letter-spacing: -.02em; }

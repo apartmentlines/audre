@@ -11,6 +11,7 @@ import sys
 import base64
 import logging
 from hashlib import sha256
+from importlib.resources import files
 import re
 from threading import Event, Thread
 from time import monotonic
@@ -1016,6 +1017,42 @@ def test_service_origins() -> None:
     assert remote.resource == "https://audre.example/mcp" and not remote.no_auth
     canonical = ServiceAddress.resolve(MCPSettings(public_base_url="https://AUDRE.example:443/"))
     assert canonical.origin == remote.origin
+
+
+@pytest.mark.parametrize("no_auth", [True, False], ids=["local", "oauth"])
+def test_initialize_advertises_png_logo(
+    listener: HTTPServer, database: Database, no_auth: bool
+) -> None:
+    """Advertise the packaged PNG in serverInfo over real local and authenticated MCP HTTP."""
+    Initializer().initialize()
+    setup = PathResolver().resolve()
+    setup.settings.mcp.port = listener.port
+    headers = {"Accept": "application/json, text/event-stream"}
+    if not no_auth:
+        setup.settings.mcp.public_base_url = "https://audre.example"
+        headers["Host"] = "audre.example"
+        UserService(database, setup.paths.config_dir).add("alice", "private-fixture-password")
+    listener.start(MCPService(setup, database, no_auth=no_auth).application())
+    with httpx.Client(base_url=f"http://127.0.0.1:{listener.port}", headers=headers) as http:
+        if not no_auth:
+            flow = OAuthFlow(http)
+            token = flow.exchange(flow.authorize("alice", "private-fixture-password"))
+            assert token.status_code == 200, token.text
+            http.headers["Authorization"] = f'Bearer {token.json()["access_token"]}'
+        initialized = MCPClient(http).initialize()
+        server_info = initialized["serverInfo"]
+        assert server_info["name"] == "AUDRE"
+        assert len(server_info["icons"]) == 1
+        icon = server_info["icons"][0]
+        assert icon["mimeType"] == "image/png"
+        assert icon["sizes"] == ["512x512"]
+        prefix, encoded = icon["src"].split(",", 1)
+        assert prefix == "data:image/png;base64"
+        image = base64.b64decode(encoded, validate=True)
+        assert image == files("audre").joinpath("assets/brand/logo.png").read_bytes()
+        assert image[:8] == b"\x89PNG\r\n\x1a\n"
+        assert int.from_bytes(image[16:20], "big") == 512
+        assert int.from_bytes(image[20:24], "big") == 512
 
 
 def test_real_local_mcp_reads_and_rejects_mutations(

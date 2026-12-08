@@ -15,6 +15,7 @@ from mcp.server.auth.provider import AccessToken
 from starlette.concurrency import run_in_threadpool
 
 from audre.mcp.address import ServiceAddress
+from audre.branding import Branding
 from audre.mcp.oauth_grants import (
     CodeGrant,
     OAuthContext,
@@ -60,6 +61,7 @@ class OAuthApplication:
         self.users: UserService = users
         self.address: ServiceAddress = address
         self.app: Flask = Flask(__name__)
+        self.app.register_blueprint(Branding.blueprint())
         self.app.extensions["audre.oauth"] = self.store
         self.app.config.update(
             SECRET_KEY=self.store.session_secret(),
@@ -124,7 +126,7 @@ class OAuthApplication:
         if destination := g.get("oauth_form_destination"):
             form_action += f" {destination}"
         response.headers["Content-Security-Policy"] = (
-            f"default-src 'none'; style-src 'self'; form-action {form_action}; "
+            f"default-src 'none'; style-src 'self'; img-src 'self'; form-action {form_action}; "
             + "frame-ancestors 'none'; base-uri 'none'"
         )
         return response

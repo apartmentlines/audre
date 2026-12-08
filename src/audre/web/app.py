@@ -11,6 +11,7 @@ from werkzeug.exceptions import HTTPException
 
 from audre.analytics.classification import Classification, ClassificationService
 from audre.analytics.service import AnalyticsService
+from audre.branding import Branding
 from audre.config.settings import WebSettings
 from audre.domain.browse import BrowseError
 from audre.domain.contracts import Entity, StoredRecord
@@ -61,6 +62,7 @@ class WebApplication:
         )
         self.analytics: AnalyticsService = AnalyticsService(database, self.entities, self.registry)
         self.app: Flask = Flask(__name__)
+        self.app.register_blueprint(Branding.blueprint())
         self.app.config.update(DEBUG=False, TESTING=False, MAX_CONTENT_LENGTH=65536)
         self.app.extensions["audre"] = self
         self.app.context_processor(

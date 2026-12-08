@@ -10,13 +10,14 @@ from mcp.server.auth.provider import TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from audre.domain.errors import ConfigurationError
+from audre.branding import Branding
 from audre.mcp.address import ServiceAddress
 from audre.mcp.observations import ObservationTools
 from audre.mcp.rpc_logging import RPCDiagnostics
@@ -137,6 +138,7 @@ class ObservationTransport:
         self.address: ServiceAddress = address
         self.server: MCPServer[None] = MCPServer(
             "AUDRE",
+            icons=[Icon(src=Branding.icon_uri(), mime_type="image/png", sizes=["512x512"])],
             instructions=(
                 "Read stored data and diagnostics. Unless specified otherwise, use the user's "
                 + "timezone for local times, calendar boundaries and displayed timestamps; clarify "

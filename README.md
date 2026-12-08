@@ -1,4 +1,4 @@
-# AUDRE
+# <img src="src/audre/assets/brand/logo.svg" alt="" width="48" height="48"> AUDRE
 
 AUDRE (Automated Unified Data Retrieval and Extraction) collects discussions data,
 stores the results locally, and provides a web reader and read-only MCP access.

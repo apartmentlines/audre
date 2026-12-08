@@ -41,18 +41,9 @@ body {
   letter-spacing: 0.18em;
 }
 .brand-mark {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  background: #22634e;
-  color: #fff;
-  font-size: 27px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.06em;
-  padding-bottom: 5px;
+  display: block;
+  width: 40px;
+  height: 40px;
 }
 .card {
   padding: 36px;

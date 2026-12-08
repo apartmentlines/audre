@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Authorize access · AUDRE</title>
+  <link rel="icon" type="image/png" sizes="512x512" href="{{ url_for('branding.static', filename='logo.png') }}">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="{{ url_for('branding.static', filename='logo.svg') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('branding.static', filename='logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='oauth.css') }}">
 </head>
 <body>
   <main class="authorization" aria-labelledby="page-title">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">a</span> AUDRE</div>
+    <div class="brand"><img class="brand-mark" src="{{ url_for('branding.static', filename='logo.svg') }}" alt="" width="40" height="40"> AUDRE</div>
     <section class="card">
       <header>
         <p class="eyebrow">ACCOUNT CONNECTION</p>

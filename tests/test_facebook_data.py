@@ -127,6 +127,99 @@ def paginated_story() -> JsonObject:
     return source
 
 
+def menu_less_reply_story(depth: int = 2) -> JsonObject:
+    """Supply the observed menu-less connection with a complete nested reply tree."""
+    source = menu_less_story()
+    feedback = FacebookData.object(source["feedback"])
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    edges = FacebookData.object(rendering["comments"])["edges"]
+    assert isinstance(edges, list)
+    node = FacebookData.object(FacebookData.object(edges[0])["node"])
+    for level in range(depth + 1):
+        children: list[JsonValue] = []
+        fields: JsonObject = {
+            "count": int(level < depth),
+            "total_count": int(level < depth),
+            "has_only_low_quality_comments": False,
+        }
+        if level < depth:
+            fields["filtering_footer_string"] = ""
+            child = comment(str(101 + level), str(100 + level), level + 1)
+            children.append({"node": child})
+        node["feedback"] = {
+            "replies_fields": fields,
+            "replies_connection": {
+                "edges": children,
+                "page_info": {"has_next_page": False, "has_previous_page": False},
+            },
+        }
+        if children:
+            node = FacebookData.object(FacebookData.object(children[0])["node"])
+    return source
+
+
+def test_menu_less_reply_tree_preserves_deep_immediate_parents() -> None:
+    """Finish fully supplied replies without dropping them or requiring an absent sorter."""
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(menu_less_reply_story(10))
+    assert data.terminal_comments("10")
+    items = data.thread("10")
+    assert len(items) == 12
+    assert items[-1].id == "110"
+    assert items[-1].parent is not None and items[-1].parent.id == "109"
+
+
+@pytest.mark.parametrize("level", [0, 1])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("has_next_page", True),
+        ("has_previous_page", True),
+        ("page_info", {}),
+        ("edges", []),
+        ("count", 2),
+        ("total_count", 2),
+        ("filtering_footer_string", "Hidden replies"),
+        ("has_only_low_quality_comments", True),
+        ("has_only_low_quality_comments", None),
+        ("parent", {"id": "opaque:999"}),
+        ("parent", None),
+    ],
+)
+def test_menu_less_reply_tree_rejects_incomplete_or_conflicting_proof(
+    field: str, value: JsonValue, level: int
+) -> None:
+    """Require every reply, immediate parent and terminal page without hidden work."""
+    source = menu_less_reply_story()
+    feedback = FacebookData.object(source["feedback"])
+    rendering = FacebookData.object(feedback["comment_rendering_instance_for_feed_location"])
+    edges = FacebookData.object(rendering["comments"])["edges"]
+    assert isinstance(edges, list)
+    root = FacebookData.object(FacebookData.object(edges[0])["node"])
+    if level:
+        replies = FacebookData.object(FacebookData.object(root["feedback"])["replies_connection"])
+        children = replies["edges"]
+        assert isinstance(children, list)
+        root = FacebookData.object(FacebookData.object(children[0])["node"])
+    reply_feedback = FacebookData.object(root["feedback"])
+    connection = FacebookData.object(reply_feedback["replies_connection"])
+    if field in {"has_next_page", "has_previous_page"}:
+        FacebookData.object(connection["page_info"])[field] = value
+    elif field in {"page_info", "edges"}:
+        connection[field] = value
+    elif field == "parent":
+        replies = connection["edges"]
+        assert isinstance(replies, list)
+        FacebookData.object(FacebookData.object(replies[0])["node"])[
+            "comment_direct_parent"
+        ] = value
+    else:
+        FacebookData.object(reply_feedback["replies_fields"])[field] = value
+    data = FacebookData(FacebookTarget("https://www.facebook.com/groups/123/"))
+    data.consume(source)
+    assert not data.terminal_comments("10")
+
+
 def final_comment_page() -> JsonObject:
     """Supply a terminal continuation without repeating its initial selection metadata."""
     return {

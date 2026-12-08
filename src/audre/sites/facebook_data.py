@@ -432,8 +432,38 @@ class FacebookData:
             self.disabled_comment_notices[post_id] = text
 
     @classmethod
+    def _terminal_reply_edges(cls, node: JsonObject) -> list[JsonValue] | None:
+        """Require complete direct replies and reject missing, hidden or paginated work."""
+        feedback = cls.object(node.get("feedback"))
+        fields = cls.object(feedback.get("replies_fields"))
+        count, total = fields.get("count"), fields.get("total_count")
+        if (
+            type(count) is not int
+            or type(total) is not int
+            or count != total
+            or count < 0
+            or fields.get("has_only_low_quality_comments") is not False
+            or fields.get("filtering_footer_string", "") != ""
+            or (count > 0 and "filtering_footer_string" not in fields)
+        ):
+            return None
+        if "replies_connection" not in feedback:
+            return [] if count == 0 and fields.get("filtering_footer_string") == "" else None
+        connection = cls.object(feedback["replies_connection"])
+        page = cls.object(connection.get("page_info"))
+        edges = connection.get("edges")
+        if (
+            not isinstance(edges, list)
+            or len(edges) != count
+            or page.get("has_next_page") is not False
+            or page.get("has_previous_page") is not False
+        ):
+            return None
+        return edges
+
+    @classmethod
     def _terminal_comment_ids(cls, rendering: JsonObject) -> set[str] | None:
-        """Recognize a fully supplied top-level connection with no filtered or reply work."""
+        """Verify every supplied comment and reply through complete source connections."""
         edges = cls._terminal_comment_edges(rendering)
         if edges is None:
             return None
@@ -445,25 +475,32 @@ class FacebookData:
                 else None
             )
         identities: set[str] = set()
-        for edge in edges:
-            node = cls.object(cls.object(edge).get("node"))
+        opaque_ids: set[str] = set()
+        pending: list[tuple[JsonValue, str | None]] = [
+            (cls.object(edge).get("node"), None) for edge in edges
+        ]
+        while pending:
+            value, expected_parent = pending.pop()
+            node = cls.object(value)
             identifier = cls.identifier(node.get("legacy_fbid"))
-            replies = cls.object(cls.object(node.get("feedback")).get("replies_fields"))
+            opaque = cls.identifier(node.get("id"))
+            parent = cls.identifier(cls.object(node.get("comment_direct_parent")).get("id"))
+            replies = cls._terminal_reply_edges(node)
             if (
                 identifier is None
                 or not identifier.isdecimal()
                 or identifier in identities
+                or opaque is None
+                or opaque in opaque_ids
                 or "comment_direct_parent" not in node
-                or node["comment_direct_parent"] is not None
-                or type(replies.get("count")) is not int
-                or replies["count"] != 0
-                or type(replies.get("total_count")) is not int
-                or replies["total_count"] != 0
-                or replies.get("filtering_footer_string") != ""
-                or replies.get("has_only_low_quality_comments") is not False
+                or parent != expected_parent
+                or (expected_parent is None and node["comment_direct_parent"] is not None)
+                or replies is None
             ):
                 return None
             identities.add(identifier)
+            opaque_ids.add(opaque)
+            pending.extend((cls.object(edge).get("node"), opaque) for edge in replies)
         return identities
 
     def terminal_comments(self, post_id: str) -> bool:
@@ -474,8 +511,10 @@ class FacebookData:
         ):
             return False
         observed = [item for item in self.comments.values() if item["post"] == post_id]
-        return {str(item["id"]) for item in observed} == identities and all(
-            item.get("parent_known") is True and item.get("parent") is None for item in observed
+        return (
+            len(observed) == len(identities)
+            and {str(item["id"]) for item in observed} == identities
+            and all(item.get("parent_known") is True for item in observed)
         )
 
     def _merge_comment(

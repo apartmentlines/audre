@@ -30,6 +30,7 @@ from .test_facebook_data import (
     final_comment_page,
     inclusive_empty_story,
     menu_less_story,
+    menu_less_reply_story,
     paginated_story,
 )
 
@@ -230,7 +231,12 @@ class CompleteFacebookFixture:
             return
         if self.mode.startswith("menu-less"):
             empty = self.mode == "menu-less-empty"
-            source = inclusive_empty_story() if empty else menu_less_story()
+            replies = self.mode == "menu-less-replies"
+            source = (
+                inclusive_empty_story()
+                if empty
+                else menu_less_reply_story() if replies else menu_less_story()
+            )
             route.fulfill(
                 content_type="text/html",
                 body=(
@@ -241,6 +247,16 @@ class CompleteFacebookFixture:
                         if empty
                         else '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/?comment_id=100">Comment</a>'
                         + "<span>fixture comment 100</span></div>"
+                    )
+                    + (
+                        "".join(
+                            '<div role="article"><a href="https://www.facebook.com/groups/123/posts/10/'
+                            + f'?comment_id=100&reply_comment_id={identifier}">Reply</a>'
+                            + f"<span>fixture comment {identifier}</span></div>"
+                            for identifier in (101, 102)
+                        )
+                        if replies
+                        else ""
                     )
                     + "</div></main>"
                     + '<script type="application/json">'
@@ -722,6 +738,36 @@ def test_facebook_menu_less_discussion_retains_comment_despite_zero_summary(tmp_
                 assert result.items[1].payload["content"] == "fixture comment 100"
                 assert result.items[1].parent is not None
                 assert result.items[1].parent.key == ("post", "10")
+                assert result.expansions == 0
+                assert fixture.actions == []
+
+
+@pytest.mark.browser
+def test_facebook_menu_less_discussion_retains_complete_nested_replies(tmp_path: Path) -> None:
+    """Complete the observed absent-sorter case through source-proven reply coverage."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = "menu-less-replies"
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(
+            tmp_path / "facebook-menu-less-replies", PacingPolicy("fast")
+        ) as browser:
+            browser.owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(30)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                result = DiscussionTraversal(adapter, deadline, lambda: None).collect(
+                    target.post_url("10")
+                )
+                assert [(item.id, item.kind) for item in result.items] == [
+                    ("10", "post"),
+                    ("100", "comment"),
+                    ("101", "reply"),
+                    ("102", "reply"),
+                ]
+                assert result.items[2].parent is not None
+                assert result.items[2].parent.id == "100"
+                assert result.items[3].parent is not None
+                assert result.items[3].parent.id == "101"
                 assert result.expansions == 0
                 assert fixture.actions == []
 

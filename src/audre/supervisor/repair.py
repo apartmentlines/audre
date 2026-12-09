@@ -8,6 +8,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from audre.supervisor.models import RepairResult, Settings
 from audre.supervisor.processes import Processes
 
@@ -18,6 +20,41 @@ class CodexRepair:
     def __init__(self, settings: Settings, processes: Processes) -> None:
         self.settings: Settings = settings
         self.processes: Processes = processes
+
+    @staticmethod
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        """Decode an object only when every key occurs once.
+
+        :raises ValueError: If an object contains duplicate keys.
+        """
+        value: dict[str, Any] = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError("Duplicate JSON object key")
+            value[key] = item
+        return value
+
+    def read_response(self, path: Path) -> RepairResult:
+        """Validate the complete final response while retaining its original evidence.
+
+        :param path: File containing the final Codex message.
+        :return: A strictly validated repair decision.
+        :raises RuntimeError: If reading, JSON decoding, or schema validation fails.
+        """
+        try:
+            response = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise RuntimeError(f"Cannot read Codex repair response: {path}") from exc
+        try:
+            value = json.loads(response, object_pairs_hook=self.unique_object)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Invalid JSON or duplicate object keys in Codex repair response: {path}"
+            ) from exc
+        try:
+            return RepairResult.model_validate(value)
+        except ValidationError as exc:
+            raise RuntimeError(f"Codex repair response does not match schema: {path}") from exc
 
     def run(self, directory: Path, context: dict[str, Any]) -> RepairResult:
         """Run one bounded repair without retrying protocol or transport failures."""
@@ -77,4 +114,4 @@ class CodexRepair:
         if code != 0:
             raise RuntimeError(f"Codex exited {code}; evidence: {directory}")
         progress()
-        return RepairResult.model_validate_json(result.read_text())
+        return self.read_response(result)

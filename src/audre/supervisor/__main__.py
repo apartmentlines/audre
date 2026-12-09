@@ -21,6 +21,8 @@ from audre.supervisor.models import Settings, State
 from audre.supervisor.processes import Cancelled
 from audre.supervisor.runner import Supervisor
 
+DEFAULT_CODEX_PROFILE = "audre-repair"
+
 
 class Application:
     """Parse a new execution or explicitly resume an existing durable queue."""
@@ -38,7 +40,7 @@ class Application:
         )
         parser.add_argument(
             "--codex-profile",
-            help="Codex repair profile (required for a new execution)",
+            help=f"Codex repair profile (default: {DEFAULT_CODEX_PROFILE})",
         )
         parser.add_argument(
             "--resume",
@@ -107,8 +109,8 @@ class Application:
 
     def settings(self, args: argparse.Namespace) -> Settings:
         """Resolve installation paths once and reject duplicate profiles before spawning."""
-        if not args.profiles or not args.codex_profile:
-            raise ValueError("A new execution requires profiles and --codex-profile")
+        if not args.profiles:
+            raise ValueError("A new execution requires profiles")
         if len(set(args.profiles)) != len(args.profiles):
             raise ValueError("Duplicate profiles are not allowed")
         paths = (
@@ -130,7 +132,9 @@ class Application:
         }
         return Settings(
             profiles=args.profiles,
-            codex_profile=args.codex_profile,
+            codex_profile=(
+                args.codex_profile if args.codex_profile is not None else DEFAULT_CODEX_PROFILE
+            ),
             repository=(args.repository or Path.cwd()).expanduser().resolve(),
             directories={
                 name: getattr(paths, name)

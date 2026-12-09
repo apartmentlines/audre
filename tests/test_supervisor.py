@@ -63,6 +63,7 @@ class FakeAudre(Processes):
         self.codex_exit: int = 0
         self.codex_events: str = '{"type":"turn.completed"}\n'
         self.missing_response: bool = False
+        self.raw_response: bytes | None = None
 
     @override
     def run(
@@ -91,6 +92,8 @@ class FakeAudre(Processes):
             response = Path(command[command.index("--output-last-message") + 1])
             if self.missing_response:
                 pass
+            elif self.raw_response is not None:
+                response.write_bytes(self.raw_response)
             elif self.repair_outcome == "malformed":
                 response.write_text('{"outcome":"fixed"}')
             else:
@@ -251,6 +254,64 @@ def test_repair_failure_stops_plan_restores_edits_and_allows_other_plans(
     assert list(runner.directory.rglob("changes.json"))
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(
+            b'{"outcome":"failed","outcome":"fixed","summary":"ok","evidence":["test"]}',
+            id="duplicate-outcome",
+        ),
+        pytest.param(
+            b'{"outcome":"fixed","summary":"blocked","summary":"ok","evidence":["test"]}',
+            id="duplicate-summary",
+        ),
+        pytest.param(
+            b'{"outcome":"fixed","summary":"ok","evidence":[],"evidence":["test"]}',
+            id="duplicate-evidence",
+        ),
+        pytest.param(
+            b'Here is the result: {"outcome":"fixed","summary":"ok","evidence":["test"]}',
+            id="leading-prose",
+        ),
+        pytest.param(
+            b'{"outcome":"fixed","summary":"ok","evidence":["test"]} Done.',
+            id="trailing-prose",
+        ),
+        pytest.param(
+            b'```json\n{"outcome":"fixed","summary":"ok","evidence":["test"]}\n```',
+            id="markdown-fence",
+        ),
+        pytest.param(b'{"outcome":"fixed","summary":', id="truncated-json"),
+        pytest.param(b"", id="empty-file"),
+        pytest.param(b"\xff", id="invalid-utf8"),
+        pytest.param(b'{"outcome":true,"summary":"ok","evidence":["test"]}', id="outcome-type"),
+        pytest.param(b'{"outcome":"fixed","summary":42,"evidence":["test"]}', id="summary-type"),
+        pytest.param(b'{"outcome":"fixed","summary":"ok","evidence":"test"}', id="evidence-type"),
+        pytest.param(
+            b'{"outcome":"fixed","summary":"ok","evidence":[42]}', id="evidence-item-type"
+        ),
+    ],
+)
+def test_invalid_response_stops_plan_and_preserves_evidence(
+    supervisor: tuple[Supervisor, FakeAudre], response: bytes
+) -> None:
+    """Reject ambiguous or malformed replies before retaining edits or authorizing a retry."""
+    runner, transport = supervisor
+    transport.outcomes["a"] = ["failed", "succeeded"]
+    transport.modify_on_repair = True
+    transport.raw_response = response
+    assert runner.run() == 1
+    assert [row[2] for row in transport.collections if row[0] == "first"] == ["a", "c"]
+    plan = runner.state.profiles[0].plans[0]
+    target = plan.targets[0]
+    result = target.attempts[0].directory / "repair" / "response.json"
+    assert str(result) in (target.error or "")
+    assert result.read_bytes() == response
+    assert target.attempts[0].repair is None
+    assert plan.targets[1].status == "skipped"
+    assert (runner.settings.repository / "source.py").read_text() == "developer edit\n"
+
+
 def test_retry_budget_exhaustion_exports_final_failure(
     supervisor: tuple[Supervisor, FakeAudre],
 ) -> None:
@@ -282,6 +343,10 @@ def test_codex_transport_failures_do_not_authorize_retry(
     assert runner.run() == 1
     assert sum(row[2] == "a" for row in transport.collections) == 1
     assert (runner.settings.repository / "source.py").read_text() == "developer edit\n"
+    if failure == "missing":
+        target = runner.state.profiles[0].plans[0].targets[0]
+        result = target.attempts[0].directory / "repair" / "response.json"
+        assert f"Cannot read Codex repair response: {result}" in (target.error or "")
 
 
 def test_publication_mismatch_never_advances(supervisor: tuple[Supervisor, FakeAudre]) -> None:

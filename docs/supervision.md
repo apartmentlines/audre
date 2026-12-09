@@ -3,11 +3,12 @@
 From the AUDRE checkout in its editable Python environment:
 
 ```sh
-audre-supervise PROFILE_A PROFILE_B --codex-profile CODEX_PROFILE
+audre-supervise PROFILE_A PROFILE_B
 ```
 
-Replace the profile names with configured AUDRE profiles and `CODEX_PROFILE` with
-an existing, authenticated Codex CLI profile. That Codex profile must permit
+Replace the profile names with configured AUDRE profiles. Configure the
+`audre-repair` Codex CLI profile and authenticate Codex before starting; select
+another profile with `--codex-profile NAME`. That Codex profile must permit
 unattended source/test edits, focused tests, and isolated browser probes using
 the installation's saved sessions. The supervisor uses its configured model and
 permissions; it does not bypass approval or sandbox settings. Save the website

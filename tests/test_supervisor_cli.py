@@ -28,6 +28,57 @@ def test_installed_editable_checkout_preflight() -> None:
     Application.check_repository(Path(__file__).resolve().parents[1])
 
 
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [([], "audre-repair"), (["--codex-profile", "custom-repair"], "custom-repair")],
+)
+def test_new_execution_codex_profile(options: list[str], expected: str) -> None:
+    """New executions use the repair default unless the caller selects another profile."""
+    app = Application()
+    settings = app.settings(app.parser().parse_args(["first", *options]))
+    assert settings.codex_profile == expected
+
+
+@pytest.mark.parametrize("options", [[], ["--codex-profile", "audre-repair"]])
+def test_resume_preserves_saved_codex_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
+) -> None:
+    """Resume keeps its saved profile and rejects even an explicit default override."""
+    repository = tmp_path / "repository"
+    (repository / ".git").mkdir(parents=True)
+    directory = tmp_path / "execution"
+    directory.mkdir()
+    settings = Settings(
+        profiles=["first"],
+        codex_profile="saved-repair",
+        repository=repository,
+        directories={},
+    )
+    (directory / "state.json").write_text(State(settings=settings).model_dump_json())
+    prepared: list[str] = []
+
+    def prepare(runner: Supervisor, *, resume: bool) -> None:
+        """Observe resumed settings without starting collectors."""
+        assert resume
+        prepared.append(runner.settings.codex_profile)
+
+    def check_repository(path: Path) -> None:
+        """Accept the isolated checkout used to exercise resume."""
+        assert path == repository
+
+    def run(runner: Supervisor) -> int:
+        """Finish without launching collection or repair."""
+        assert runner.settings.codex_profile == "saved-repair"
+        return 0
+
+    monkeypatch.setattr(Application, "check_repository", staticmethod(check_repository))
+    monkeypatch.setattr(Supervisor, "prepare", prepare)
+    monkeypatch.setattr(Supervisor, "run", run)
+    result = Application().run(["--resume", str(directory), *options])
+    assert result == (2 if options else 0)
+    assert prepared == ([] if options else ["saved-repair"])
+
+
 class CommandTransport(Processes):
     """Replace only process creation, retaining the actual command handlers and database."""
 

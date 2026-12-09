@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from importlib.resources import files
 import json
-import logging
 from pathlib import Path
+import time
 from typing import Any
 
 from pydantic import ValidationError
 
 from audre.supervisor.models import RepairResult, Settings
+from audre.supervisor.output import Feed
 from audre.supervisor.processes import Processes
 
 
@@ -67,10 +68,12 @@ class CodexRepair:
         if result.exists():
             raise RuntimeError(f"Refusing stale Codex response: {result}")
         offset = 0
+        started = time.monotonic()
 
-        def progress() -> None:
+        def progress(*, heartbeat: bool = True) -> None:
             """Read only complete JSONL events and report concise agent messages."""
             nonlocal offset
+            reported = False
             stream = directory / "codex.stdout"
             with stream.open() as events:
                 events.seek(offset)
@@ -84,8 +87,27 @@ class CodexRepair:
                     if event.get("type") == "item.completed":
                         item = event.get("item", {})
                         if item.get("type") == "agent_message":
-                            logging.info(f"Repair {context['profile']}: {item.get('text', '')}")
-            logging.info(f"Repair {context['profile']} active; evidence: {directory}")
+                            message = item.get("text", "").strip()
+                            if (
+                                message
+                                and item.get("phase") != "final_answer"
+                                and not message.startswith(("{", "```"))
+                            ):
+                                Feed.event(
+                                    "REPAIR",
+                                    f"Agent update · {Feed.duration(time.monotonic() - started)}",
+                                    profile=context["profile"],
+                                    plan=context["plan"],
+                                    details=message,
+                                )
+                                reported = True
+            if heartbeat and not reported:
+                Feed.event(
+                    "REPAIR",
+                    f"Agent active · {Feed.duration(time.monotonic() - started)}",
+                    profile=context["profile"],
+                    plan=context["plan"],
+                )
 
         code = self.processes.run(
             [
@@ -113,5 +135,5 @@ class CodexRepair:
         )
         if code != 0:
             raise RuntimeError(f"Codex exited {code}; evidence: {directory}")
-        progress()
+        progress(heartbeat=False)
         return self.read_response(result)

@@ -18,6 +18,7 @@ from uuid import uuid4
 from audre.config.paths import DirectoryOverrides, PathResolver
 from audre.storage.locks import FileLease
 from audre.supervisor.models import Settings, State
+from audre.supervisor.output import Feed, FeedHandler
 from audre.supervisor.processes import Cancelled
 from audre.supervisor.runner import Supervisor
 
@@ -148,11 +149,13 @@ class Application:
         """Prepare, lock, supervise, and restore caller signal handlers."""
         parser = self.parser()
         args = parser.parse_args(argv)
-        logging.basicConfig(
-            level=logging.DEBUG if args.debug else logging.INFO,
-            format="%(asctime)s %(levelname)s %(message)s",
-        )
+        logger = logging.getLogger()
+        old_level = logger.level
+        console = FeedHandler(debug=args.debug)
+        logger.addHandler(console)
+        logger.setLevel(logging.DEBUG if args.debug else logging.INFO)
         old_mask = os.umask(0o077)
+        handler: logging.FileHandler | None = None
         try:
             if args.resume:
                 if args.profiles or any(
@@ -177,42 +180,53 @@ class Application:
             self.check_repository(state.settings.repository)
             if not args.resume:
                 directory.mkdir(parents=True, mode=0o700, exist_ok=False)
-            logging.info(f"Supervisor evidence: {directory}")
             handler = logging.FileHandler(directory / "supervisor.log")
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
             logging.getLogger().addHandler(handler)
-            try:
-                with (
-                    FileLease(directory / "supervisor.lock"),
-                    FileLease(state.settings.repository / ".git" / "audre-supervisor.lock"),
-                ):
-                    supervisor = Supervisor(directory, state)
+            Feed.event(
+                "READY",
+                "Validating saved profiles" if args.resume else "Validating selected profiles",
+                details=f"Evidence: {directory}\nTimes: {datetime.now().astimezone():%Z}",
+            )
+            with (
+                FileLease(directory / "supervisor.lock"),
+                FileLease(state.settings.repository / ".git" / "audre-supervisor.lock"),
+            ):
+                supervisor = Supervisor(directory, state)
 
-                    def cancel(signum: int, frame: FrameType | None) -> None:
-                        """Request orderly child cleanup without launching any more work."""
-                        del frame
-                        logging.warning(f"Received signal {signum}; stopping owned processes")
-                        supervisor.cancellation.set()
+                def cancel(signum: int, frame: FrameType | None) -> None:
+                    """Request orderly child cleanup without launching any more work."""
+                    del signum, frame
+                    Feed.event(
+                        "STOPPING",
+                        "Stopping owned processes; waiting for cleanup",
+                        level=logging.WARNING,
+                    )
+                    supervisor.cancellation.set()
 
-                    previous = {
-                        sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)
-                    }
-                    try:
-                        supervisor.prepare(resume=bool(args.resume))
-                        return supervisor.run()
-                    finally:
-                        for sig, saved in previous.items():
-                            signal.signal(sig, saved)
-            finally:
-                logging.getLogger().removeHandler(handler)
-                handler.close()
+                previous = {
+                    sig: signal.signal(sig, cancel) for sig in (signal.SIGINT, signal.SIGTERM)
+                }
+                try:
+                    supervisor.prepare(resume=bool(args.resume))
+                    return supervisor.run()
+                finally:
+                    for sig, saved in previous.items():
+                        signal.signal(sig, saved)
         except KeyboardInterrupt, Cancelled:
+            Feed.event("CANCELLED", "Supervision interrupted", level=logging.WARNING)
             return 130
         except Exception as exc:
-            logging.error(f"Supervision stopped: {exc}", exc_info=args.debug)
+            Feed.event("STOPPED", str(exc), level=logging.ERROR, exc_info=True)
             return 2
         finally:
             os.umask(old_mask)
+            if handler is not None:
+                logger.removeHandler(handler)
+                handler.close()
+            logger.removeHandler(console)
+            console.close()
+            logger.setLevel(old_level)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

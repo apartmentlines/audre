@@ -17,6 +17,7 @@ def test_repair_blocks_new_launches_but_existing_target_finishes() -> None:
     gate = LaunchGate(Event())
     started, finish_target, finished = Event(), Event(), Event()
     repairing, finish_repair, new_started = Event(), Event(), Event()
+    waiting = Event()
 
     def existing_target() -> None:
         """Represent a target process whose launch has already completed."""
@@ -33,7 +34,7 @@ def test_repair_blocks_new_launches_but_existing_target_finishes() -> None:
 
     def next_target() -> None:
         """Record the next actual launch, which must follow repair completion."""
-        with gate.launch():
+        with gate.launch(waiting.set):
             new_started.set()
 
     with ThreadPoolExecutor(max_workers=3) as executor:
@@ -42,6 +43,7 @@ def test_repair_blocks_new_launches_but_existing_target_finishes() -> None:
         fixing = executor.submit(repair)
         assert repairing.wait(3)
         following = executor.submit(next_target)
+        assert waiting.wait(3)
         finish_target.set()
         assert finished.wait(3)
         assert not new_started.wait(0.05)
@@ -49,6 +51,27 @@ def test_repair_blocks_new_launches_but_existing_target_finishes() -> None:
         assert new_started.wait(3)
         for future in (first, fixing, following):
             future.result()
+
+
+def test_queued_repair_reports_wait_and_can_cancel() -> None:
+    """A queued repair reports its wait without claiming to be active or blocking cancellation."""
+    cancellation = Event()
+    gate = LaunchGate(cancellation)
+    waiting, entered = Event(), Event()
+
+    def repair() -> None:
+        """Wait for another repair's slot, then acknowledge cancellation."""
+        with pytest.raises(Cancelled), gate.repair(waiting.set):
+            entered.set()
+
+    with gate.repair(), ThreadPoolExecutor(max_workers=1) as executor:
+        queued = executor.submit(repair)
+        assert waiting.wait(3)
+        assert not entered.is_set()
+        cancellation.set()
+        queued.result(timeout=3)
+        assert gate.repairs == 1
+    assert gate.repairs == 0
 
 
 def test_repairs_are_serial_and_cancellation_unblocks_waiting_launch() -> None:

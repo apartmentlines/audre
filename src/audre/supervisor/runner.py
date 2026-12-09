@@ -10,9 +10,11 @@ from pathlib import Path
 import re
 import sys
 from threading import Event, RLock
+import time
 from typing import Any
 
 from audre.supervisor.models import Attempt, Plan, Profile, Settings, State, Target
+from audre.supervisor.output import Feed
 from audre.supervisor.processes import Cancelled, LaunchGate, Processes
 from audre.supervisor.repair import CodexRepair
 from audre.supervisor.workspace import Workspace
@@ -27,7 +29,7 @@ class Supervisor:
         self.settings: Settings = state.settings
         self.cancellation: Event = Event()
         self.lock: RLock = RLock()
-        self.gate: LaunchGate = LaunchGate(self.cancellation)
+        self.gate: LaunchGate = LaunchGate(self.cancellation, self.settings.progress_interval)
         self.processes: Processes = Processes(self.cancellation, self.settings.progress_interval)
         self.codex: CodexRepair = CodexRepair(self.settings, self.processes)
 
@@ -142,7 +144,8 @@ class Supervisor:
         completed = sum(item.status == "succeeded" for item in plan.targets)
         number = plan.targets.index(target) + 1
         elapsed = (datetime.now(UTC) - attempt.started_at).total_seconds()
-        activity = "starting"
+        activity = "awaiting run status"
+        state = "RUNNING"
         if attempt.run_id:
             try:
                 run = self.status(attempt, "progress")
@@ -150,16 +153,24 @@ class Supervisor:
                 deadlines = [
                     item["next_retry_at"] for item in run["attempts"] if item.get("next_retry_at")
                 ]
-                activity = f"{run['outcome']}; {event.get('message', '')}"
+                activity = event.get("message") or f"run reported {run['outcome']}"
                 if deadlines:
-                    activity += f"; next retry {max(deadlines)}"
+                    deadline = max(datetime.fromisoformat(value) for value in deadlines)
+                    if deadline > datetime.now(UTC):
+                        state = "WAITING"
+                        activity += f" · {Feed.retry(deadline)}"
             except Cancelled:
                 raise
             except Exception as exc:
+                state = "WARNING"
                 activity = f"observation unavailable ({exc}); process still monitored"
-        logging.info(
-            f"{profile.name}/{plan.name}: target {number}/{len(plan.targets)}, "
-            + f"completed {completed}/{len(plan.targets)}, elapsed {elapsed:.0f}s; {activity}"
+        Feed.event(
+            state,
+            f"Target {number}/{len(plan.targets)} · "
+            + f"attempt {len(target.attempts)}/{self.settings.max_attempts} · "
+            + f"completed {completed}/{len(plan.targets)} · {Feed.duration(elapsed)} · {activity}",
+            profile=profile.name,
+            plan=plan.name,
         )
 
     def verify(self, profile: Profile, plan: Plan, target: Target, attempt: Attempt) -> None:
@@ -270,7 +281,16 @@ class Supervisor:
         def started(pid: int) -> None:
             """Persist process ownership immediately after spawn."""
             attempt.pid = pid
+            attempt.started_at = datetime.now(UTC)
             self.save()
+            Feed.event(
+                "RUNNING",
+                f"Target {plan.targets.index(target) + 1}/{len(plan.targets)} · "
+                + f"attempt {len(target.attempts)}/{self.settings.max_attempts}",
+                profile=profile.name,
+                plan=plan.name,
+                details=target.value,
+            )
 
         attempt.exit_code = self.processes.run(
             self.command(["run", profile.name, "--plan", plan.name, "--target", target.value]),
@@ -281,6 +301,13 @@ class Supervisor:
             gate=self.gate,
             started=started,
             progress=lambda: self.progress(profile, plan, target, attempt),
+            waiting=lambda: Feed.event(
+                "WAITING",
+                f"Target {plan.targets.index(target) + 1}/{len(plan.targets)} "
+                + "awaits repair completion; existing targets continue",
+                profile=profile.name,
+                plan=plan.name,
+            ),
         )
         self.discover_run(attempt)
         envelope = json.loads((attempt.directory / "collection.stdout").read_text())
@@ -354,8 +381,21 @@ class Supervisor:
             "python": sys.executable,
             "previous_attempts": [item.model_dump(mode="json") for item in target.attempts],
         }
-        logging.warning(f"{profile.name}/{plan.name}: repairing {target.value}; {directory}")
-        with self.gate.repair():
+        with self.gate.repair(
+            waiting=lambda: Feed.event(
+                "WAITING",
+                "Waiting for repair slot; new targets wait, existing targets continue",
+                profile=profile.name,
+                plan=plan.name,
+            )
+        ):
+            Feed.event(
+                "REPAIR",
+                "Inspecting failed target; new targets wait, existing targets continue",
+                profile=profile.name,
+                plan=plan.name,
+                details=f"Target: {target.value}\nEvidence: {directory}",
+            )
             workspace = Workspace(self.settings.repository, directory)
             workspace.capture()
             attempt.repair_started = True
@@ -377,10 +417,17 @@ class Supervisor:
                 attempt.repair_finished = True
                 self.save()
         result = attempt.repair
+        Feed.event(
+            "STOPPED" if result.outcome == "failed" else result.outcome.upper(),
+            result.summary,
+            profile=profile.name,
+            plan=plan.name,
+            details="\n".join(f"Evidence: {item}" for item in result.evidence),
+            level=logging.ERROR if result.outcome == "failed" else logging.INFO,
+        )
         if result.outcome == "failed":
             target.error = result.summary
             return False
-        logging.info(f"{profile.name}/{plan.name}: {result.outcome}: {result.summary}")
         self.save()
         return True
 
@@ -403,8 +450,11 @@ class Supervisor:
                     break
                 if previous.retry_at:
                     while (seconds := (previous.retry_at - datetime.now(UTC)).total_seconds()) > 0:
-                        logging.info(
-                            f"{profile.name}/{plan.name}: retry at {previous.retry_at.isoformat()}"
+                        Feed.event(
+                            "WAITING",
+                            Feed.retry(previous.retry_at),
+                            profile=profile.name,
+                            plan=plan.name,
                         )
                         if self.cancellation.wait(min(seconds, self.settings.progress_interval)):
                             raise Cancelled("Supervisor stopped")
@@ -416,18 +466,19 @@ class Supervisor:
                 target.attempts.append(attempt)
                 target.status = "running"
                 self.save()
-            logging.info(
-                f"{profile.name}/{plan.name}: "
-                + f"starting {plan.targets.index(target) + 1}/{len(plan.targets)}: {target.value}"
-            )
             try:
                 self.collect(profile, plan, target, attempt)
                 target.status = "succeeded"
                 self.save()
                 completed = sum(item.status == "succeeded" for item in plan.targets)
-                logging.info(
-                    f"{profile.name}/{plan.name}: verified {completed}/{len(plan.targets)}; "
-                    + f"run {attempt.run_id}"
+                elapsed = (datetime.now(UTC) - attempt.started_at).total_seconds()
+                Feed.event(
+                    "VERIFIED",
+                    f"Target {plan.targets.index(target) + 1}/{len(plan.targets)} · "
+                    + f"completed {completed}/{len(plan.targets)} · {Feed.duration(elapsed)}",
+                    profile=profile.name,
+                    plan=plan.name,
+                    details=f"Run: {attempt.run_id}",
                 )
                 return
             except Cancelled:
@@ -436,7 +487,18 @@ class Supervisor:
                 self.discover_run(attempt)
                 attempt.error = str(exc)
                 self.save()
-                logging.warning(f"{profile.name}/{plan.name}: target failed: {exc}")
+                Feed.event(
+                    "WARNING",
+                    f"Target failed: {exc}",
+                    profile=profile.name,
+                    plan=plan.name,
+                    details=(
+                        "Next: inspect diagnostics and attempt repair"
+                        if len(target.attempts) < self.settings.max_attempts
+                        else "Next: retain diagnostics and stop this plan; attempt limit reached"
+                    ),
+                    level=logging.WARNING,
+                )
         if self.cancellation.is_set():
             raise Cancelled("Supervisor stopped")
         target.status = "failed"
@@ -467,16 +529,39 @@ class Supervisor:
                     except Exception as exc:
                         target.status = "failed"
                         target.error = f"Repair/supervision failed: {exc}"
-                        logging.exception(f"{profile.name}/{plan.name}: {target.error}")
+                        Feed.event(
+                            "ERROR",
+                            target.error,
+                            profile=profile.name,
+                            plan=plan.name,
+                            level=logging.ERROR,
+                            exc_info=True,
+                        )
                         self.save()
                 failed = target.status == "failed"
                 if failed:
-                    logging.error(
-                        f"{profile.name}/{plan.name}: stopped at {target.value}: {target.error}"
+                    Feed.event(
+                        "STOPPED",
+                        f"Plan stopped at {target.value}: {target.error}",
+                        profile=profile.name,
+                        plan=plan.name,
+                        details=(
+                            "Supervision is stopping"
+                            if self.cancellation.is_set()
+                            else "Remaining targets in this plan are skipped; other plans continue"
+                        ),
+                        level=logging.ERROR,
                     )
 
     def run(self) -> int:
         """Join all profile workers and return a nonzero status for any incomplete plan."""
+        started = time.monotonic()
+        plans = [plan for profile in self.state.profiles for plan in profile.plans]
+        Feed.event(
+            "READY",
+            f"{len(self.state.profiles)} profiles · {len(plans)} plans · "
+            + f"{sum(len(plan.targets) for plan in plans)} targets",
+        )
         with ThreadPoolExecutor(
             max_workers=len(self.state.profiles), thread_name_prefix="audre-profile"
         ) as executor:
@@ -495,12 +580,31 @@ class Supervisor:
         for profile in self.state.profiles:
             for plan in profile.plans:
                 completed = sum(target.status == "succeeded" for target in plan.targets)
+                failed = sum(target.status == "failed" for target in plan.targets)
+                skipped = sum(target.status == "skipped" for target in plan.targets)
+                unfinished = len(plan.targets) - completed - failed - skipped
                 success &= completed == len(plan.targets)
-                logging.info(
-                    f"Final {profile.name}/{plan.name}: completed {completed}/{len(plan.targets)}"
+                Feed.event(
+                    (
+                        "COMPLETE"
+                        if completed == len(plan.targets)
+                        else ("CANCELLED" if self.cancellation.is_set() else "STOPPED")
+                    ),
+                    f"{completed} succeeded · {failed} failed · {skipped} skipped · "
+                    + f"{unfinished} unfinished",
+                    profile=profile.name,
+                    plan=plan.name,
                 )
-        logging.info(f"Supervisor evidence: {self.directory}")
+        Feed.event(
+            (
+                "CANCELLED"
+                if self.cancellation.is_set()
+                else ("COMPLETE" if success and not self.state.fatal_error else "STOPPED")
+            ),
+            f"Session finished · {Feed.duration(time.monotonic() - started)}",
+            details=f"Evidence: {self.directory}",
+        )
         if self.state.fatal_error:
-            logging.error(self.state.fatal_error)
+            Feed.event("STOPPED", self.state.fatal_error, level=logging.ERROR)
             return 1
         return 130 if self.cancellation.is_set() else 0 if success else 1

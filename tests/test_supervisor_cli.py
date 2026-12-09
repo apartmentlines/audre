@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import logging
 from pathlib import Path
 import shlex
 from threading import Event
@@ -79,6 +80,43 @@ def test_resume_preserves_saved_codex_profile(
     assert prepared == ([] if options else ["saved-repair"])
 
 
+def test_setup_failure_keeps_traceback_in_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Even a preflight failure retains diagnostics and restores the caller's logging setup."""
+    repository = tmp_path / "repository"
+    (repository / ".git").mkdir(parents=True)
+    directory = tmp_path / "execution"
+
+    def check_repository(path: Path) -> None:
+        """Accept only this test checkout."""
+        assert path == repository
+
+    def prepare(runner: Supervisor, *, resume: bool) -> None:
+        """Fail before collection, as a configuration query might."""
+        del runner, resume
+        raise RuntimeError("Configuration query failed")
+
+    monkeypatch.setattr(Application, "check_repository", staticmethod(check_repository))
+    monkeypatch.setattr(Supervisor, "prepare", prepare)
+    logger = logging.getLogger()
+    handlers, level = logger.handlers[:], logger.level
+    result = Application().run(
+        ["first", "--repository", str(repository), "--directory", str(directory)]
+    )
+    assert result == 2
+    assert logger.handlers == handlers
+    assert logger.level == level
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "STOPPED" in output.err
+    assert "Configuration query failed" in output.err
+    assert "Traceback" not in output.err
+    saved = (directory / "supervisor.log").read_text()
+    assert "Traceback" in saved
+    assert "Configuration query failed" in saved
+
+
 class CommandTransport(Processes):
     """Replace only process creation, retaining the actual command handlers and database."""
 
@@ -98,10 +136,11 @@ class CommandTransport(Processes):
         gate: LaunchGate | None = None,
         started: Callable[[int], None] | None = None,
         progress: Callable[[], None] | None = None,
+        waiting: Callable[[], None] | None = None,
         stdin: Path | None = None,
     ) -> int:
         """Capture authentic machine output for the supervisor to interpret."""
-        del cwd, timeout, gate, started, progress, stdin
+        del cwd, timeout, gate, started, progress, waiting, stdin
         assert command[1:3] == ["-m", "audre"]
         directory.mkdir(parents=True, exist_ok=True)
         result = self.commands.command(shlex.join(command[3:]))

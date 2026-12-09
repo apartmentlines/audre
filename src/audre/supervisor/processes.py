@@ -21,33 +21,48 @@ class Cancelled(RuntimeError):
 class LaunchGate:
     """Serialize repairs and gate starts without holding up existing collectors."""
 
-    def __init__(self, cancellation: Event) -> None:
+    def __init__(self, cancellation: Event, interval: float = 30) -> None:
         self.cancellation: Event = cancellation
+        self.interval: float = interval
         self.condition: Condition = Condition()
         self.repairs: int = 0
         self.repair_lock: Lock = Lock()
 
     @contextmanager
-    def launch(self) -> Generator[None]:
+    def launch(self, waiting: Callable[[], None] | None = None) -> Generator[None]:
         """Keep the repair check and child creation inside one critical section."""
         with self.condition:
+            next_progress = 0.0
             while self.repairs and not self.cancellation.is_set():
+                if waiting is not None and time.monotonic() >= next_progress:
+                    waiting()
+                    next_progress = time.monotonic() + self.interval
                 self.condition.wait(0.1)
             if self.cancellation.is_set():
                 raise Cancelled("Supervisor stopped")
             yield
 
     @contextmanager
-    def repair(self) -> Generator[None]:
+    def repair(self, waiting: Callable[[], None] | None = None) -> Generator[None]:
         """Block new starts as soon as a repair is queued, including between repairs."""
         with self.condition:
             self.repairs += 1
+        acquired = False
         try:
-            with self.repair_lock:
+            next_progress = 0.0
+            while not (acquired := self.repair_lock.acquire(blocking=False)):
                 if self.cancellation.is_set():
                     raise Cancelled("Supervisor stopped")
-                yield
+                if waiting is not None and time.monotonic() >= next_progress:
+                    waiting()
+                    next_progress = time.monotonic() + self.interval
+                self.cancellation.wait(0.1)
+            if self.cancellation.is_set():
+                raise Cancelled("Supervisor stopped")
+            yield
         finally:
+            if acquired:
+                self.repair_lock.release()
             with self.condition:
                 self.repairs -= 1
                 self.condition.notify_all()
@@ -108,6 +123,7 @@ class Processes:
         gate: LaunchGate | None = None,
         started: Callable[[int], None] | None = None,
         progress: Callable[[], None] | None = None,
+        waiting: Callable[[], None] | None = None,
         stdin: Path | None = None,
     ) -> int:
         """Run one command and persist its exit status before returning.
@@ -138,7 +154,7 @@ class Processes:
                     start_new_session=True,
                 )
             else:
-                with gate.launch():
+                with gate.launch(waiting):
                     process = subprocess.Popen(
                         command,
                         cwd=cwd,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 import logging
 from pathlib import Path
@@ -77,6 +77,7 @@ class FakeAudre(Processes):
         gate: LaunchGate | None = None,
         started: Callable[[int], None] | None = None,
         progress: Callable[[], None] | None = None,
+        waiting: Callable[[], None] | None = None,
         stdin: Path | None = None,
     ) -> int:
         """Write realistic output envelopes and hold only subprocess launch under the gate."""
@@ -122,7 +123,7 @@ class FakeAudre(Processes):
             profile = arguments[1]
             plan = arguments[arguments.index("--plan") + 1]
             target = arguments[arguments.index("--target") + 1]
-            with gate.launch() if gate else nullcontext():
+            with gate.launch(waiting) if gate else nullcontext():
                 with self.lock:
                     assert profile not in self.active
                     self.active.add(profile)
@@ -240,13 +241,16 @@ def test_repair_retries_exact_target_before_advancing(
 def test_repair_failure_stops_plan_restores_edits_and_allows_other_plans(
     supervisor: tuple[Supervisor, FakeAudre],
     outcome: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Protocol failure and explicit blockers have the same deterministic stop boundary."""
     runner, transport = supervisor
     transport.outcomes["a"] = ["failed"]
     transport.repair_outcome = outcome
     transport.modify_on_repair = True
-    assert runner.run() == 1
+    with caplog.at_level(logging.INFO):
+        assert runner.run() == 1
+    assert "0 succeeded · 1 failed · 1 skipped · 0 unfinished" in caplog.text
     assert [row[2] for row in transport.collections if row[0] == "first"] == ["a", "c"]
     assert ("second", "three", "d") in transport.collections
     assert runner.state.profiles[0].plans[0].targets[1].status == "skipped"
@@ -510,9 +514,40 @@ def test_progress_includes_counts_and_retry_deadline(
     assert attempt.run_id is not None
     run = transport.runs[attempt.run_id]
     run["latest_event"] = {"message": "Waiting for site cooldown"}
-    run["attempts"][0]["next_retry_at"] = "2027-01-01T00:00:00Z"
+    deadline = datetime.now(UTC) + timedelta(minutes=10)
+    run["attempts"][0]["next_retry_at"] = deadline.isoformat()
     with caplog.at_level(logging.INFO):
         runner.progress(profile, plan, target, attempt)
     assert "completed 2/2" in caplog.text
     assert "Waiting for site cooldown" in caplog.text
-    assert "2027-01-01T00:00:00Z" in caplog.text
+    assert "retry in" in caplog.text
+    assert deadline.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z") in caplog.text
+
+
+def test_repair_feed_shows_updates_and_validated_result(
+    supervisor: tuple[Supervisor, FakeAudre], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Raw final JSON stays in evidence while readable progress and the validated outcome appear."""
+    runner, transport = supervisor
+    transport.outcomes["a"] = ["failed", "succeeded"]
+    final = json.dumps(
+        {"outcome": "fixed", "summary": "Test diagnosis", "evidence": ["Probe verified"]}
+    )
+    transport.codex_events = (
+        "\n".join(
+            json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": text}})
+            for text in ("Inspecting the failed operation", final)
+        )
+        + "\n"
+    )
+    with caplog.at_level(logging.INFO):
+        assert runner.run() == 0
+    assert "Inspecting the failed operation" in caplog.text
+    assert '"outcome": "fixed"' not in caplog.text
+    assert "FIXED: Test diagnosis" in caplog.text
+    assert "Evidence: Fixture and login probe verified" in caplog.text
+    assert "attempt 2/3" in caplog.text
+    assert "2 profiles · 3 plans · 4 targets" in caplog.text
+    assert "2 succeeded · 0 failed · 0 skipped · 0 unfinished" in caplog.text
+    attempt = runner.state.profiles[0].plans[0].targets[0].attempts[0]
+    assert (attempt.directory / "repair" / "codex.stdout").read_text() == transport.codex_events

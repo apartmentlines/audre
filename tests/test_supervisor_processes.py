@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import signal
 import sys
 from threading import Event, Lock
+from textwrap import dedent
 
 import pytest
+from camoufox.pkgman import INSTALL_DIR
 
 from audre.supervisor.processes import Cancelled, LaunchGate, Processes
 
@@ -140,3 +143,86 @@ def test_process_cancellation_stops_child(tmp_path: Path) -> None:
         )
     assert (tmp_path / "child.exit").exists()
     assert not processes.alive(int((tmp_path / "child.pid").read_text()))
+
+
+@pytest.mark.browser
+def test_cancellation_allows_collector_to_close_its_browser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupt the collector while leaving its driver available for orderly cleanup."""
+    cancellation = Event()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(INSTALL_DIR.parent))
+    processes = Processes(cancellation, 0.05)
+    script = tmp_path / "collector.py"
+    script.write_text(dedent("""\
+            from pathlib import Path
+            import time
+
+            from audre.browser.pacing import PacingPolicy
+            from audre.browser.session import BrowserWorker
+
+            with BrowserWorker() as worker:
+                browser = worker.session(Path('browser'), PacingPolicy('fast'))
+                browser.__enter__()
+                browser.navigate('about:blank')
+                Path('ready').touch()
+                try:
+                    time.sleep(30)
+                except KeyboardInterrupt:
+                    browser.visible('body')
+            print('Browser cleanup completed')
+            """))
+
+    def stop_when_ready() -> None:
+        """Cancel only after the collector owns a fully initialized browser."""
+        if (tmp_path / "ready").exists():
+            cancellation.set()
+
+    with pytest.raises(Cancelled):
+        processes.run(
+            [sys.executable, str(script)],
+            tmp_path,
+            "collector",
+            cwd=tmp_path,
+            timeout=30,
+            progress=stop_when_ready,
+        )
+    assert (tmp_path / "collector.exit").read_text() == "0", (
+        tmp_path / "collector.stderr"
+    ).read_text()
+    assert (tmp_path / "collector.stdout").read_text().strip() == "Browser cleanup completed"
+    assert not processes.alive(int((tmp_path / "collector.pid").read_text()))
+
+
+def test_cancellation_escalates_when_owner_ignores_shutdown(tmp_path: Path) -> None:
+    """An unresponsive owner still reaches forced termination after its cleanup grace."""
+    cancellation = Event()
+    processes = Processes(cancellation, 0.05)
+    script = tmp_path / "unresponsive.py"
+    script.write_text(dedent("""\
+            from pathlib import Path
+            import signal
+            import time
+
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            Path('ready').touch()
+            time.sleep(60)
+            """))
+
+    def stop_when_ready() -> None:
+        """Wait until signal handlers are installed before requesting shutdown."""
+        if (tmp_path / "ready").exists():
+            cancellation.set()
+
+    with pytest.raises(Cancelled):
+        processes.run(
+            [sys.executable, str(script)],
+            tmp_path,
+            "unresponsive",
+            cwd=tmp_path,
+            timeout=30,
+            progress=stop_when_ready,
+        )
+    assert int((tmp_path / "unresponsive.exit").read_text()) == -signal.SIGKILL
+    assert not processes.alive(int((tmp_path / "unresponsive.pid").read_text()))

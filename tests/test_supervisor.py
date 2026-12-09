@@ -404,6 +404,93 @@ def test_resume_refuses_live_run(supervisor: tuple[Supervisor, FakeAudre]) -> No
         runner.reconcile()
 
 
+@pytest.mark.parametrize("outcome, repairs", [("cancelled", 0), ("failed", 1)])
+def test_resume_distinguishes_cancelled_collection_from_failure(
+    supervisor: tuple[Supervisor, FakeAudre], outcome: str, repairs: int
+) -> None:
+    """Cancelled work restarts directly; actual failures still require diagnosis."""
+    runner, transport = supervisor
+    assert runner.run() == 0
+    target = runner.state.profiles[0].plans[0].targets[0]
+    target.status = "running"
+    attempt = target.attempts[-1]
+    assert attempt.run_id is not None
+    transport.runs[attempt.run_id]["outcome"] = outcome
+    runner.prepare(resume=True)
+    assert runner.run() == 0
+    assert transport.repairs == repairs
+    assert [row[2] for row in transport.collections].count("a") == 2
+    assert len(transport.collections) == 5
+
+
+def test_repeated_cancellation_preserves_budget_and_evidence_on_resume(
+    supervisor: tuple[Supervisor, FakeAudre], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Even a one-attempt budget permits repeated deliberate stops without overwriting evidence."""
+    runner, transport = supervisor
+    runner.settings.max_attempts = 1
+    assert runner.run() == 0
+    for _ in range(3):
+        target = runner.state.profiles[0].plans[0].targets[0]
+        target.status = "running"
+        attempt = target.attempts[-1]
+        assert attempt.run_id is not None
+        transport.runs[attempt.run_id]["outcome"] = "cancelled"
+        runner.save()
+        runner.state = State.model_validate_json((runner.directory / "state.json").read_text())
+        runner.prepare(resume=True)
+        target = runner.state.profiles[0].plans[0].targets[0]
+        assert target.attempt_count == 0
+        originals = {
+            a.directory / "collection.stdout": (a.directory / "collection.stdout").read_bytes()
+            for a in target.attempts
+        }
+        with caplog.at_level(logging.INFO):
+            assert runner.run() == 0
+        assert all(path.read_bytes() == contents for path, contents in originals.items())
+        assert target.attempt_count == 1
+    target = runner.state.profiles[0].plans[0].targets[0]
+    assert len(target.attempts) == 4
+    assert [a.directory.name for a in target.attempts] == [
+        "attempt-01",
+        "attempt-02",
+        "attempt-03",
+        "attempt-04",
+    ]
+    assert [a.cancelled for a in target.attempts] == [True, True, True, False]
+    assert "attempt 1/1" in caplog.text
+    assert "attempt 2/1" not in caplog.text
+    assert transport.repairs == 0
+    assert len(transport.collections) == 7
+
+
+def test_failure_limit_and_repair_number_exclude_cancelled_runs(
+    supervisor: tuple[Supervisor, FakeAudre], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Real failures still exhaust the budget after cancelled evidence has been retained."""
+    runner, transport = supervisor
+    runner.settings.max_attempts = 2
+    assert runner.run() == 0
+    target = runner.state.profiles[0].plans[0].targets[0]
+    target.status = "running"
+    attempt = target.attempts[-1]
+    assert attempt.run_id is not None
+    transport.runs[attempt.run_id]["outcome"] = "cancelled"
+    runner.prepare(resume=True)
+    transport.outcomes["a"] = ["failed", "failed"]
+    with caplog.at_level(logging.INFO):
+        assert runner.run() == 1
+    assert target.attempt_count == 2
+    assert len(target.attempts) == 3
+    assert transport.repairs == 1
+    assert "attempt 1/2" in caplog.text and "attempt 2/2" in caplog.text
+    assert "attempt 3/2" not in caplog.text
+    prompt = (target.attempts[1].directory / "repair" / "prompt.txt").read_text()
+    context = json.loads(prompt.split("\nContext JSON:\n", 1)[1])
+    assert context["attempt"] == 1
+    assert context["previous_attempts"][0]["cancelled"] is True
+
+
 def test_duplicate_profiles_are_validation_error() -> None:
     """Duplicate profile names are rejected before installation discovery or subprocesses."""
     app = Application()
@@ -513,15 +600,58 @@ def test_progress_includes_counts_and_retry_deadline(
     attempt = target.attempts[0]
     assert attempt.run_id is not None
     run = transport.runs[attempt.run_id]
-    run["latest_event"] = {"message": "Waiting for site cooldown"}
+    run["latest_activity"] = {"message": "Waiting for site cooldown"}
     deadline = datetime.now(UTC) + timedelta(minutes=10)
     run["attempts"][0]["next_retry_at"] = deadline.isoformat()
+    run["attempts"][0]["outcome"] = "retrying"
     with caplog.at_level(logging.INFO):
         runner.progress(profile, plan, target, attempt)
     assert "completed 2/2" in caplog.text
     assert "Waiting for site cooldown" in caplog.text
     assert "retry in" in caplog.text
     assert deadline.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z") in caplog.text
+
+
+@pytest.mark.parametrize("has_activity", [False, True])
+def test_progress_ignores_browser_pacing_and_finished_retry_deadlines(
+    supervisor: tuple[Supervisor, FakeAudre],
+    caplog: pytest.LogCaptureFixture,
+    has_activity: bool,
+) -> None:
+    """Debug pacing cannot hide real observations or imply an ongoing wait."""
+    runner, transport = supervisor
+    assert runner.run() == 0
+    profile = runner.state.profiles[0]
+    plan = profile.plans[0]
+    target = plan.targets[0]
+    attempt = target.attempts[0]
+    assert attempt.run_id is not None
+    run = transport.runs[attempt.run_id]
+    run["latest_event"] = {"message": "Browser pacing wait", "severity": "debug"}
+    run["attempts"][0]["next_retry_at"] = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+    if has_activity:
+        run["latest_activity"] = {
+            "message": "Collection progress",
+            "occurred_at": (datetime.now(UTC) - timedelta(minutes=2)).isoformat(),
+            "details": {
+                "pass": "comments",
+                "count_scope": "target_observed",
+                "records": 505,
+                "posts": 32,
+                "comments": 272,
+                "replies": 201,
+            },
+        }
+    with caplog.at_level(logging.INFO):
+        runner.progress(profile, plan, target, attempt)
+    assert "Browser pacing" not in caplog.text
+    assert "WAITING" not in caplog.text
+    if has_activity:
+        assert "pass: comments" in caplog.text
+        assert "observed 505 records, 32 posts, 272 comments, 201 replies" in caplog.text
+        assert "updated 2m 00s ago" in caplog.text
+    else:
+        assert "no recorded activity yet" in caplog.text
 
 
 def test_repair_feed_shows_updates_and_validated_result(

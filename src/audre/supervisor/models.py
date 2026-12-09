@@ -72,6 +72,7 @@ class Attempt(Model):
     run_id: str | None = None
     exit_code: int | None = None
     error: str | None = None
+    cancelled: bool = False
     repair: RepairResult | None = None
     repair_started: bool = False
     repair_finished: bool = False
@@ -85,6 +86,11 @@ class Target(Model):
     status: Literal["pending", "running", "succeeded", "failed", "skipped"] = "pending"
     attempts: list[Attempt] = Field(default_factory=list)
     error: str | None = None
+
+    @property
+    def attempt_count(self) -> int:
+        """Count budgeted executions while retaining cancelled runs as evidence."""
+        return sum(not attempt.cancelled for attempt in self.attempts)
 
 
 class Plan(Model):

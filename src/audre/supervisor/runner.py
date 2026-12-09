@@ -149,16 +149,17 @@ class Supervisor:
         if attempt.run_id:
             try:
                 run = self.status(attempt, "progress")
-                event = run.get("latest_event") or {}
                 deadlines = [
-                    item["next_retry_at"] for item in run["attempts"] if item.get("next_retry_at")
+                    item["next_retry_at"]
+                    for item in run["attempts"]
+                    if item.get("next_retry_at") and item["outcome"] == "retrying"
                 ]
-                activity = event.get("message") or f"run reported {run['outcome']}"
+                activity = Feed.activity(run.get("latest_activity"))
                 if deadlines:
                     deadline = max(datetime.fromisoformat(value) for value in deadlines)
                     if deadline > datetime.now(UTC):
                         state = "WAITING"
-                        activity += f" · {Feed.retry(deadline)}"
+                        activity = f"{Feed.retry(deadline)} · last activity: {activity}"
             except Cancelled:
                 raise
             except Exception as exc:
@@ -167,7 +168,7 @@ class Supervisor:
         Feed.event(
             state,
             f"Target {number}/{len(plan.targets)} · "
-            + f"attempt {len(target.attempts)}/{self.settings.max_attempts} · "
+            + f"attempt {target.attempt_count}/{self.settings.max_attempts} · "
             + f"completed {completed}/{len(plan.targets)} · {Feed.duration(elapsed)} · {activity}",
             profile=profile.name,
             plan=plan.name,
@@ -266,6 +267,10 @@ class Supervisor:
                         raise RuntimeError(
                             f"Run {attempt.run_id} is still active; resume after it exits"
                         )
+                    if run["outcome"] == "cancelled":
+                        attempt.cancelled = True
+                        target.status = "pending"
+                        continue
                     try:
                         if run["outcome"] != "succeeded":
                             raise RuntimeError(f"Interrupted target ended {run['outcome']}")
@@ -286,7 +291,7 @@ class Supervisor:
             Feed.event(
                 "RUNNING",
                 f"Target {plan.targets.index(target) + 1}/{len(plan.targets)} · "
-                + f"attempt {len(target.attempts)}/{self.settings.max_attempts}",
+                + f"attempt {target.attempt_count}/{self.settings.max_attempts}",
                 profile=profile.name,
                 plan=plan.name,
                 details=target.value,
@@ -371,7 +376,7 @@ class Supervisor:
             "profile": profile.name,
             "plan": plan.name,
             "target": target.value,
-            "attempt": len(target.attempts),
+            "attempt": target.attempt_count,
             "run_id": attempt.run_id,
             "failure": attempt.error,
             "evidence_directory": str(attempt.directory),
@@ -438,7 +443,7 @@ class Supervisor:
                 previous = target.attempts[-1]
                 if previous.repair is None:
                     self.failure_evidence(previous)
-                    if len(target.attempts) >= self.settings.max_attempts:
+                    if target.attempt_count >= self.settings.max_attempts:
                         target.error = (
                             f"Exhausted {self.settings.max_attempts} runs: {previous.error}"
                         )
@@ -458,7 +463,7 @@ class Supervisor:
                         )
                         if self.cancellation.wait(min(seconds, self.settings.progress_interval)):
                             raise Cancelled("Supervisor stopped")
-            if len(target.attempts) >= self.settings.max_attempts:
+            if target.attempt_count >= self.settings.max_attempts:
                 target.error = f"Target exhausted {self.settings.max_attempts} executions"
                 break
             attempt = Attempt(directory=directory / f"attempt-{len(target.attempts) + 1:02d}")
@@ -494,7 +499,7 @@ class Supervisor:
                     plan=plan.name,
                     details=(
                         "Next: inspect diagnostics and attempt repair"
-                        if len(target.attempts) < self.settings.max_attempts
+                        if target.attempt_count < self.settings.max_attempts
                         else "Next: retain diagnostics and stop this plan; attempt limit reached"
                     ),
                     level=logging.WARNING,

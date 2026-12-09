@@ -175,6 +175,7 @@ class Application:
                     .resolve()
                 )
                 state = State(settings=settings)
+            console.set_profiles(state.settings.profiles)
             if directory.is_relative_to(state.settings.repository):
                 raise ValueError("Supervisor evidence must be stored outside the source checkout")
             self.check_repository(state.settings.repository)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime
 import logging
 import os
 import re
 import sys
-from typing import ClassVar, TextIO, override
+from typing import Any, ClassVar, TextIO, override
 
 from rich.console import Console
 from rich.text import Text
@@ -34,6 +35,28 @@ class Feed:
             + f"at {deadline.astimezone():%Y-%m-%d %H:%M:%S %Z}"
         )
 
+    @classmethod
+    def activity(cls, event: dict[str, Any] | None) -> str:
+        """Describe recorded work with observation counts and explicit freshness."""
+        if not event:
+            return "no recorded activity yet"
+        parts = [event["message"]]
+        details = event.get("details") or {}
+        if details.get("pass"):
+            parts.append(f"pass: {details['pass']}")
+        if details.get("count_scope") == "target_observed":
+            counts = [
+                f"{details[key]:,} {key}"
+                for key in ("records", "posts", "comments", "replies")
+                if isinstance(details.get(key), int)
+            ]
+            if counts:
+                parts.append("observed " + ", ".join(counts))
+        if event.get("occurred_at"):
+            age = (datetime.now(UTC) - datetime.fromisoformat(event["occurred_at"])).total_seconds()
+            parts.append(f"updated {cls.duration(age)} ago")
+        return " · ".join(parts)
+
     @staticmethod
     def event(
         state: str,
@@ -54,13 +77,21 @@ class Feed:
             level,
             plain,
             exc_info=exc_info,
-            extra={"feed": (context, state, message, details)},
+            extra={"feed": (profile, plan, state, message, details)},
         )
 
 
 class FeedHandler(logging.Handler):
     """Print literal, wrapping Rich text; serialize whole events through the logging lock."""
 
+    profile_palette: ClassVar[tuple[str, ...]] = (
+        "#AF87FF",
+        "#FF87D7",
+        "#FFAF87",
+        "#AFAFFF",
+        "#87D7AF",
+        "#D7AF87",
+    )
     colors: ClassVar[dict[str, str]] = {
         "RUNNING": "bold blue",
         "READY": "bold blue",
@@ -85,6 +116,7 @@ class FeedHandler(logging.Handler):
     def __init__(self, *, debug: bool = False, stream: TextIO | None = None) -> None:
         super().__init__()
         self.debug: bool = debug
+        self.profile_colors: dict[str, str] = {}
         self.console: Console = Console(
             file=stream,
             stderr=stream is None,
@@ -97,6 +129,13 @@ class FeedHandler(logging.Handler):
             markup=False,
             highlight=False,
         )
+
+    def set_profiles(self, profiles: Sequence[str]) -> None:
+        """Assign accents from invocation order before concurrent workers emit events."""
+        self.profile_colors = {
+            name: self.profile_palette[index % len(self.profile_palette)]
+            for index, name in enumerate(profiles)
+        }
 
     @classmethod
     def clean(cls, value: str) -> str:
@@ -115,13 +154,21 @@ class FeedHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         """Render one record, reserving traceback detail for debug terminal output."""
         try:
-            context, state, message, details = getattr(
-                record, "feed", ("supervisor", record.levelname, record.getMessage(), "")
+            profile, plan, state, message, details = getattr(
+                record, "feed", ("", "", record.levelname, record.getMessage(), "")
             )
             line = Text(datetime.fromtimestamp(record.created).astimezone().strftime("%H:%M:%S"))
             line.stylize("dim")
             line.append("  ")
-            line.append(self.clean(context).replace("\n", " "), style="bold")
+            if profile:
+                style = f"bold {self.profile_colors.get(profile, '')}".strip()
+                line.append(self.clean(profile).replace("\n", " "), style=style)
+            if plan:
+                if profile:
+                    line.append(" / ")
+                line.append(self.clean(plan).replace("\n", " "))
+            if not profile and not plan:
+                line.append("supervisor", style="bold")
             line.append("  ")
             line.append(f"{state:9} ", style=self.colors.get(state, ""))
             line.append(self.clean(message))

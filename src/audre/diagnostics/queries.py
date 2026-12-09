@@ -310,6 +310,7 @@ class DiagnosticQueries:
         result: JsonObject = {}
         for name, statement in (
             ("latest_event", evidence),
+            ("latest_activity", evidence.where(EventRow.severity != "debug")),
             ("latest_error", evidence.where(EventRow.severity == "error")),
         ):
             row = session.scalar(statement.order_by(EventRow.id.desc()).limit(1))
@@ -317,7 +318,7 @@ class DiagnosticQueries:
                 result[name] = None
                 continue
             projected = self.reader.projection.event(session, row, allowed)
-            result[name] = {
+            activity: JsonObject = {
                 key: projected[key]
                 for key in (
                     "id",
@@ -330,4 +331,7 @@ class DiagnosticQueries:
                     "step",
                 )
             }
+            if name == "latest_activity":
+                activity["details"] = projected["details"]
+            result[name] = activity
         return result

@@ -94,10 +94,13 @@ class Processes:
 
     @staticmethod
     def stop(process: subprocess.Popen[bytes]) -> None:
-        """Signal only an owned process group, escalating after a cleanup grace period."""
+        """Let the owner close its children before escalating to process-group termination."""
         for sig, grace in ((signal.SIGINT, 10), (signal.SIGTERM, 5), (signal.SIGKILL, 5)):
             try:
-                os.killpg(process.pid, sig)
+                if sig == signal.SIGINT:
+                    process.send_signal(sig)
+                else:
+                    os.killpg(process.pid, sig)
             except ProcessLookupError:
                 break
             try:

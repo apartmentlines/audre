@@ -31,10 +31,12 @@ def test_feed_color_and_literal_wrapping(mode: str, monkeypatch: pytest.MonkeyPa
         monkeypatch.setenv("NO_COLOR", "1")
     stream = StringIO() if mode == "redirected" else TerminalStream()
     handler = FeedHandler(stream=stream)
+    handler.set_profiles(["alpha"])
     handler.console.width = 60
     record = logging.LogRecord("test", logging.INFO, __file__, 1, "", (), None)
     record.feed = (
-        "alpha / discussions",
+        "alpha",
+        "discussions",
         "REPAIR",
         "Inspecting parser evidence and verifying the failing operation",
         "[bold red]literal[/bold red]\n\x1b[2Jclear\rspoof\x1b]0;title\x07",

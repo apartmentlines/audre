@@ -17,9 +17,10 @@ from audre.diagnostics.notifications import NotificationClient
 from audre.diagnostics.queries import DiagnosticQueries
 from audre.diagnostics.redaction import SecretRedactor
 from audre.diagnostics.stream import EventStream
-from audre.domain.contracts import Event, Outcome
+from audre.domain.contracts import Event, JsonObject, Outcome
 from audre.domain.errors import ConfigurationError
 from audre.domain.event_queries import EventQuery, StatusQuery
+from audre.domain.severity import SeverityName
 from audre.mcp.address import ServiceAddress
 from audre.mcp.observations import ObservationTools
 from audre.mcp.transport import ObservationTransport
@@ -211,6 +212,7 @@ def test_status_uses_current_state_without_events_and_scopes_evidence(database: 
     assert summary["attempts"] and summary["notices"]
     assert summary["warning_count"] == 0 and summary["error_count"] == 0
     assert summary["latest_event"] is None and summary["latest_error"] is None
+    assert summary["latest_activity"] is None
     for detailed in (False, True):
         rendered = "\n".join(HumanOutput.lines({"runs": [summary]}, detailed=detailed))
         assert "Evidence notice (recording_level)" in rendered
@@ -237,6 +239,7 @@ def test_targeted_status_projects_mixed_activity_and_error(database: Database) -
             severity="error",
             operation="private.failure",
             message="secret failure",
+            details={"private": "secret detail"},
             run_id=run.id,
             attempt_id=attempt.id,
             entities=["visible", "hidden"],
@@ -247,9 +250,48 @@ def test_targeted_status_projects_mixed_activity_and_error(database: Database) -
         StatusQuery(run_id=run.id.value), allowed_entities=frozenset({"visible"})
     )[0]
     assert "secret failure" not in str(scoped)
+    assert "secret detail" not in str(scoped)
     assert "private.failure" not in str(scoped)
     assert scoped["latest_error"] and isinstance(scoped["latest_error"], dict)
     assert scoped["latest_error"]["operation"] == "event.scoped"
     local = queries.status(StatusQuery(attempt_id=attempt.id.value))[0]
     assert isinstance(local["latest_error"], dict)
     assert local["latest_error"]["message"] == "secret failure"
+
+
+def test_status_activity_retains_counts_despite_later_browser_debug_events(
+    database: Database,
+) -> None:
+    """Progress consumers get useful scoped evidence without losing raw diagnostic recency."""
+    writer = EventWriter(database, SecretRedactor())
+    lifecycle = AuditLifecycle(writer)
+    now = datetime.now(UTC)
+    run = lifecycle.start_run("default", "synthetic", 1, "test", "owner", now)
+    attempt = lifecycle.start_attempt(run, "collect", ["visible"], now)
+    details: JsonObject = {"pass": "comments", "count_scope": "target_observed", "records": 505}
+    events: list[tuple[SeverityName, str, str, JsonObject]] = [
+        ("info", "Collection progress", "collection.progress", details),
+        ("debug", "Browser pacing wait", "browser.wait", {}),
+    ]
+    for severity, message, operation, payload in events:
+        writer.emit(
+            Event(
+                occurred_at=now,
+                severity=severity,
+                operation=operation,
+                message=message,
+                details=payload,
+                run_id=run.id,
+                attempt_id=attempt.id,
+                entities=["visible"],
+            )
+        )
+    summary = DiagnosticQueries(database).status(
+        StatusQuery(run_id=run.id.value), allowed_entities=frozenset({"visible"})
+    )[0]
+    latest = summary["latest_event"]
+    activity = summary["latest_activity"]
+    assert isinstance(latest, dict) and latest["message"] == "Browser pacing wait"
+    assert isinstance(activity, dict) and activity["message"] == "Collection progress"
+    assert activity["details"] == details
+    assert activity["occurred_at"] == now.isoformat()

@@ -152,15 +152,23 @@ def test_reconciliation_counts_unchanged_oversized_and_deleted(database: Databas
     assert details["deleted"] == result["deleted"] == 1
 
 
-def test_automatic_indexing_keeps_its_time_budget_without_sync_progress(
+def test_automatic_indexing_waits_for_slow_tasks_without_a_deadline(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep the deadline and omit sync progress while allowing ordinary library warnings."""
+    """Slow healthy tasks are confirmed without a deadline warning or excessive polling."""
     fixture = SearchFixture(database)
     fixture.publication.publish([fixture.publication.record("one")])
-    fixture.status = "processing"
     clock = ProgressClock()
     clock.install(monkeypatch)
+
+    def task(uid: int) -> SimpleNamespace:
+        del uid
+        return SimpleNamespace(
+            status="processing" if clock.time < 14 else "succeeded",
+            enqueued_at=fixture.stamp,
+        )
+
+    fixture.client.get_task.side_effect = task
     monkeypatch.setattr(
         logging.getLogger("audre"),
         "handlers",
@@ -168,11 +176,13 @@ def test_automatic_indexing_keeps_its_time_budget_without_sync_progress(
     )
     with EventLogging.bind(clock):
         fixture.writer.after_publication()
-    assert 8 <= clock.time < 8.1
+    assert clock.time >= 14
+    assert fixture.client.get_task.call_count < 30
+    assert not any(event.severity == "warning" for event in clock.events)
     assert not any(event.operation == "search.sync.progress" for event in clock.events)
     with database.read() as session:
         state = session.scalar(select(SearchRecordRow))
-        assert state is not None and state.confirmed is None
+        assert state is not None and state.confirmed == state.desired
 
 
 def test_closed_progress_output_does_not_abort_sync(database: Database) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from threading import Event as Cancellation
 from time import monotonic, sleep
 from collections.abc import Callable
 
@@ -18,18 +19,25 @@ from audre.search.projection import SearchProjection
 from audre.search.progress import SearchProgress
 from audre.search.state import SearchState
 from audre.storage.database import Database
-from audre.storage.locks import Ownership
+from audre.storage.locks import Ownership, OwnershipUnavailable
 from audre.storage.tables import RecordRow, SearchIndexRow, SearchRecordRow
+
+
+class SearchCancelled(Exception):
+    """Stop local waiting without cancelling a durable server-side submission."""
 
 
 class SearchWriter:
     """Submit bounded replacement batches and confirm only successfully completed tasks."""
+
+    PROGRESS_INTERVAL_SECONDS: int = 5
 
     def __init__(self, database: Database, backend: SearchBackend) -> None:
         self.database: Database = database
         self.backend: SearchBackend = backend
         self.deadline: float = 0.0
         self.progress: SearchProgress | None = None
+        self.cancellation: Cancellation | None = None
 
     def identity(self) -> str:
         """Read the migration-assigned namespace; readers never create an index."""
@@ -41,13 +49,17 @@ class SearchWriter:
 
     def check_deadline(self) -> None:
         """Leave recoverable work when the operation's total time allowance is exhausted."""
+        if self.cancellation is not None and self.cancellation.is_set():
+            raise SearchCancelled
         if monotonic() >= self.deadline:
             raise SearchUnavailable("Indexing unfinished; run audre search sync to continue")
         if self.progress is not None:
             self.progress.report()
 
     def wait(self, client: Client, task_id: int, stamp: str | None = None) -> str:
-        """Bound asynchronous polling and discard server-provided failure text."""
+        """Poll with backoff, respect cancellation and discard server-provided failure text."""
+        delay = 0.05
+        reported_at = monotonic()
         while True:
             self.check_deadline()
             try:
@@ -69,7 +81,16 @@ class SearchWriter:
             if self.progress is not None:
                 self.progress.task_id = task_id
                 self.progress.task_status = task.status
-            sleep(0.05)
+            elif monotonic() - reported_at >= self.PROGRESS_INTERVAL_SECONDS:
+                logging.getLogger(__name__).info(
+                    "Search indexing: task %d %s", task_id, task.status
+                )
+                reported_at = monotonic()
+            if self.cancellation is None:
+                sleep(delay)
+            else:
+                self.cancellation.wait(delay)
+            delay = min(delay * 2, 1.0)
 
     def finish(self, client: Client) -> None:
         """Resolve recorded work before submitting newer writes, preserving newer desired values."""
@@ -130,7 +151,7 @@ class SearchWriter:
         self.finish(client)
 
     def prepare(self, client: Client, uid: str, *, create: bool) -> bool:
-        """Drain even unrecorded submissions after crashes, then configure only writer operations."""
+        """Drain unrecorded submissions after crashes, then configure writer operations."""
         with self.database.transaction() as session:
             state = session.get(SearchIndexRow, 1)
             assert state is not None
@@ -421,19 +442,33 @@ class SearchWriter:
             "remaining": len(oversized),
         }
 
+    def drain(self, cancellation: Cancellation | None = None) -> JsonObject:
+        """Drain durable intent without a total deadline; a busy owner can be retried."""
+        with Ownership(self.database).search(self.identity(), timeout=0):
+            self.deadline = float("inf")
+            self.cancellation = cancellation
+            try:
+                self.check_deadline()
+                result = self.backend.call(self.pending)
+                if result["failed"]:
+                    logging.getLogger(__name__).warning(
+                        "Some records exceed the search payload limit; inspect audre search status"
+                    )
+                return result
+            finally:
+                self.cancellation = None
+
     def after_publication(self) -> None:
-        """Keep every optional-index failure outside the collection outcome boundary."""
+        """Drain standalone mutations while keeping search failures outside their outcome."""
         if not self.backend.enabled:
             return
         try:
-            with Ownership(self.database).search(self.identity()):
-                self.deadline = monotonic() + 8
-                result = self.backend.call(self.pending)
-            if result["failed"]:
-                logging.getLogger(__name__).warning(
-                    "Some records exceed the search payload limit; inspect audre search status"
-                )
-            elif result["remaining"]:
-                self.backend.fail()
+            self.drain()
+        except OwnershipUnavailable:
+            logging.getLogger(__name__).info(
+                "Search indexing deferred to the active index writer; pending work is retained"
+            )
+        except SearchUnavailable as exc:
+            self.backend.fail(str(exc))
         except Exception:
-            self.backend.fail()
+            self.backend.fail("Search indexing stopped after an unexpected error")

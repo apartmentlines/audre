@@ -75,6 +75,7 @@ from audre.storage.locks import Ownership
 from audre.storage.publication import PublicationContext, PublicationResult, Publisher
 from audre.storage.history import CollectionHistory
 from audre.sites.traversal import CollectionAttempt
+from audre.search.worker import SearchWorker
 
 
 class AttemptResult(Contract):
@@ -109,12 +110,13 @@ class RunResult(Contract):
 
 @dataclass
 class RunControl:
-    """Share only cancellation and serialized human assistance across workers."""
+    """Share cancellation, indexing notifications and serialized human assistance."""
 
     cancellation: Cancellation
     interactive: bool = False
     notify: Callable[[str], None] | None = None
     assistance: Lock = field(default_factory=Lock)
+    search: SearchWorker | None = None
 
 
 class RunService:
@@ -176,7 +178,6 @@ class RunService:
         """Decline profile overlap immediately and keep every plan's commit independent."""
         path = self.configuration.path("profiles", profile).resolve()
         with Ownership(self.database).collection(), Ownership(self.database).profile(path):
-            self.search.backend.available()
             prepared = self.validate(profile, overrides)
             CrashRecovery(self.writer).reconcile(str(path), socket.gethostname(), datetime.now(UTC))
             TemporaryWorkspace.cleanup_abandoned(self.setup.paths.cache_dir)
@@ -206,7 +207,12 @@ class RunService:
                     details=metadata,
                 )
             )
-            results = self.dispatch(prepared, run, control)
+            search_events = self.writer.bind(
+                EventContext(run_id=run.id, profile=profile, entities=tuple(prepared.entities))
+            )
+            with SearchWorker(self.search.writer, control.cancellation, search_events) as search:
+                control.search = search
+                results = self.dispatch(prepared, run, control)
             run.outcome = self.outcome(results)
             run.finished_at = datetime.now(UTC)
             self.audit.transition(
@@ -423,8 +429,8 @@ class AttemptExecutor:
                 "skipped": publication.skipped,
             },
         )
-        if not self.control.cancellation.is_set():
-            self.service.search.writer.after_publication()
+        if not self.control.cancellation.is_set() and self.control.search is not None:
+            self.control.search.notify()
         return AttemptResult(
             attempt=self.attempt, publication=publication, message="Execution completed"
         )
@@ -652,7 +658,7 @@ class AttemptExecutor:
     def authenticate(
         self, error: AuthenticationRequired, browsers: dict[str, BrowserSession]
     ) -> bool:
-        """Attempt supplied credentials once, serialize private assistance, and require verification."""
+        """Try supplied credentials once, serialize private assistance and require verification."""
         if error.site not in browsers:
             raise AudreError(
                 "Authentication interruption did not identify an owned site"
@@ -677,7 +683,8 @@ class AttemptExecutor:
             self.check()
             if self.control.interactive and self.control.notify:
                 self.control.notify(
-                    f"{site.name}: login required. Complete private browser login if it opens, then close its window."
+                    f"{site.name}: login required. Complete private browser login if it opens, "
+                    + "then close its window."
                 )
             outcome = self.login.ensure(
                 site,
@@ -788,11 +795,11 @@ class AttemptExecutor:
 
     @staticmethod
     def normalize(error: BaseException) -> AudreError:
-        """Classify known timeouts; unexpected exceptions remain hard failures with safe descriptions."""
+        """Classify known timeouts; unexpected exceptions remain safely described hard failures."""
         return BrowserFailures.normalize(error)
 
     def failed(self, exception: BaseException) -> AttemptResult:
-        """Retain sanitized stack locations without source values, raw provider errors or local variables."""
+        """Retain sanitized stack locations without source values, raw errors or local variables."""
         error = self.normalize(exception)
         cancelled = error.category == ErrorCategory.CANCELLATION
         if cancelled:
@@ -811,8 +818,8 @@ class AttemptExecutor:
                         "reporting_failure": type(exception).__name__,
                     },
                 )
-                if not self.control.cancellation.is_set():
-                    self.service.search.writer.after_publication()
+                if not self.control.cancellation.is_set() and self.control.search is not None:
+                    self.control.search.notify()
                 return AttemptResult(
                     attempt=self.attempt,
                     publication=committed,

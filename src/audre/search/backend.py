@@ -40,13 +40,13 @@ class SearchBackend:
         self.checked_until: float = 0.0
         self._lock: RLock = RLock()
 
-    def fail(self) -> None:
+    def fail(self, reason: str = "Meilisearch request failed") -> None:
         """Deduplicate actionable warnings without logging external exception text."""
         now = self._clock()
         if now >= self.retry_at:
             logging.getLogger(__name__).warning(
-                "Meilisearch unavailable or indexing unfinished; collection is unaffected. "
-                + "Check search configuration and run audre search sync."
+                "%s; collection is unaffected. Run audre search sync to recover pending work.",
+                reason,
             )
             self.retry_at = now + 10
         self.checked_until = 0

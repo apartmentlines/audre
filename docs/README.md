@@ -14,6 +14,7 @@ Start with the [developer quickstart](../README.md) for installation and a first
 | Adjust collection windows or understand coverage | [Understand collected data](collection.md) |
 | Inspect a run's published records from the command line | [Inspect published records](collection.md#inspect-published-records) |
 | Inspect entity counts and target metadata, or clear collected data | [Manage stored entity data](collection.md#manage-stored-entity-data) |
+| Back up extracted data or restore a database archive | [Back up and restore](backups.md) |
 | Read discussions, filter results, or interpret analytics | [Browse results](web.md) |
 | Search collected content or repair index coverage | [Set up and use search](search.md) |
 | Browse targets and membership history | [Inspect targets](web.md#inspect-targets) |

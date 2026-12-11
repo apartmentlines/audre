@@ -23,7 +23,7 @@ class EventStreamMigration:
         """Seed a stream boundary and keep it transactional with every inserted event."""
         stream = op.create_table(
             "event_stream",
-            sa.Column("id", sa.Integer(), primary_key=True),
+            sa.Column("id", sa.Integer(), primary_key=True, autoincrement=False),
             sa.Column("generation", sa.String(36), nullable=False),
             sa.Column("high_water", sa.Integer(), nullable=False),
             sa.Column("cursor_key", sa.String(44), nullable=False),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -229,7 +231,7 @@ def upgrade() -> None:
         sa.Column("last_publication_id", sa.Integer(), nullable=False),
         sa.CheckConstraint(
             "parent_id IS NULL OR parent_id <> id", name=op.f("ck_records_not_self_parent")
-        ),
+        ).ddl_if(dialect=cast(Any, ("sqlite", "postgresql"))),
         sa.ForeignKeyConstraint(
             ["entity", "parent_id"],
             ["records.entity", "records.id"],

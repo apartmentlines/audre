@@ -32,3 +32,21 @@ AUDRE_TEST_MEILI=1 python -m pytest tests/test_search_live.py
 
 The default address is `http://localhost:7700`. Set `AUDRE_TEST_MEILI_URL` to use
 another server.
+
+## Opt-in cross-database backup tests
+
+The archive tests in `tests/test_backup.py` use isolated SQLite databases.
+`tests/test_backup_backends.py` additionally verifies data-only and full archives
+in both directions between SQLite and a selected server. Install the relevant
+[database driver](configuration.md#choose-database-storage), then set
+`AUDRE_TEST_BACKUP_DATABASE_URL` to a test-server connection URL with permission
+to create and drop databases:
+
+```sh
+python -m pytest tests/test_backup.py
+AUDRE_TEST_BACKUP_DATABASE_URL='YOUR_TEST_SERVER_URL' python -m pytest tests/test_backup_backends.py
+```
+
+Replace `YOUR_TEST_SERVER_URL` with a PostgreSQL, MariaDB, or MySQL URL. The server
+tests create uniquely named `audre_backup_test_*` databases and drop them afterward;
+they skip when the variable is unset.

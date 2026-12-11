@@ -6,7 +6,7 @@ from sqlalchemy.types import TypeEngine
 
 from sqlalchemy import Constraint
 
-from typing import ClassVar
+from typing import Any, ClassVar, cast
 
 from typing import override
 
@@ -28,6 +28,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.engine import Dialect
+from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
@@ -39,6 +40,13 @@ class UTCDateTime(TypeDecorator[datetime]):
 
     impl: TypeEngine[datetime] | type[TypeEngine[datetime]] = DateTime(timezone=True)
     cache_ok: bool | None = True
+
+    @override
+    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[datetime]:
+        """Preserve microseconds on every supported backend."""
+        return dialect.type_descriptor(
+            DATETIME(fsp=6) if dialect.name in {"mysql", "mariadb"} else DateTime(timezone=True)
+        )
 
     @override
     def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
@@ -182,7 +190,9 @@ class RecordRow(Base):
             ["entity", "schema_version"], ["entity_schemas.entity", "entity_schemas.version"]
         ),
         ForeignKeyConstraint(["entity", "parent_id"], ["records.entity", "records.id"]),
-        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="not_self_parent"),
+        CheckConstraint("parent_id IS NULL OR parent_id <> id", name="not_self_parent").ddl_if(
+            dialect=cast(Any, ("sqlite", "postgresql"))
+        ),
         Index("ix_record_entity_parent", "entity", "parent_id"),
         Index("ix_record_entity_source_time", "entity", "source_posted_at", "id"),
         Index("ix_record_entity_first_time", "entity", "first_published_at", "id"),
@@ -325,7 +335,7 @@ class EventStreamRow(Base):
     __table_args__: tuple[Constraint | Index | dict[str, bool], ...] = (
         CheckConstraint("id = 1", name="singleton"),
     )
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     generation: Mapped[str] = mapped_column(String(36))
     high_water: Mapped[int] = mapped_column(Integer, default=0)
     cursor_key: Mapped[str] = mapped_column(String(44))

@@ -34,6 +34,7 @@ from audre.cli.data_arguments import DataArguments
 from audre.cli.data_output import DataOutput
 from audre.cli.diagnostic_arguments import DiagnosticArguments
 from audre.cli.search_arguments import SearchArguments
+from audre.cli.archive_arguments import ArchiveArguments
 from audre.search.service import SearchService
 from audre.search.backend import SearchUnavailable
 from audre.cli.target_completion import TargetCompleter
@@ -71,6 +72,8 @@ from audre.plans.runner import RunService
 from audre.mcp.service import MCPService
 from audre.web.service import WebService
 from audre.storage.database import Database
+from audre.storage.backup import BackupService
+from audre.storage.restore import ImportPreview, ImportService
 from audre.storage.data import DataService, DataSummary
 from audre.storage.locks import OwnershipUnavailable
 from audre.storage.queries import RecordQueries
@@ -732,6 +735,80 @@ class AudreShell(Cmd):
             except ValidationError as exc:
                 raise ConfigurationError("Invalid log refinement filters") from exc
             self.perror("Log filters updated; continuing after the last completed scan.")
+
+    @with_argparser(ArchiveArguments.backup)
+    def do_backup(self, args: argparse.Namespace) -> None:
+        """Create a consistent portable archive without recording events into its source."""
+        with self.configured(args) as (_, _, _, writer), EventLogging.bind(None):
+            path = BackupService.output_path(args.output, self.resolver.cwd)
+            manifest = BackupService(writer.database).create(path, full=args.full, force=args.force)
+            counts = {name: table.rows for name, table in manifest.tables.items()}
+            self.present(
+                "success",
+                {
+                    "message": f"Backup created: {path} ({path.stat().st_size} bytes; {sum(counts.values())} rows)",
+                    "path": str(path),
+                    "bytes": path.stat().st_size,
+                    "scope": manifest.scope,
+                    "counts": dict(counts),
+                },
+            )
+
+    @with_argparser(ArchiveArguments.restore)
+    def do_import(self, args: argparse.Namespace) -> None:
+        """Validate and confirm before restoring; distinguish search recovery from data commit."""
+        with (
+            self.configured(args) as (options, setup, credentials, writer),
+            EventLogging.bind(None),
+        ):
+            path = self.resolver.absolute(args.archive)
+
+            def confirm(preview: ImportPreview) -> bool:
+                """Show the exact destination and counts even for explicitly confirmed scripts."""
+                self.perror(ArchiveArguments.preview(preview), apply_style=False)
+                if args.yes:
+                    return True
+                if options.non_interactive or not self.stdin.isatty():
+                    raise ConfigurationError(
+                        "Import requires --yes without an interactive terminal"
+                    )
+                return self.read_input(
+                    "Import this archive? [y/N] ", history=[]
+                ).strip().lower() in {"y", "yes"}
+
+            manifest = ImportService(writer.database).execute(path, confirm)
+            if manifest is None:
+                self.command_status = 130
+                self.present("cancelled", {"message": "Import declined"})
+                return
+            search: JsonObject = {"status": "disabled"}
+            message = "Database import completed"
+            if setup.settings.meilisearch.enabled:
+                self.perror("Database import committed; rebuilding search.", apply_style=False)
+                try:
+                    result = SearchService(setup, writer.database, credentials).writer.sync()
+                    search = {"status": "complete", "result": result}
+                    if result.get("remaining"):
+                        search["status"] = "pending"
+                except (Exception, KeyboardInterrupt) as exc:
+                    search = {"status": "pending"}
+                    logging.getLogger(__name__).debug(
+                        "Search rebuild deferred: %s", type(exc).__name__
+                    )
+                if search["status"] == "pending":
+                    self.command_status = 1
+                    message += "; search rebuild incomplete. Run audre search sync"
+            self.present(
+                "success" if self.command_status == 0 else "search_pending",
+                {
+                    "message": message,
+                    "path": str(path),
+                    "imported": True,
+                    "scope": manifest.scope,
+                    "counts": {name: table.rows for name, table in manifest.tables.items()},
+                    "search": search,
+                },
+            )
 
     @with_argparser(export_parser)
     def do_diagnostics(self, args: argparse.Namespace) -> None:

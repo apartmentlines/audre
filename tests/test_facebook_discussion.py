@@ -718,6 +718,59 @@ def test_facebook_unavailable_dialog_preserves_other_visible_discussions(tmp_pat
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize(
+    ("selector", "markup", "accepted"),
+    [
+        (
+            '[role="article"]',
+            '<span dir="auto"><div dir="auto">'
+            + '<a href="https://www.facebook.com/groups/123/posts/20/">Referenced post</a>'
+            + "</div></span>",
+            True,
+        ),
+        (
+            '[role="article"]',
+            '<a href="https://www.facebook.com/groups/123/posts/20/?comment_id=200">'
+            + "Other comment permalink</a>",
+            False,
+        ),
+        (
+            '[role="dialog"]',
+            '<span dir="auto"><a href="https://www.facebook.com/groups/123/posts/20/">'
+            + "Other source post</a></span>",
+            False,
+        ),
+    ],
+)
+def test_facebook_discussion_distinguishes_comment_prose_from_source_links(
+    tmp_path: Path, selector: str, markup: str, accepted: bool
+) -> None:
+    """Allow a comment's cross-reference while rejecting foreign discussion permalinks."""
+    fixture = CompleteFacebookFixture()
+    fixture.mode = "menu-less"
+    target = FacebookTarget("https://www.facebook.com/groups/123/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-comment-link", PacingPolicy("fast")) as browser:
+            browser.owned_page().route("**/*", fixture.route)
+            deadline = TargetDeadline(30)
+            with FacebookDiscussion(browser, Facebook(), target, "10", deadline) as adapter:
+                adapter.open(target.post_url("10"))
+                browser.owned_page().evaluate(
+                    "([selector, markup]) => document.querySelector(selector)"
+                    + ".insertAdjacentHTML('beforeend', markup)",
+                    [selector, markup],
+                )
+                if accepted:
+                    snapshot = adapter.read()
+                    assert snapshot.post_id == "10" and snapshot.inclusive and snapshot.settled
+                    assert snapshot.identities == ["10", "100"]
+                    assert [item.id for item in adapter.items()] == ["10", "100"]
+                else:
+                    with pytest.raises(AudreError, match="another source discussion"):
+                        adapter.read()
+
+
+@pytest.mark.browser
 def test_facebook_menu_less_discussion_retains_comment_despite_zero_summary(tmp_path: Path) -> None:
     """A terminal menu-less source must retain its supplied comment despite stale zero totals."""
     fixture = CompleteFacebookFixture()

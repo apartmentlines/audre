@@ -204,9 +204,11 @@ class FacebookDiscussion:
         if self.post_id not in self.data.posts:
             raise AudreError("Facebook discussion source post was not recognized")
         links = self.browser.evaluate(
-            "() => ("
-            + self.roots
-            + ").flatMap(e=>[...e.querySelectorAll('a[href]')].map(a=>a.href))"
+            "() => (" + self.roots + """).flatMap(e=>[...e.querySelectorAll('a[href]')].filter(a=>{
+                const article = a.closest('[role="article"]');
+                const prose = a.closest('[dir="auto"]');
+                return !article || !prose || !article.contains(prose);
+            }).map(a=>a.href))"""
         )
         if not isinstance(links, list):
             raise AudreError("Facebook discussion source links were not recognized")

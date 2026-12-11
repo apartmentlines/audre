@@ -23,6 +23,7 @@ from audre.browser.service import LoginService
 from audre.cli.options import CommandParser, CommonOptions, InvocationOptions
 from audre.cli.editor import ConfigurationEditor
 from audre.cli.configuration import ConfigurationView
+from audre.cli.database_arguments import DatabaseArguments
 from audre.cli.completion import CompletionCatalog
 from audre.cli.presentation import HumanOutput
 from audre.cli.event_output import EventOutput
@@ -76,6 +77,7 @@ from audre.storage.backup import BackupService
 from audre.storage.restore import ImportPreview, ImportService
 from audre.storage.data import DataService, DataSummary
 from audre.storage.locks import OwnershipUnavailable
+from audre.storage.schema import DatabaseSchema
 from audre.storage.queries import RecordQueries
 from audre.users.service import UserService
 from pydantic import ValidationError
@@ -84,7 +86,7 @@ from pydantic import ValidationError
 def init_parser() -> CommandParser:
     """Describe initialization using the shared argparse grammar."""
     parser = CommandParser(
-        description="Create missing starter configuration and migrate the database"
+        description="Create starter configuration for a new installation and initialize an empty database"
     )
     CommonOptions.add(parser)
     return parser
@@ -310,7 +312,7 @@ class AudreShell(Cmd):
 
     @with_argparser(init_parser)
     def do_init(self, args: argparse.Namespace) -> None:
-        """Create missing configuration and apply pending database migrations."""
+        """Bootstrap new configuration and empty storage without upgrading an existing schema."""
         options = InvocationOptions.from_namespace(args, self.defaults)
         self.machine_output = options.machine
         setup = self.resolver.resolve(options.directories)
@@ -326,6 +328,33 @@ class AudreShell(Cmd):
         LoggingSetup.configure(options.debug, self.redactor)
         result = Initializer(self.resolver).initialize(options.directories)
         self.present("success", result.model_dump(mode="json"))
+
+    @with_argparser(DatabaseArguments.parser)
+    def do_db(self, args: argparse.Namespace) -> None:
+        """Inspect or explicitly upgrade schema without configuration scaffolding or prompts."""
+        with (
+            self.configured(args, require_schema=False) as (_, _, _, writer),
+            EventLogging.bind(None),
+        ):
+            schema = DatabaseSchema(writer.database)
+            if args.operation == "status":
+                status = schema.status()
+                self.command_status = 0 if status.state == "current" else 2
+                self.present(status.state, status.model_dump(mode="json"))
+                migrations = status.pending_migrations
+            else:
+                update = schema.upgrade()
+                current = ", ".join(update.current_revisions)
+                message = (
+                    f"Database schema upgraded to revision {current}."
+                    if update.migrations
+                    else f"Database schema is current (revision {current}); no migrations applied."
+                )
+                self.present("success", update.model_dump(mode="json") | {"message": message})
+                migrations = update.migrations
+            if not self.machine_output:
+                for migration in migrations:
+                    self.poutput(f"  {migration.revision}: {migration.description}")
 
     def do_exit(self, statement: Statement) -> bool:
         """Exit the AUDRE shell."""
@@ -351,6 +380,7 @@ class AudreShell(Cmd):
         LoggingSetup.configure(options.debug, self.redactor)
         database = Database(setup.paths.database_url(setup.settings))
         try:
+            DatabaseSchema(database).require_current()
             if not options.non_interactive and self.stdin.isatty():
                 self.perror(
                     "Complete login privately in standalone Camoufox, then close its window. "
@@ -376,7 +406,7 @@ class AudreShell(Cmd):
 
     @contextmanager
     def configured(
-        self, args: argparse.Namespace
+        self, args: argparse.Namespace, *, require_schema: bool = True
     ) -> Generator[tuple[InvocationOptions, Setup, Credentials, EventWriter]]:
         """Resolve command-specific paths and credentials and close the private database afterward."""
         options = InvocationOptions.from_namespace(args, self.defaults)
@@ -398,6 +428,8 @@ class AudreShell(Cmd):
         LoggingSetup.configure(options.debug, self.redactor)
         database = Database(setup.paths.database_url(setup.settings))
         try:
+            if require_schema:
+                DatabaseSchema(database).require_current()
             writer = EventWriter(database, self.redactor, setup.settings.diagnostics.record_level)
             with EventLogging.bind(writer):
                 yield options, setup, credentials, writer
@@ -741,7 +773,9 @@ class AudreShell(Cmd):
         """Create a consistent portable archive without recording events into its source."""
         with self.configured(args) as (_, _, _, writer), EventLogging.bind(None):
             path = BackupService.output_path(args.output, self.resolver.cwd)
-            manifest = BackupService(writer.database).create(path, full=args.full, force=args.force)
+            manifest = BackupService(writer.database).create(
+                path, full=args.full, force=args.force, notify=self.maintenance_progress
+            )
             counts = {name: table.rows for name, table in manifest.tables.items()}
             self.present(
                 "success",
@@ -758,7 +792,7 @@ class AudreShell(Cmd):
     def do_import(self, args: argparse.Namespace) -> None:
         """Validate and confirm before restoring; distinguish search recovery from data commit."""
         with (
-            self.configured(args) as (options, setup, credentials, writer),
+            self.configured(args, require_schema=False) as (options, setup, credentials, writer),
             EventLogging.bind(None),
         ):
             path = self.resolver.absolute(args.archive)
@@ -766,14 +800,21 @@ class AudreShell(Cmd):
             def confirm(preview: ImportPreview) -> bool:
                 """Show the exact destination and counts even for explicitly confirmed scripts."""
                 self.perror(ArchiveArguments.preview(preview), apply_style=False)
-                if args.yes:
+                if args.force or (args.yes and not preview.existing.populated):
                     return True
                 if options.non_interactive or not self.stdin.isatty():
                     raise ConfigurationError(
-                        "Import requires --yes without an interactive terminal"
+                        "Replacing existing data requires --force without an interactive terminal"
+                        if preview.existing.populated
+                        else "Import requires --yes or --force without an interactive terminal"
                     )
                 return self.read_input(
-                    "Import this archive? [y/N] ", history=[]
+                    (
+                        "Delete ALL existing destination data and import this archive? [y/N] "
+                        if preview.existing.populated
+                        else "Import this archive? [y/N] "
+                    ),
+                    history=[],
                 ).strip().lower() in {"y", "yes"}
 
             manifest = ImportService(writer.database).execute(path, confirm)
@@ -843,12 +884,8 @@ class AudreShell(Cmd):
                     "Delete these diagnostics? [y/N] ", history=[]
                 ).strip().lower() in {"y", "yes"}
 
-            def progress(message: str) -> None:
-                """Flush phase notices immediately and keep JSON stdout clean."""
-                print(message, file=sys.stderr, flush=True)
-
             result = service.cleanup.execute(
-                request, confirm, dry_run=args.dry_run, notify=progress
+                request, confirm, dry_run=args.dry_run, notify=self.maintenance_progress
             )
             if result is None:
                 self.command_status = 130
@@ -881,6 +918,10 @@ class AudreShell(Cmd):
                     "cleanup": result.model_dump(mode="json"),
                 },
             )
+
+    def maintenance_progress(self, message: str) -> None:
+        """Flush maintenance counts immediately without contaminating JSON stdout."""
+        print(self.redactor.text(message), file=sys.stderr, flush=True)
 
     def read_password(self, args: argparse.Namespace, options: InvocationOptions) -> str:
         """Read a private password without placing it in command history or arguments."""
@@ -1010,9 +1051,6 @@ class AudreShell(Cmd):
             self.poutput(f"Preserved {len(result.preserved)} existing configuration files.")
         if not update.previous_revisions:
             self.poutput(f"Database initialized at schema revision {current}.")
-        elif update.migrations:
-            previous = ", ".join(update.previous_revisions)
-            self.poutput(f"Database upgraded from schema revision {previous} to {current}.")
         else:
             self.poutput(
                 f"Database schema already up to date (revision {current}); no migrations applied."

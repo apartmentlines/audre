@@ -10,14 +10,18 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from alembic import command
 from sqlalchemy import URL, create_engine, select, func
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 from audre.storage.backup import BackupService
 from audre.storage.database import Database
+from audre.storage.restore import ImportService
+from audre.storage.schema import DatabaseSchema
+from audre.storage.locks import OwnershipUnavailable
 from audre.cli.main import Application
-from audre.storage.tables import RecordRow, EventStreamRow, EventRow, UserRow
+from audre.storage.tables import RecordRow, EventStreamRow, EventRow, UserRow, EntityRow
 from .test_backup import ArchiveFixture
 from .test_retrieval_tracking import NOW, TrackingFixture
 
@@ -42,7 +46,7 @@ class ServerDatabase:
 
     @staticmethod
     @contextmanager
-    def create(url: str) -> Generator[Database]:
+    def create(url: str, revision: str = "head") -> Generator[Database]:
         """Create and always drop an isolated schema using an explicitly selected test server."""
         parsed = make_url(url)
         admin = create_engine(parsed, isolation_level="AUTOCOMMIT", hide_parameters=True)
@@ -58,7 +62,10 @@ class ServerDatabase:
                 )
                 connection.exec_driver_sql(f"CREATE DATABASE {quoted}{suffix}")
             try:
-                database.upgrade()
+                with database.engine.begin() as connection:
+                    config = database.migration_config()
+                    config.attributes["connection"] = connection
+                    command.upgrade(config, revision)
                 yield database
             finally:
                 database.close()
@@ -71,7 +78,10 @@ class ServerDatabase:
 @pytest.mark.live
 @pytest.mark.parametrize("direction", ["sqlite_to_server", "server_to_sqlite"])
 @pytest.mark.parametrize("full", [False, True])
-def test_cross_database_backup_round_trip(tmp_path: Path, direction: str, full: bool) -> None:
+@pytest.mark.parametrize("replace", [False, True])
+def test_cross_database_backup_round_trip(
+    tmp_path: Path, direction: str, full: bool, replace: bool
+) -> None:
     """Preserve types, timestamps, identifiers and relationships across database engines."""
     url = os.environ.get("AUDRE_TEST_BACKUP_DATABASE_URL")
     if not url:
@@ -117,6 +127,10 @@ def test_cross_database_backup_round_trip(tmp_path: Path, direction: str, full: 
             expected = ArchiveFixture.rows(source)
             archive = tmp_path / "portable.tar.gz"
             BackupService(source).create(archive, full=full)
+            if replace:
+                previous = TrackingFixture(target, entity="obsolete", community="obsolete")
+                previous.publish(previous.collection())
+                ServerDatabase.event(target)
             config = tmp_path / "restore-config"
             config.mkdir()
             destination_url = target.engine.url.render_as_string(hide_password=False)
@@ -128,7 +142,7 @@ def test_cross_database_backup_round_trip(tmp_path: Path, direction: str, full: 
                         str(archive),
                         "--config-dir",
                         str(config),
-                        "--yes",
+                        "--force" if replace else "--yes",
                         "--non-interactive",
                         "--json",
                     ]
@@ -145,3 +159,47 @@ def test_cross_database_backup_round_trip(tmp_path: Path, direction: str, full: 
             assert len(ArchiveFixture.rows(target)["records"]) == 4
     finally:
         sqlite.close()
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("revision", ["0006", "0011"])
+def test_replace_and_upgrade_server_destination(
+    database: Database, tmp_path: Path, revision: str
+) -> None:
+    """Clear reflected server schemas and migrate before restoring typed data."""
+    url = os.environ.get("AUDRE_TEST_BACKUP_DATABASE_URL")
+    if not url:
+        pytest.skip("Set AUDRE_TEST_BACKUP_DATABASE_URL to a disposable test server")
+    fixture = TrackingFixture(database)
+    fixture.publish(fixture.collection())
+    archive = tmp_path / "upgrade-server.tar.gz"
+    BackupService(database).create(archive)
+    with ServerDatabase.create(url, revision) as target:
+        with target.transaction() as session:
+            session.add(EntityRow(name="obsolete"))
+        assert ImportService(target).execute(archive, lambda _: True) is not None
+        assert ArchiveFixture.rows(target) == ArchiveFixture.rows(database)
+
+
+@pytest.mark.live
+def test_server_schema_upgrade_excludes_competing_migrators() -> None:
+    """Server advisory ownership survives transaction boundaries and is released after use."""
+    url = os.environ.get("AUDRE_TEST_BACKUP_DATABASE_URL")
+    if not url:
+        pytest.skip("Set AUDRE_TEST_BACKUP_DATABASE_URL to a disposable test server")
+    with ServerDatabase.create(url, "0007") as database:
+        with database.transaction() as session:
+            session.add(EntityRow(name="retained"))
+        schema = DatabaseSchema(database)
+        assert schema.status().state == "upgrade_required"
+        with database.engine.connect() as connection, schema.ownership(connection):
+            with pytest.raises(OwnershipUnavailable, match="already running"):
+                schema.upgrade()
+            connection.commit()
+            with pytest.raises(OwnershipUnavailable):
+                schema.upgrade()
+        assert schema.upgrade().migrations
+        assert schema.status().state == "current"
+        assert schema.upgrade().migrations == []
+        with database.read() as session:
+            assert session.get(EntityRow, "retained") is not None

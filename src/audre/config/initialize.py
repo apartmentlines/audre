@@ -7,30 +7,13 @@ import os
 from importlib.resources import files
 from pathlib import Path
 
-from alembic.runtime.migration import MigrationContext
-from alembic.script import ScriptDirectory
 from pydantic import Field
-from sqlalchemy.engine import URL, make_url
 
 from audre.config.paths import ApplicationPaths, DirectoryOverrides, PathResolver
 from audre.domain.contracts import Contract
 from audre.domain.errors import ConfigurationError
 from audre.storage.database import Database
-
-
-class AppliedMigration(Contract):
-    """Identify a completed packaged migration and its purpose."""
-
-    revision: str
-    description: str
-
-
-class DatabaseUpdate(Contract):
-    """Report the schema boundary before and after a successful initialization call."""
-
-    previous_revisions: list[str]
-    current_revisions: list[str]
-    migrations: list[AppliedMigration]
+from audre.storage.schema import DatabaseSchema, DatabaseUpdate
 
 
 class InitializationResult(Contract):
@@ -60,7 +43,7 @@ class Initializer:
         self.resolver: PathResolver = resolver or PathResolver()
 
     def initialize(self, overrides: DirectoryOverrides | None = None) -> InitializationResult:
-        """Create missing files, preserve existing files and upgrade the selected schema."""
+        """Scaffold new configuration and bootstrap empty storage without upgrading existing data."""
         setup = self.resolver.resolve(overrides)
         paths = setup.paths
         result = InitializationResult(
@@ -80,37 +63,24 @@ class Initializer:
                 "Configure optional site credentials or use manual login when available.",
                 "Configure model defaults only for steps that call models.",
             ]
-        templates = files("audre.config").joinpath("templates")
-        for relative in self.template_paths:
-            self._write(
-                paths.config_dir / relative, templates.joinpath(relative).read_text(), result
+            templates = files("audre.config").joinpath("templates")
+            for relative in self.template_paths:
+                self._write(
+                    paths.config_dir / relative, templates.joinpath(relative).read_text(), result
+                )
+        else:
+            result.preserved.extend(
+                str(paths.config_dir / relative)
+                for relative in self.template_paths
+                if (paths.config_dir / relative).is_file()
             )
-        self._prepare_sqlite(paths.database_url(setup.settings))
         database = Database(paths.database_url(setup.settings))
         try:
-            result.database_update = self._upgrade_database(database)
+            result.database_update = DatabaseSchema(database).upgrade(bootstrap=True)
             result.database_initialized = True
         finally:
             database.close()
         return result
-
-    def _upgrade_database(self, database: Database) -> DatabaseUpdate:
-        """Record successful schema changes separately from configuration file creation."""
-        with database.engine.connect() as connection:
-            previous = MigrationContext.configure(connection).get_current_heads()
-        database.upgrade()
-        with database.engine.connect() as connection:
-            current = MigrationContext.configure(connection).get_current_heads()
-        scripts = ScriptDirectory.from_config(database.migration_config())
-        revisions = list(scripts.iterate_revisions(current, previous))
-        return DatabaseUpdate(
-            previous_revisions=sorted(previous),
-            current_revisions=sorted(current),
-            migrations=[
-                AppliedMigration(revision=revision.revision, description=revision.doc)
-                for revision in reversed(revisions)
-            ],
-        )
 
     def _write(self, path: Path, content: str, result: InitializationResult) -> None:
         """Use exclusive creation so reruns and concurrent initializers cannot overwrite edits."""
@@ -134,18 +104,3 @@ class Initializer:
         )
         tail = files("audre.config").joinpath("templates/application.toml").read_text()
         return f"[paths]\n{path_lines}\n\n{tail}"
-
-    def _prepare_sqlite(self, url: str | URL) -> None:
-        """Create SQLite files privately before the database driver can create them."""
-        parsed = make_url(url)
-        if parsed.get_backend_name() != "sqlite" or parsed.database in (None, "", ":memory:"):
-            return
-        path = Path(parsed.database)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            if not path.is_file():
-                raise ConfigurationError(f"{path}: expected a SQLite database file") from None
-        else:
-            os.close(descriptor)

@@ -428,7 +428,8 @@ def test_cli_and_repl_share_paths_confirmation_and_machine_output(
     assert not target.exists()
     monkeypatch.setattr(commands.shell, "read_input", approve)
     assert commands.command(command)["data"]["imported"] is True
-    assert commands.command(command + " --yes")["status"] == "configuration"
+    assert commands.command(command + " --yes --non-interactive")["status"] == "configuration"
+    assert commands.command(command + " --force --non-interactive")["status"] == "success"
     direct = tmp_path / "direct-data"
     assert (
         Application().run(

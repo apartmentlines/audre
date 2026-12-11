@@ -146,7 +146,7 @@ def test_missing_database_is_not_created(installation: Setup) -> None:
     path.unlink()
     database = Database(installation.paths.database_url(installation.settings))
     try:
-        with pytest.raises(ConfigurationError, match="file does not exist; initialization"):
+        with pytest.raises(ConfigurationError, match="Database is not initialized"):
             WebService(installation, database)
         assert not path.exists()
     finally:
@@ -166,7 +166,7 @@ def test_stale_database_requires_explicit_upgrade(
             WebService(installation, database)
         assert str(error.value) == (
             f"Database upgrade required (current revision: 0006; required: {required}). "
-            + "Run audre init with the same directory flags to apply pending database migrations"
+            + "Run audre db upgrade with the same directory flags."
         )
         with database.read() as session:
             assert (
@@ -194,7 +194,7 @@ def test_database_without_migration_metadata_is_identified(
         with pytest.raises(ConfigurationError, match="no migration revision recorded") as error:
             WebService(installation, database)
         assert "initialization cannot be verified" in str(error.value)
-        assert "audre init with the same directory flags" in str(error.value)
+        assert "Restore valid migration metadata" in str(error.value)
     finally:
         database.close()
 

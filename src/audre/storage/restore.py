@@ -1,4 +1,4 @@
-"""Restore verified portable archives into empty databases after explicit confirmation."""
+"""Restore verified archives with explicitly approved destination replacement."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from uuid import uuid4
 
-from sqlalchemy import Table, bindparam, func, select, text
+from sqlalchemy import MetaData, Table, bindparam, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -22,8 +22,9 @@ from audre.domain.contracts import Outcome
 from audre.domain.errors import ConfigurationError
 from audre.storage.archive import ArchiveManifest, TableArchive
 from audre.storage.archive_validation import ArchiveValidation
-from audre.storage.backup import ArchiveDatabase
+from audre.storage.backup import ArchiveDatabase, ImportDestination
 from audre.storage.database import Database
+from audre.storage.schema import DatabaseSchema
 from audre.storage.tables import Base
 
 
@@ -34,6 +35,7 @@ class ImportPreview:
     path: Path
     destination: str
     manifest: ArchiveManifest
+    existing: ImportDestination = ImportDestination()
 
 
 class ImportService:
@@ -60,7 +62,7 @@ class ImportService:
                 raise ConfigurationError(
                     "Archive schema revision does not match this AUDRE version"
                 )
-            self.target.destination()
+            existing = self.target.destination()
             url = self.database.engine.url
             query = {
                 key: value
@@ -68,14 +70,29 @@ class ImportService:
                 if key in {"host", "port", "unix_socket"}
             }
             destination = url.set(password=None, query=query).render_as_string(hide_password=True)
-            if not confirm(ImportPreview(path.absolute(), destination, manifest)):
+            if not confirm(ImportPreview(path.absolute(), destination, manifest, existing)):
                 return None
-            self.target.destination()
+            self.recheck(existing)
+            upgrading = existing.revision is not None and existing.revision != self.target.head()
+            if upgrading:
+                if validation.inspect(stream) != manifest:
+                    raise ConfigurationError(
+                        "Archive changed after validation; destination unchanged"
+                    )
+                if existing.populated:
+                    with self.transaction() as session:
+                        metadata = MetaData()
+                        metadata.reflect(session.connection())
+                        tables = list(metadata.sorted_tables)
+                        self.lock(session, tables)
+                        self.clear(session, tables)
             self.prepare_schema(validation.event_high_water)
             try:
                 with self.transaction() as session:
                     self.lock(session)
                     self.target.schema(session)
+                    if existing.populated:
+                        self.clear(session, TableArchive.tables(True))
                     self.target.empty(session)
                     self.load(stream, session, manifest)
                     self.reconcile(session, validation.event_high_water)
@@ -84,6 +101,16 @@ class ImportService:
                     "Import failed; data loading was rolled back. Check destination constraints and availability"
                 ) from exc
         return manifest
+
+    def recheck(self, approved: ImportDestination) -> None:
+        """Never broaden an empty-destination approval into destructive replacement."""
+        current = self.target.destination()
+        if current.revision != approved.revision:
+            raise ConfigurationError("Destination schema changed after confirmation; retry import")
+        if current.populated and not approved.populated:
+            raise ConfigurationError(
+                "Import requires an empty database unless replacement is approved"
+            )
 
     @contextmanager
     def transaction(self) -> Generator[Session]:
@@ -102,30 +129,80 @@ class ImportService:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.close(descriptor)
         with self.database.read() as session:
-            initialized = self.target.schema(session, allow_blank=True)
-        if not initialized:
-            self.database.upgrade()
+            initialized = self.target.schema(session, allow_blank=True, allow_upgrade=True)
+        if not initialized or self.target.destination().revision != self.target.head():
+            DatabaseSchema(self.database).upgrade()
         if self.database.engine.dialect.name in {"mysql", "mariadb"} and event_high_water:
             with self.database.engine.begin() as connection:
                 connection.exec_driver_sql(
                     f"ALTER TABLE events AUTO_INCREMENT = {event_high_water + 1}"
                 )
 
-    def lock(self, session: Session) -> None:
+    def lock(self, session: Session, tables: list[Table] | None = None) -> None:
         """Protect the empty check and data load against concurrent database writers."""
         dialect = self.database.engine.dialect.name
-        tables = TableArchive.tables(True)
+        tables = tables if tables is not None else TableArchive.tables(True)
         if dialect == "postgresql":
             names = ", ".join(
                 self.database.engine.dialect.identifier_preparer.quote(table.name)
                 for table in tables
+                if table.name != "alembic_version"
             )
             session.execute(
                 text(f"LOCK TABLE {names}, alembic_version IN ACCESS EXCLUSIVE MODE NOWAIT")
             )
         elif dialect in {"mysql", "mariadb"}:
             for table in tables:
-                session.execute(select(table).with_for_update(nowait=True)).close()
+                statement = (
+                    select(*table.primary_key.columns)
+                    .with_for_update(nowait=True)
+                    .execution_options(yield_per=TableArchive.BATCH_ROWS)
+                )
+                with session.execute(statement) as rows:
+                    for _ in rows:
+                        pass
+
+    @staticmethod
+    def clear(session: Session, tables: list[Table]) -> None:
+        """Delete in dependency order, retaining only migration identity and reset seed rows."""
+        by_name = {
+            table.name: (
+                Base.metadata.tables[table.name] if table.name in ArchiveDatabase.SEEDS else table
+            )
+            for table in tables
+        }
+        records = by_name.get("records")
+        if records is not None:
+            session.execute(records.update().values(parent_id=None))
+        for table in reversed(tables):
+            if table.name != "alembic_version":
+                session.execute(table.delete())
+        stream = by_name.get("event_stream")
+        if stream is not None:
+            session.execute(
+                stream.insert().values(
+                    id=1,
+                    generation=str(uuid4()),
+                    high_water=0,
+                    cursor_key=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+                )
+            )
+        index = by_name.get("search_index")
+        if index is not None:
+            session.execute(
+                index.insert().values(
+                    id=1,
+                    uid=f"audre_{uuid4().hex}",
+                    endpoint=None,
+                    task_id=None,
+                    task_stamp=None,
+                    action=None,
+                    submitted={},
+                )
+            )
+        guard = by_name.get("maintenance_guard")
+        if guard is not None:
+            session.execute(guard.insert().values(id=1))
 
     @staticmethod
     def load(stream: BinaryIO, session: Session, manifest: ArchiveManifest) -> None:

@@ -18,6 +18,7 @@ from sqlalchemy import Boolean, Integer, JSON, String, Table, select
 from sqlalchemy.orm import Session
 
 from audre import __version__
+from audre.diagnostics.operation_progress import OperationProgress
 from audre.domain.errors import ConfigurationError
 from audre.storage.tables import Base, UTCDateTime
 
@@ -99,7 +100,13 @@ class TableArchive:
 
     @classmethod
     def write(
-        cls, stream: BinaryIO, session: Session, revision: str, *, full: bool
+        cls,
+        stream: BinaryIO,
+        session: Session,
+        revision: str,
+        *,
+        full: bool,
+        progress: OperationProgress | None = None,
     ) -> ArchiveManifest:
         """Export all selected tables from the caller's single read snapshot."""
         manifest = ArchiveManifest(
@@ -108,11 +115,16 @@ class TableArchive:
             scope="full" if full else "data",
             tables={},
         )
+        total_rows = 0
         with tarfile.open(fileobj=stream, mode="w|gz") as bundle:
             for table in cls.tables(full):
                 digest = hashlib.sha256()
                 rows = parts = 0
                 buffer = bytearray()
+                if progress is not None:
+                    progress.report(
+                        "exporting tables", f"{total_rows} rows exported; {table.name}: 0 rows"
+                    )
                 statement = select(table).order_by(*table.primary_key.columns)
                 result = session.execute(statement.execution_options(yield_per=cls.BATCH_ROWS))
                 try:
@@ -129,6 +141,11 @@ class TableArchive:
                         buffer.extend(line)
                         digest.update(line)
                         rows += 1
+                        if progress is not None and rows % cls.BATCH_ROWS == 0:
+                            progress.report(
+                                "exporting tables",
+                                f"{total_rows + rows} rows exported; {table.name}: {rows} rows",
+                            )
                     if buffer:
                         cls.add(bundle, f"tables/{table.name}/{parts:08d}.jsonl", bytes(buffer))
                         parts += 1
@@ -141,6 +158,11 @@ class TableArchive:
                     sha256=digest.hexdigest(),
                 )
                 logging.getLogger(__name__).debug("Archived %s: %s rows", table.name, rows)
+                total_rows += rows
+                if progress is not None:
+                    progress.report(
+                        "exporting tables", f"{total_rows} rows exported; {table.name}: {rows} rows"
+                    )
             cls.add(bundle, "manifest.json", cls.encode(manifest.model_dump()))
         return manifest
 

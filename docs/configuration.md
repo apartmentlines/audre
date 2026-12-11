@@ -7,8 +7,11 @@ audre init
 audre edit audre.toml
 ```
 
-`init` prints the installation paths, creates missing starter files, and applies
-database updates. Existing configuration is preserved. `edit` uses `VISUAL`,
+`init` prints the installation paths and initializes empty database storage.
+It creates starter files only when `audre.toml` is absent; rerunning it leaves
+existing configuration and intentionally removed examples alone. Existing
+databases use the [schema upgrade procedure](#upgrade-the-database-schema).
+`edit` uses `VISUAL`,
 then `EDITOR`, then an available terminal editor. Choose another editor with:
 
 ```sh
@@ -187,7 +190,7 @@ python -m pip install 'psycopg[binary]'
 url = "postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE"
 ```
 
-After saving your chosen URL, initialize or update AUDRE's tables:
+After saving your chosen URL, initialize AUDRE's tables in an empty database:
 
 ```sh
 audre init
@@ -196,6 +199,21 @@ audre init
 Subsequent commands use that database. Changing the URL selects storage; it does
 not transfer existing data. Browser sessions and other local files continue to
 use the configured installation paths.
+
+## Upgrade the database schema
+
+After installing updated AUDRE code, inspect the configured database:
+
+```sh
+audre db status
+```
+
+When migrations are pending, stop collectors, web/MCP servers, and search workers,
+then apply the upgrade once during deployment:
+
+```sh
+audre db upgrade --non-interactive
+```
 
 ## Other settings
 

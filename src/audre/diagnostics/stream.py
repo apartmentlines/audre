@@ -25,7 +25,7 @@ class EventStream:
         """Read the stream in the caller's snapshot, rejecting an uninitialized schema."""
         row = session.get(EventStreamRow, 1, populate_existing=True)
         if row is None:
-            raise ConfigurationError("Event stream is not initialized; run audre init")
+            raise ConfigurationError("Event stream is not initialized; run audre db status")
         return row
 
     @classmethod

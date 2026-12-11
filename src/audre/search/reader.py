@@ -51,7 +51,8 @@ class SearchReader:
             identity = session.get(SearchIndexRow, 1)
             if identity is None:
                 return SearchResult(
-                    availability="not_indexed", notices=["Run audre init and audre search sync"]
+                    availability="not_indexed",
+                    notices=["Check audre db status before running audre search sync"],
                 )
             uid = identity.uid
             targets = scope.targets(session, request.targets)

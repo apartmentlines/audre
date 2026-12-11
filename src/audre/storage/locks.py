@@ -144,7 +144,7 @@ class Ownership:
                         raise OwnershipUnavailable(message) from exc
                     raise
                 if present is None:
-                    raise ConfigurationError("Maintenance schema missing; run audre init")
+                    raise ConfigurationError("Maintenance schema missing; run audre db status")
                 yield
 
     @contextmanager

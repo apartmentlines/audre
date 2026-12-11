@@ -17,6 +17,7 @@ from audre.mcp.oauth import OAuthApplication, OAuthVerifier
 from audre.mcp.observations import ObservationTools
 from audre.mcp.transport import ObservationTransport
 from audre.storage.database import Database
+from audre.storage.schema import DatabaseSchema
 from audre.users.service import UserService
 
 
@@ -38,6 +39,7 @@ class MCPService:
 
     def application(self) -> Starlette:
         """Mount OAuth only for authenticated serving; local mode needs no account state."""
+        DatabaseSchema(self.database).require_current()
         oauth = (
             None
             if self.address.no_auth

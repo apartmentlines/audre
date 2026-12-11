@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -10,13 +12,22 @@ from typing import BinaryIO, cast
 
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, select, text
+from sqlalchemy import MetaData, Table, inspect, select, text
 from sqlalchemy.orm import Session
 
 from audre.domain.errors import ConfigurationError
+from audre.diagnostics.operation_progress import OperationProgress
 from audre.storage.archive import ArchiveManifest, TableArchive
 from audre.storage.database import Database
 from audre.storage.tables import Base
+
+
+@dataclass(frozen=True)
+class ImportDestination:
+    """Describe the revision and replacement requirement observed before approval."""
+
+    revision: str | None = None
+    populated: bool = False
 
 
 class ArchiveDatabase:
@@ -39,18 +50,29 @@ class ArchiveDatabase:
             raise ConfigurationError("AUDRE migration head is missing")
         return revision
 
-    def schema(self, session: Session, *, allow_blank: bool = False) -> bool:
+    def schema(
+        self, session: Session, *, allow_blank: bool = False, allow_upgrade: bool = False
+    ) -> bool:
         """Reject partial, unrelated or mismatched schemas; report a completely blank database."""
         connection = session.connection()
         names = set(inspect(connection).get_table_names())
         if allow_blank and not names:
             return False
-        if names != set(Base.metadata.tables) | {"alembic_version"}:
-            raise ConfigurationError("Database schema differs from AUDRE; use a matching schema")
         revisions = MigrationContext.configure(connection).get_current_heads()
-        if revisions != (self.head(),):
+        expected = set(Base.metadata.tables) | {"alembic_version"}
+        scripts = ScriptDirectory.from_config(self.database.migration_config())
+        known = {revision.revision for revision in scripts.walk_revisions()}
+        older = (
+            allow_upgrade
+            and len(revisions) == 1
+            and revisions[0] != self.head()
+            and revisions[0] in known
+        )
+        if names != expected and not (older and names <= expected):
+            raise ConfigurationError("Database schema differs from AUDRE; use a matching schema")
+        if revisions != (self.head(),) and not older:
             raise ConfigurationError(
-                "Database schema revision does not match this AUDRE version; run audre init"
+                "Database schema revision does not match this AUDRE version; run audre db status"
             )
         if connection.dialect.name in {"mysql", "mariadb"}:
             engines = session.execute(
@@ -65,12 +87,21 @@ class ArchiveDatabase:
 
     def empty(self, session: Session) -> None:
         """Permit migration seed rows, but refuse all user or operational content."""
-        for table in Base.metadata.sorted_tables:
+        if self.populated(session, list(Base.metadata.sorted_tables)):
+            raise ConfigurationError(
+                "Import requires an empty database unless replacement is approved"
+            )
+
+    def populated(self, session: Session, tables: list[Table]) -> bool:
+        """Recognize pristine seed rows using either reflected or current table definitions."""
+        for table in tables:
+            if table.name == "alembic_version":
+                continue
             if table.name not in self.SEEDS:
                 if session.execute(select(table).limit(1)).first() is not None:
-                    raise ConfigurationError(f"Import requires an empty database: {table.name}")
+                    return True
                 continue
-            rows = session.execute(select(table)).mappings().all()
+            rows = session.execute(select(Base.metadata.tables[table.name])).mappings().all()
             valid = len(rows) == 1 and rows[0]["id"] == 1
             if valid and table.name == "event_stream":
                 valid = rows[0]["high_water"] == 0
@@ -83,7 +114,8 @@ class ArchiveDatabase:
                     and rows[0]["submitted"] == {}
                 )
             if not valid:
-                raise ConfigurationError(f"Import requires an empty database: {table.name}")
+                return True
+        return False
 
     def missing_sqlite(self) -> bool:
         """Check a file destination without letting SQLite create it before confirmation."""
@@ -94,14 +126,20 @@ class ArchiveDatabase:
             and not Path(url.database or "").exists()
         )
 
-    def destination(self) -> None:
+    def destination(self) -> ImportDestination:
         """Inspect the target without creating missing SQLite files or schema."""
         self.backend()
         if self.missing_sqlite():
-            return
+            return ImportDestination()
         with self.database.read() as session:
-            if self.schema(session, allow_blank=True):
-                self.empty(session)
+            if not self.schema(session, allow_blank=True, allow_upgrade=True):
+                return ImportDestination()
+            revision = MigrationContext.configure(session.connection()).get_current_heads()[0]
+            metadata = MetaData()
+            metadata.reflect(session.connection())
+            return ImportDestination(
+                revision, self.populated(session, list(metadata.sorted_tables))
+            )
 
 
 class BackupService:
@@ -117,7 +155,14 @@ class BackupService:
         path = path.expanduser()
         return path if path.is_absolute() else cwd / path
 
-    def create(self, output: Path, *, full: bool = False, force: bool = False) -> ArchiveManifest:
+    def create(
+        self,
+        output: Path,
+        *,
+        full: bool = False,
+        force: bool = False,
+        notify: Callable[[str], None] | None = None,
+    ) -> ArchiveManifest:
         """Write privately alongside the destination, then publish with no-clobber semantics.
 
         :param output: Complete output filename, including any desired extension.
@@ -128,8 +173,10 @@ class BackupService:
         database = ArchiveDatabase(self.database)
         database.backend()
         if database.missing_sqlite():
-            raise ConfigurationError("Source database does not exist; run audre init")
+            raise ConfigurationError("Source database does not exist; run audre db upgrade")
         self.check_output(output, force=force)
+        progress = OperationProgress("Backup", notify)
+        progress.report("preparing snapshot")
         temporary: Path | None = None
         try:
             with NamedTemporaryFile(
@@ -139,8 +186,13 @@ class BackupService:
                 with self.database.read() as session:
                     database.schema(session)
                     manifest = TableArchive.write(
-                        cast(BinaryIO, file.file), session, database.head(), full=full
+                        cast(BinaryIO, file.file),
+                        session,
+                        database.head(),
+                        full=full,
+                        progress=progress,
                     )
+                progress.report("finalizing archive")
                 file.flush()
                 os.fsync(file.fileno())
             self.check_output(output, force=force)
@@ -153,6 +205,9 @@ class BackupService:
                     raise ConfigurationError(
                         "Backup output exists; use --force to replace it"
                     ) from exc
+            progress.report(
+                "completed", f"{sum(table.rows for table in manifest.tables.values())} rows"
+            )
             return manifest
         finally:
             if temporary is not None:

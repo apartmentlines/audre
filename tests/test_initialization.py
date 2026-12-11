@@ -179,13 +179,13 @@ def test_shell_reuses_commands_without_leaking_options(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("upgrade", "restore_file"),
+    ("upgrade", "removed_file"),
     [(True, False), (False, False), (True, True), (False, True)],
 )
 def test_init_reports_only_the_work_performed(
-    tmp_path: Path, migration_scripts: ScriptDirectory, upgrade: bool, restore_file: bool
+    tmp_path: Path, migration_scripts: ScriptDirectory, upgrade: bool, removed_file: bool
 ) -> None:
-    """Exercise database-only, configuration-only, combined and no-op calls on real schemas."""
+    """Existing installations retain removed examples and require explicit schema upgrades."""
     config = tmp_path / "existing"
     overrides = DirectoryOverrides(config_dir=config)
     Initializer().initialize(overrides)
@@ -200,7 +200,7 @@ def test_init_reports_only_the_work_performed(
                 command.downgrade(migration_config, "0007")
         with database.transaction() as session:
             session.add(EntityRow(name="retained"))
-        if restore_file:
+        if removed_file:
             (config / "profiles" / "default.toml").unlink()
         original = (config / "audre.toml").read_bytes()
         output = io.StringIO()
@@ -208,16 +208,14 @@ def test_init_reports_only_the_work_performed(
             InvocationOptions(directories=overrides), stdin=io.StringIO(), stdout=output
         )
         shell.onecmd_plus_hooks("init")
-        assert shell.command_status == 0
+        assert shell.command_status == (2 if upgrade else 0)
         text = output.getvalue()
         assert "Initialization complete" not in text
         assert "Next steps" not in text
         assert "Configure targets" not in text
         if upgrade:
-            assert f"Database upgraded from schema revision 0007 to {head}." in text
-            assert "Applied database migrations:" in text
-            for migration in migration_scripts.iterate_revisions("heads", "0007"):
-                assert f"{migration.revision}: {migration.doc}" in text
+            assert "audre db upgrade" in text
+            assert "Applied database migrations" not in text
             assert "Database initialized" not in text
         else:
             assert (
@@ -225,23 +223,17 @@ def test_init_reports_only_the_work_performed(
                 in text
             )
             assert "Applied database migrations" not in text
-        if restore_file:
-            assert "Created 1 missing configuration file:" in text
-            assert "Preserved 6 existing configuration files." in text
-            assert (config / "profiles" / "default.toml").is_file()
-        else:
+        assert (config / "profiles" / "default.toml").is_file() == (not removed_file)
+        if not upgrade:
             assert "Configuration: no files needed to be created." in text
-            assert "Preserved 7 existing configuration files." in text
-        assert ("Nothing to do." in text) == (not upgrade and not restore_file)
+            assert f"Preserved {6 if removed_file else 7} existing configuration files." in text
+        assert ("Nothing to do." in text) == (not upgrade)
         assert (config / "audre.toml").read_bytes() == original
         with database.read() as session:
             assert session.get(EntityRow, "retained") is not None
-            assert (
-                session.connection()
-                .exec_driver_sql("SELECT version_num FROM alembic_version")
-                .scalar()
-                == head
-            )
+            assert session.connection().exec_driver_sql(
+                "SELECT version_num FROM alembic_version"
+            ).scalar() == ("0007" if upgrade else head)
     finally:
         database.close()
 

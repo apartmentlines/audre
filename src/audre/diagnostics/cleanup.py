@@ -28,6 +28,7 @@ from audre.config.settings import DiagnosticsSettings
 from audre.config.loader import ConfigurationLoader
 from audre.diagnostics.artifacts import ArtifactStore
 from audre.diagnostics.compaction import CompactionResult, SQLiteCompaction
+from audre.diagnostics.operation_progress import OperationProgress
 from audre.diagnostics.stream import EventStream
 from audre.domain.contracts import Contract, Outcome
 from audre.domain.errors import ConfigurationError
@@ -211,11 +212,12 @@ class DiagnosticCleanup:
         notify: Callable[[str], None] | None = None,
     ) -> CleanupPreview | None:
         """Hold ownership across preview, confirmation, and all deletion batches."""
+        progress = OperationProgress("Diagnostic cleanup", notify)
+        progress.report("waiting for maintenance ownership")
         with self.ownership():
-            if notify is not None:
-                notify("Preparing cleanup preview…")
+            progress.report("preparing preview")
             instant = now or datetime.now(UTC)
-            preview = self.preview(request, instant)
+            preview = self.preview(request, instant, progress=progress)
             compaction = SQLiteCompaction(self.database)
             if self.database.engine.dialect.name == "sqlite":
                 preview.compaction = compaction.inspect()
@@ -223,16 +225,23 @@ class DiagnosticCleanup:
                 return preview
             if not confirm(preview):
                 return None
-            if notify is not None:
-                notify("Deleting diagnostics…")
-            preview.counts = self.remove(CleanupSelection(preview), instant)
+            preview.counts = self.remove(CleanupSelection(preview), instant, progress=progress)
             if preview.compaction is not None:
-                if notify is not None:
-                    notify("Compacting database…")
+                progress.report("compacting database")
                 compaction.compact(preview.compaction)
+            progress.report(
+                (
+                    "completed"
+                    if preview.compaction is None or preview.compaction.error is None
+                    else "compaction failed"
+                ),
+                self.count_summary(preview.counts),
+            )
             return preview
 
-    def preview(self, request: CleanupRequest, now: datetime) -> CleanupPreview:
+    def preview(
+        self, request: CleanupRequest, now: datetime, *, progress: OperationProgress | None = None
+    ) -> CleanupPreview:
         """Compute effective cutoffs without changing audit rows or evidence files."""
         settings = self.settings
         try:
@@ -263,14 +272,20 @@ class DiagnosticCleanup:
             counts = preview.counts
             events = select(EventRow.id).where(selection.events())
             runs = select(RunRow.id).where(selection.runs())
+            if progress is not None:
+                progress.report("counting expired events")
             counts.events = self.count(session, events)
             counts.event_entities = self.count(
                 session, select(EventEntityRow.event_id).where(EventEntityRow.event_id.in_(events))
             )
+            if progress is not None:
+                progress.report("counting expired runs", f"{counts.events} events selected")
             counts.runs = self.count(session, runs)
             counts.attempts = self.count(
                 session, select(AttemptRow.id).where(AttemptRow.run_id.in_(runs))
             )
+            if progress is not None:
+                progress.report("counting expired artifacts", f"{counts.runs} runs selected")
             counts.artifacts = self.count(
                 session, select(ArtifactRow.id).where(selection.artifacts())
             )
@@ -280,11 +295,15 @@ class DiagnosticCleanup:
             paths = list(
                 session.scalars(select(ArtifactRow.relative_path).where(selection.artifacts()))
             )
-        for relative in paths:
+        if progress is not None:
+            progress.report("inspecting artifact files")
+        for index, relative in enumerate(paths, start=1):
             path = self.artifacts.path(relative)
             if path.is_file():
                 counts.artifact_files += 1
                 counts.artifact_bytes += path.stat().st_size
+            if progress is not None:
+                progress.report("inspecting artifact files", f"{index}/{len(paths)} checked")
         return preview
 
     def protected_runs(self, request: CleanupRequest) -> list[ProtectedRun]:
@@ -336,10 +355,26 @@ class DiagnosticCleanup:
         """Count a selection without materializing its rows."""
         return session.scalar(select(func.count()).select_from(statement.subquery())) or 0
 
-    def remove(self, selection: CleanupSelection, now: datetime) -> CleanupCounts:
+    @staticmethod
+    def count_summary(counts: CleanupCounts) -> str:
+        """Show committed cleanup counts without claiming unprocessed work is complete."""
+        return (
+            f"{counts.events} events, {counts.runs} runs, {counts.attempts} attempts deleted; "
+            f"{counts.artifacts} artifacts expired, {counts.artifact_metadata} metadata rows deleted"
+        )
+
+    def remove(
+        self,
+        selection: CleanupSelection,
+        now: datetime,
+        *,
+        progress: OperationProgress | None = None,
+    ) -> CleanupCounts:
         """Commit bounded batches so cleanup does not monopolize the SQLite writer."""
         result = CleanupCounts()
-        self.expire_files(selection, result, now)
+        self.expire_files(selection, result, now, progress=progress)
+        if progress is not None:
+            progress.report("deleting events", self.count_summary(result))
         while True:
             with self.database.transaction() as session:
                 identifiers = list(
@@ -360,6 +395,10 @@ class DiagnosticCleanup:
                 session.execute(delete(EventRow).where(EventRow.id.in_(identifiers)))
                 result.events += len(identifiers)
             logging.getLogger(__name__).debug("Expired %d diagnostic events", result.events)
+            if progress is not None:
+                progress.report("deleting events", self.count_summary(result))
+        if progress is not None:
+            progress.report("deleting runs", self.count_summary(result))
         while True:
             with self.database.transaction() as session:
                 identifiers = list(
@@ -374,6 +413,10 @@ class DiagnosticCleanup:
                 )
                 session.execute(delete(RunRow).where(RunRow.id.in_(identifiers)))
                 result.runs += len(identifiers)
+            if progress is not None:
+                progress.report("deleting runs", self.count_summary(result))
+        if progress is not None:
+            progress.report("deleting artifact metadata", self.count_summary(result))
         while True:
             with self.database.transaction() as session:
                 identifiers = list(
@@ -385,12 +428,21 @@ class DiagnosticCleanup:
                     break
                 session.execute(delete(ArtifactRow).where(ArtifactRow.id.in_(identifiers)))
                 result.artifact_metadata += len(identifiers)
+            if progress is not None:
+                progress.report("deleting artifact metadata", self.count_summary(result))
         return result
 
     def expire_files(
-        self, selection: CleanupSelection, result: CleanupCounts, now: datetime
+        self,
+        selection: CleanupSelection,
+        result: CleanupCounts,
+        now: datetime,
+        *,
+        progress: OperationProgress | None = None,
     ) -> None:
         """Expire files with resumable tombstones; a retry tolerates an already removed file."""
+        if progress is not None:
+            progress.report("expiring artifact files", self.count_summary(result))
         while True:
             with self.database.read() as session:
                 files = list(
@@ -415,3 +467,5 @@ class DiagnosticCleanup:
                         row.availability = "expired"
                         row.expires_at = now
                         result.artifacts += 1
+                if progress is not None:
+                    progress.report("expiring artifact files", self.count_summary(result))

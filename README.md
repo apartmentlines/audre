@@ -18,8 +18,6 @@ python -m camoufox fetch
 audre init
 ```
 
-`init` creates starter configuration and the database, then prints their paths.
-It preserves existing configuration and applies any pending database updates.
 The starter collection plans need no model API keys.
 
 ## Configure one source

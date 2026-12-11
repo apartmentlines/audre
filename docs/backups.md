@@ -28,12 +28,14 @@ Neither scope includes configuration, credentials files, browser sessions,
 diagnostic evidence files, or the external search index. Preserve those separately
 if needed for installation recovery. A backup does not delete source data.
 
-## Restore into an empty destination
+## Restore a backup
 
 Import requires the archive's schema revision to match the installed AUDRE
-migrations. An initialized destination must have that same revision and contain
-no data beyond migration seed rows. Import does not merge or replace existing
-datasets. SQLite, PostgreSQL, and transactional InnoDB MySQL/MariaDB databases
+migrations. Import creates or upgrades the destination schema after confirmation.
+If the destination contains data, it warns and asks to delete **all database
+data**, including accounts and diagnostics even when restoring a data-only archive.
+Back up the destination first. Import replaces the dataset; it does not merge it.
+SQLite, PostgreSQL, and transactional InnoDB MySQL/MariaDB databases
 can exchange archives using their configured [database drivers](configuration.md#choose-database-storage).
 
 For a separate SQLite restoration, replace the paths below with new configuration
@@ -53,12 +55,12 @@ workers before import, and keep them stopped until it completes.
 Import validates the archive's checksums, value types, uniqueness, and table
 relationships before displaying its scope, row counts, and destination. The
 confirmation defaults to **No**. For an explicitly approved automated import,
-add `--yes --non-interactive`. Validation uses temporary disk space for relational
+add `--yes --non-interactive` for an empty destination, or `--force --non-interactive`
+to authorize replacement as well. `--yes` alone never authorizes deletion.
+Validation uses temporary disk space for relational
 key indexes, without staging extracted payloads; restoration also needs space
 for the destination database and its transaction journals.
 
-Failed data loading rolls back. Schema creation and server sequence allocation
-can remain after failure, leaving an empty destination suitable for retry.
 Full imports mark unfinished runs/attempts interrupted and external evidence
 unavailable, rotate event cursors, and assign a fresh search index identity.
 

@@ -44,7 +44,7 @@ class SearchWriter:
         with self.database.read() as session:
             state = session.get(SearchIndexRow, 1)
             if state is None:
-                raise AudreError("Search schema missing; run audre init")
+                raise AudreError("Search schema missing; run audre db status")
             return state.uid
 
     def check_deadline(self) -> None:

@@ -43,11 +43,11 @@ class ArchiveArguments:
 
     @staticmethod
     def restore() -> CommandParser:
-        """Require an empty compatible destination and explicit confirmation."""
+        """Require explicit approval to replace destination data and prepare its schema."""
         parser = CommandParser(
             description=(
-                "Import an AUDRE backup into an empty database with a matching schema revision. "
-                "Stop destination services first; missing schema is created after confirmation."
+                "Import an AUDRE backup, optionally replacing all destination database data. "
+                "Stop destination services first; schema is created or upgraded after confirmation."
             )
         )
         parser.add_argument(
@@ -59,7 +59,12 @@ class ArchiveArguments:
         parser.add_argument(
             "--yes",
             action="store_true",
-            help="Confirm the import without prompting; required noninteractively",
+            help="Confirm an empty-destination import without prompting; does not approve deletion",
+        )
+        parser.add_argument(
+            "--force",
+            action="store_true",
+            help="Confirm import and deletion of ALL existing destination database data without prompting",
         )
         CommonOptions.add(parser)
         return parser
@@ -75,10 +80,23 @@ class ArchiveArguments:
             )
             or "0 rows"
         )
+        replacement = (
+            "WARNING: ALL existing destination database data will be deleted, including accounts "
+            + "and diagnostic history, even for a data-only archive. Back up the destination first.\n"
+            if preview.existing.populated
+            else ""
+        )
+        migration = (
+            "Destination schema will be upgraded. Deletion and migrations may remain if import fails.\n"
+            if preview.existing.revision is not None
+            and preview.existing.revision != preview.manifest.schema_revision
+            else ""
+        )
         return (
             f"Archive: {preview.path}\nDestination: {preview.destination}\n"
             f"Scope: {preview.manifest.scope}; created: {preview.manifest.created_at}\n"
             f"Contents: {counts}\n"
-            "Import into the empty destination; destination services must be stopped. "
+            f"{replacement}{migration}"
+            "Destination services must be stopped. "
             "Search will be rebuilt if enabled."
         )

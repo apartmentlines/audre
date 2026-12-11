@@ -21,6 +21,13 @@ Use `--config-dir /path/to/config` for another installation. Full options and
 defaults are in `audre-supervise --help`. The equivalent module command is
 `python -m audre.supervisor`.
 
+For cron, set the job's `PATH` explicitly to include the editable Python
+environment's `bin` directory, the directory containing `codex`, and its runtime
+(`node` for npm installations). Pass `--repository /path/to/audre` with the
+checkout's absolute path. Verify `codex --version` with that same `PATH`;
+supervision checks CLI startup before collection, but this does not verify Codex
+authentication or profile permissions.
+
 Starting this command authorizes bounded Codex diagnosis and code repair after
 target failure. A target advances only after its process and recorded outcome
 succeed and publication checks pass. These checks compare record totals and a

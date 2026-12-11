@@ -87,6 +87,28 @@ class Application:
         return parser
 
     @staticmethod
+    def check_codex() -> None:
+        """Require a launchable repair CLI before starting collection.
+
+        :raises RuntimeError: If Codex or its runtime cannot start successfully.
+        """
+        try:
+            subprocess.run(
+                ["codex", "--version"],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                "Cannot start Codex CLI. Set PATH to include codex and its runtime "
+                + "(node for npm installations), then verify `codex --version` "
+                + "in the same environment used to launch audre-supervise. "
+                + f"Startup error: {exc}"
+            ) from exc
+
+    @staticmethod
     def check_repository(repository: Path) -> None:
         """Require the current interpreter's editable AUDRE checkout before executing work."""
         distribution = importlib.metadata.distribution("audre")
@@ -184,6 +206,7 @@ class Application:
             handler = logging.FileHandler(directory / "supervisor.log")
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
             logging.getLogger().addHandler(handler)
+            self.check_codex()
             Feed.event(
                 "READY",
                 "Validating saved profiles" if args.resume else "Validating selected profiles",

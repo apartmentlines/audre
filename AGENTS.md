@@ -2,6 +2,15 @@
 
 This is a greenfield project, backward compatibility considerations are unnecessary unless specifically requested by the user. Do not describe how previous implementations worked in code or documentation; make the code and documentation align with the current implementation.
 
+## Scope and implementation discipline
+
+* Adhere to any specification, whether provided directly by the developer or developed collaboratively. Do not expand, reinterpret, or deviate from that specification without explicit developer approval.
+* Implement the simplest solution that satisfies the stated requirements.
+* When a material decision is unspecified, ask the developer rather than inventing a requirement. Exercise independent judgment only on routine implementation details.
+* If you identify a worthwhile improvement outside the requested scope, suggest it separately. Do not implement it without approval.
+* Before finishing, review the diff against the given/decided specification. Remove anything that is neither explicitly requested nor necessary to fulfill the specification correctly.
+* Documentation guidelines are distinct, and specified in the `Documentation` section of this document, and MUST be adhered to.
+
 ## File change rules
 
 Staging file changes into the git index is *exclusively* a developer operation -- why? Because the developer must review your changes, and you may edit files that already have staged changes (incremental fix staging), and this allows the developer to review just the most recent changes, then stage them.

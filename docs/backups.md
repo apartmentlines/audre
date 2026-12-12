@@ -28,6 +28,13 @@ Neither scope includes configuration, credentials files, browser sessions,
 diagnostic evidence files, or the external search index. Preserve those separately
 if needed for installation recovery. A backup does not delete source data.
 
+To run [scripts/backup.sh](../scripts/backup.sh) nightly at 10 pm, add this to
+your crontab, replacing `/path/to/audre` with the absolute path to your checkout.
+
+```cron
+0 22 * * * . "$HOME/.pyenv/versions/audre/bin/activate" && /path/to/audre/scripts/backup.sh
+```
+
 ## Restore a backup
 
 Import requires the archive's schema revision to match the installed AUDRE

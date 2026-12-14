@@ -71,15 +71,40 @@ class SourceWindow:
 class ChronologicalTraversal:
     """Validate every loaded batch before accepting a chronological completion boundary."""
 
-    def __init__(self, pass_name: Literal["posts", "comments"], window: SourceWindow) -> None:
+    STRICT_ORDER: timedelta = timedelta(0)
+
+    def __init__(
+        self,
+        pass_name: Literal["posts", "comments"],
+        window: SourceWindow,
+        *,
+        max_reversal: timedelta = STRICT_ORDER,
+    ) -> None:
+        """Allow a bounded rise from the oldest timestamp and read that far past the cutoff."""
+        if max_reversal < self.STRICT_ORDER:
+            raise ValueError("Maximum feed reversal must be nonnegative")
+        self.max_reversal: timedelta = max_reversal
         self.pass_name: Literal["posts", "comments"] = pass_name
         self.window: SourceWindow = window
         self.observations: dict[str, FeedObservation] = {}
         self.seen: dict[str, datetime] = {}
         self.ordered: set[str] = set()
         self.oldest: datetime | None = None
-        self.boundary: datetime | None = None
         self.reason: Literal["cutoff_reached", "feed_exhausted"] | None = None
+
+    def _advance(
+        self, oldest: datetime | None, instant: datetime, *, within_batch: bool = False
+    ) -> datetime:
+        """Keep the minimum so successive reversals cannot accumulate."""
+        if oldest is None or instant <= oldest:
+            return instant
+        if instant - oldest > self.max_reversal:
+            location = " within loaded batch" if within_batch else ""
+            raise AudreError(
+                f"Chronological feed ordering violation{location}: "
+                + f"reversal of {instant - oldest} exceeds {self.max_reversal}"
+            )
+        return oldest
 
     def observe(
         self,
@@ -103,7 +128,7 @@ class ChronologicalTraversal:
         if exhausted and (not settled or truncated):
             raise AudreError("Contradictory feed exhaustion evidence")
         seen, ordered = dict(self.seen), set(self.ordered)
-        oldest, boundary = self.oldest, self.boundary
+        oldest = self.oldest
         batch_oldest: datetime | None = None
         additions: dict[str, FeedObservation] = {}
         for entry in entries:
@@ -117,28 +142,19 @@ class ChronologicalTraversal:
                 raise AudreError("Feed source identity has contradictory creation timestamps")
             seen[identity] = instant
             if entry.placement == "chronological" and instant <= self.window.run_start:
-                if batch_oldest is not None and instant > batch_oldest:
-                    raise AudreError("Chronological feed ordering violation within loaded batch")
-                batch_oldest = instant
-            if (
-                entry.placement == "chronological"
-                and identity not in ordered
-                and instant <= self.window.run_start
-            ):
-                if oldest is not None and instant > oldest:
-                    raise AudreError("Chronological feed ordering violation")
-                oldest = instant
-                ordered.add(identity)
-                if instant < self.window.cutoff:
-                    boundary = instant
+                batch_oldest = self._advance(batch_oldest, instant, within_batch=True)
+                if identity not in ordered:
+                    oldest = self._advance(oldest, instant)
+                    ordered.add(identity)
             if self.window.contains(instant) and identity not in self.observations:
                 additions[identity] = FeedObservation(source_identity=identity, created_at=instant)
-        if truncated and boundary is None:
+        past_cutoff = oldest is not None and self.window.cutoff - oldest > self.max_reversal
+        if truncated and not past_cutoff:
             raise AudreError("Feed truncated before reaching the source cutoff")
         self.seen, self.ordered = seen, ordered
-        self.oldest, self.boundary = oldest, boundary
+        self.oldest = oldest
         self.observations.update(additions)
-        if settled and boundary is not None:
+        if settled and past_cutoff:
             self.reason = "cutoff_reached"
         elif exhausted:
             self.reason = "feed_exhausted"
@@ -152,7 +168,7 @@ class ChronologicalTraversal:
             pass_name=self.pass_name,
             cutoff=self.window.cutoff,
             reason=self.reason,
-            boundary_timestamp=self.boundary if self.reason == "cutoff_reached" else None,
+            boundary_timestamp=self.oldest if self.reason == "cutoff_reached" else None,
             observations=list(self.observations.values()),
         )
 

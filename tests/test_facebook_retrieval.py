@@ -130,6 +130,8 @@ class FacebookRetrievalFixture:
             )
             if self.mode == "empty":
                 identifiers = []
+            if self.mode == "reversals" and not activity:
+                identifiers = ["10", "20", "30"]
             source = [FacebookFeedPackets.base(header)]
             source.extend(
                 FacebookFeedPackets.edge(index, self.story(identifier))
@@ -138,6 +140,14 @@ class FacebookRetrievalFixture:
             terminal = self.mode == "empty" or (activity and self.mode == "short")
             has_next = not terminal and not (activity and self.mode == "truncated")
             source.append(FacebookFeedPackets.info("source-page", has_next))
+            if self.mode == "reversals" and not activity:
+                source.extend(
+                    [
+                        FacebookFeedPackets.base(self.story("50")),
+                        FacebookFeedPackets.edge(1, self.story("40")),
+                        FacebookFeedPackets.info("second-page"),
+                    ]
+                )
             text = (
                 "No posts yet"
                 if self.mode == "empty"
@@ -299,6 +309,28 @@ def test_unavailable_refresh_preserves_completed_discussion(
                 if event.operation == "collection.discussion.refresh_unavailable"
             ]
             assert len(warnings) == 1 and warnings[0].details["source_id"] == "10"
+
+
+@pytest.mark.browser
+def test_new_posts_keeps_reversals_within_and_across_pages(tmp_path: Path) -> None:
+    """Replay the observed 38, 19, 20 and next-page 22 seconds through discussion extraction."""
+    Initializer().initialize()
+    fixture = FacebookRetrievalFixture()
+    fixture.mode = "reversals"
+    minute = fixture.now - timedelta(days=1)
+    identifiers = ("10", "20", "30", "50")
+    for identifier, second in zip(identifiers, (38, 19, 20, 22), strict=True):
+        fixture.post_dates[identifier] = minute.replace(second=second)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "facebook-order", PacingPolicy("fast")) as browser:
+            browser.owned_page().context.route("**/*", fixture.route)
+            posts = fixture.collector(browser).posts()
+            assert posts.reason == "cutoff_reached"
+            assert posts.boundary_timestamp == fixture.post_dates["40"]
+            assert [item.created_at for item in posts.observations] == [
+                fixture.post_dates[key] for key in identifiers
+            ]
+            assert fixture.discussions == dict.fromkeys(identifiers, 1)
 
 
 @pytest.mark.browser

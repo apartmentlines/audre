@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from audre.diagnostics.progress import CollectionProgress
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from audre.domain.contracts import Event, JsonObject
 from audre.domain.retrieval import (
@@ -42,6 +42,8 @@ from audre.sites.traversal import (
 
 class FacebookRetrieval:
     """Retain both pass results until the runner can publish the complete target atomically."""
+
+    MAX_POST_REVERSAL: timedelta = timedelta(seconds=3)
 
     def __init__(
         self,
@@ -248,7 +250,7 @@ class FacebookRetrieval:
                 },
                 warning=True,
             )
-        traversal = ChronologicalTraversal("posts", window)
+        traversal = ChronologicalTraversal("posts", window, max_reversal=self.MAX_POST_REVERSAL)
         progress = TraversalProgress()
         signals: dict[str, JsonObject] = {}
         with self.feed() as feed:

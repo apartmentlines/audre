@@ -140,6 +140,54 @@ def test_ordering_is_validated_between_pages_and_for_already_known_entries() -> 
             traversal.observe(entries, mode_verified=True)
 
 
+def test_reversal_margin_protects_cutoff_ties_across_pages() -> None:
+    """An older post within the margin can still be followed by an eligible post."""
+    window = SourceWindow(NOW, RetrievalSettings(), FeedTracking())
+    margin = timedelta(seconds=3)
+    traversal = ChronologicalTraversal("posts", window, max_reversal=margin)
+    near = FeedEntry(source_identity="near", created_at=window.cutoff - margin)
+    tie = FeedEntry(source_identity="tie", created_at=window.cutoff)
+    older = FeedEntry(source_identity="older", created_at=window.cutoff - timedelta(seconds=4))
+    assert traversal.observe([near], mode_verified=True) == []
+    assert traversal.reason is None
+    assert traversal.observe([tie], mode_verified=True)[0].created_at == window.cutoff
+    assert traversal.reason is None
+    assert traversal.observe([tie, older], mode_verified=True) == []
+    result = traversal.completion()
+    assert result.boundary_timestamp == older.created_at
+    assert [item.source_identity for item in result.observations] == ["tie"]
+
+
+def test_near_cutoff_requires_true_exhaustion_if_no_older_post_arrives() -> None:
+    """A truncated feed inside the ordering margin still fails closed."""
+    window = SourceWindow(NOW, RetrievalSettings(), FeedTracking())
+    second = timedelta(seconds=1)
+    traversal = ChronologicalTraversal("posts", window, max_reversal=second)
+    near = FeedEntry(source_identity="near", created_at=window.cutoff - second)
+    with pytest.raises(AudreError, match="truncated"):
+        traversal.observe([near], mode_verified=True, truncated=True)
+    traversal.observe([near], mode_verified=True, exhausted=True)
+    assert traversal.completion().reason == "feed_exhausted"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_reversals_cannot_accumulate_within_or_between_pages(split: bool) -> None:
+    """Successive one-second steps must stay within one second of the oldest post."""
+    window = SourceWindow(NOW, RetrievalSettings(), FeedTracking())
+    entries = [
+        FeedEntry(source_identity=str(i), created_at=NOW - timedelta(seconds=i)) for i in (2, 1, 0)
+    ]
+    strict = ChronologicalTraversal("posts", window)
+    with pytest.raises(AudreError, match="ordering violation"):
+        strict.observe(entries[:2], mode_verified=True)
+    traversal = ChronologicalTraversal("posts", window, max_reversal=timedelta(seconds=1))
+    if split:
+        traversal.observe(entries[:2], mode_verified=True)
+    with pytest.raises(AudreError, match="ordering violation"):
+        traversal.observe(entries[2:] if split else entries, mode_verified=True)
+    assert list(traversal.observations) == (["2", "1"] if split else [])
+
+
 def test_empty_source_requires_positive_exhaustion_and_settled_loading() -> None:
     """Missing selectors, ongoing loading, and source truncation cannot prove completion."""
     window = SourceWindow(NOW, RetrievalSettings(), FeedTracking())

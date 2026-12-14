@@ -5,9 +5,7 @@ description: Diagnose and repair AUDRE source defects using failed-run logs, dia
 
 # Repair AUDRE
 
-Turn a demonstrated collection defect into a focused code fix and evidence of
-recovery. Start from the affected run and installation, and preserve the user's
-requested sources and collection semantics throughout the repair.
+Restore [collection coverage](../../../docs/collection.md) for the requested sources. Presume the failure is repairable whenever a person using the same browser session can access the requested data. Revisit implementation assumptions as needed to meet the collection requirements.
 
 ## Establish the failure
 
@@ -79,21 +77,9 @@ deduplication, and [target publication and retry behavior](../../../docs/runs.md
 Collection success should follow correct extraction; suppressed errors or skipped
 required passes do not establish recovery.
 
-Treat site navigation, page structure, response shapes, and loading behavior as
-variable: a newly observed behavior may coexist with behaviors already supported.
-Repairs should generally expand supported behavior while preserving established
-resilience. This is a requirement of handling external sites, independent of
-AUDRE's greenfield compatibility policy.
+Sites can serve multiple layouts, response shapes and loading sequences at once. Before changing retrieval, identify affected variants and recovery paths in code, tests and captures. Extend support to the new variant while preserving existing capabilities. Test the new and existing variants together, including records the change could miss.
 
-Before changing retrieval logic, identify the existing variants and recovery paths
-the change could affect, using code, tests, and available evidence. Verify the new
-case alongside those affected behaviors; add focused regression coverage where it
-is missing. Prefer shared handling when it preserves their semantics, and keep
-variant-specific handling explicit where needed. Consolidate or remove a path only
-when equivalent coverage is demonstrated or evidence establishes that it is invalid
-or obsolete; absence from the latest capture is insufficient. Keep fallbacks
-bounded and evidence-based, preserving correctness and completeness checks rather
-than turning unknown behavior into apparent success.
+Share handling where the variants have the same semantics. Keep fallbacks bounded and evidence-based. Remove a path only when tests demonstrate equivalent coverage or evidence establishes that the behavior is invalid or obsolete.
 
 If evidence is insufficient, read
 [recording and retention](../../../docs/diagnostics.md#configure-recording-and-retention)
@@ -123,11 +109,7 @@ representative stored content and relationships. A narrow reproduction proves
 only that scope; verify the requested profile before declaring full recovery.
 Retain the new run ID and compare its current outcome with the original failure.
 
-Keep each repair iteration tied to new evidence. If the same failure recurs
-without a new hypothesis, or access/evidence is missing, stop live retries and
-report the concrete blocker. Preserve site cooldowns and application retry
-budgets. A passing offline regression is a tested fix; describe live recovery as
-pending when it could not be exercised.
+Use failed checks to revise the hypothesis and test another correction. When a live probe stops yielding evidence, inspect the source or improve the fixture or instrumentation before probing again. Preserve site cooldowns and application retry budgets. A passing offline regression is a tested fix. Describe live recovery as pending when it could not be exercised.
 
 Deliver the cause, changed files, focused check results, original and verification
 run IDs, and any remaining limitations. Keep fixes reviewable in the working tree;

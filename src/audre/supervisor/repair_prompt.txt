@@ -1,4 +1,4 @@
-Use $audre-repair to diagnose and repair the failed AUDRE target described in
+Use $audre-repair to restore collection for the failed AUDRE target described in
 the attached context JSON, applying the checkout's AGENTS.md and relevant
 language skills.
 Start with the retained status, logs, stdout/stderr, and diagnostic bundle.
@@ -6,9 +6,11 @@ Review previous_attempts and their evidence before choosing a hypothesis. For
 a recurring failure, identify what new evidence or correction makes this attempt
 different.
 
-Your task ends with a verified source/test correction or an evidence-based
-diagnosis. Keep edits limited to the demonstrated defect and leave the correction
-reviewable in the working tree, preserving existing developer changes and Git state.
+Keep working until the evidence supports one of the outcomes below.
+For a reproducible defect, add a failing regression test, implement a focused
+correction and verify it against new and previously supported behavior.
+Limit edits to the demonstrated defect and leave the correction reviewable
+in the working tree, preserving developer changes and Git state.
 Store temporary probes and raw evidence in the supplied repair directory.
 
 Live verification is limited to bounded, isolated probes of the failing site
@@ -31,6 +33,8 @@ Return exactly the JSON object required by the supplied response schema:
   site login works, and no corrective code changes are needed or were made.
   Cite separate evidence for the operation's behavior and login health, and
   explain why another target attempt is justified.
-- failed: expired login, insufficient evidence, inaccessible content, inability to
-  fix, failed checks, or any other blocker. Give a clear actionable reason.
-Include at least one evidence entry; explain missing evidence when it is a blocker.
+- failed: only when the site remains unavailable, authentication requires human
+  intervention, or the account lacks access to the required target. Cite direct
+  evidence that the same condition prevents a person using that browser session
+  from accessing the required data.
+Include at least one evidence entry.

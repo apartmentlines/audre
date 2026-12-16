@@ -129,7 +129,7 @@ def test_packaged_example_inheritance_overrides_fallback_and_metrics(
     fixture.entities["unsupported"].schema_version = "1"
     registry = ExampleWebExtensions.registry()
     client = create_app(database, fixture.entities, registry=registry).test_client()
-    origin = "http://127.0.0.1:8001"
+    origin = "http://127.0.0.1:8081"
     for name in (
         "linkedin_updates",
         "inherited",

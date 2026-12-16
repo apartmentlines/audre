@@ -11,7 +11,7 @@ audre mcp serve --no-auth
 ```
 
 Connect your local MCP client to the printed URL, normally
-`http://127.0.0.1:8000/mcp`. This mode requires a literal loopback listener address
+`http://127.0.0.1:8080/mcp`. This mode requires a literal loopback listener address
 and exposes all local entities and diagnostics without accounts. Keep it local;
 use OAuth for public ingress. Ctrl-C stops the server.
 
@@ -22,7 +22,7 @@ Edit the existing `[mcp]` table in `audre.toml`:
 ```toml
 [mcp]
 listen_address = "127.0.0.1"
-port = 8000
+port = 8080
 public_base_url = "https://audre.example.com"
 ```
 

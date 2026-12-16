@@ -246,7 +246,7 @@ def test_web_startup_outage_filters_and_disabled_navigation(
     database = Database(setup.paths.database_url(setup.settings))
     try:
         app = create_app(database, {})
-        assert app.test_client().get("/search", base_url="http://127.0.0.1:8001").status_code == 404
+        assert app.test_client().get("/search", base_url="http://127.0.0.1:8081").status_code == 404
         setup.settings.meilisearch.enabled = True
 
         def unavailable_version(self: Client) -> NoReturn:
@@ -260,7 +260,7 @@ def test_web_startup_outage_filters_and_disabled_navigation(
         )
         service = WebService(setup, database, credentials=Credentials({}))
         browser = service.app.test_client()
-        response = browser.get("/search?text=anything", base_url="http://127.0.0.1:8001")
+        response = browser.get("/search?text=anything", base_url="http://127.0.0.1:8081")
         assert response.status_code == 200 and b"Search unavailable" in response.data
         for path in (
             "/search?text=x&unknown=y",
@@ -268,8 +268,8 @@ def test_web_startup_outage_filters_and_disabled_navigation(
             "/search?text=x&target=one",
             "/search?text=x&page_size=101",
         ):
-            assert browser.get(path, base_url="http://127.0.0.1:8001").status_code == 400
-        assert browser.post("/search", base_url="http://127.0.0.1:8001").status_code == 405
+            assert browser.get(path, base_url="http://127.0.0.1:8081").status_code == 400
+        assert browser.post("/search", base_url="http://127.0.0.1:8081").status_code == 405
         application = cast(WebApplication, service.app.extensions["audre"])
         assert application.search is not None
     finally:

@@ -67,12 +67,12 @@ recovery_window_seconds = 600
 
 [mcp]
 listen_address = "127.0.0.1"
-port = 8000
+port = 8080
 # public_base_url = "https://YOUR_HOST"
 
 [web]
 listen_address = "127.0.0.1"
-port = 8001
+port = 8081
 page_size = 50
 max_context_records = 2000
 max_response_bytes = 4000000

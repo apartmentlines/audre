@@ -75,7 +75,7 @@ class MCPSettings(Contract):
     """Local listener defaults; a public origin is required only when serving."""
 
     listen_address: str = Field(default="127.0.0.1", min_length=1)
-    port: int = Field(default=8000, ge=1, le=65535)
+    port: int = Field(default=8080, ge=1, le=65535)
     public_base_url: str | None = None
 
 
@@ -83,7 +83,7 @@ class WebSettings(Contract):
     """Bound local browsing resources; listener validation belongs to web startup."""
 
     listen_address: str = Field(default="127.0.0.1", min_length=1)
-    port: int = Field(default=8001, ge=1, le=65535)
+    port: int = Field(default=8081, ge=1, le=65535)
     page_size: int = Field(default=50, ge=1, le=200)
     max_context_records: int = Field(default=2000, ge=200, le=20000)
     max_response_bytes: int = Field(default=4_000_000, ge=65536, le=32_000_000)

@@ -74,7 +74,7 @@ The default collection window is three days; site throttling can extend the run.
 audre web serve
 ```
 
-Open the printed URL, normally `http://127.0.0.1:8081/`. Select an entity to
+Open the printed URL, normally `http://127.0.0.1:7001/`. Select an entity to
 browse discussions or open Analytics. Ctrl-C stops the reader.
 
 ## Read logs and export diagnostics

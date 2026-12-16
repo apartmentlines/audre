@@ -887,7 +887,7 @@ def test_real_mcp_cli_process(
     assert initialized.returncode == 0, initialized.stderr
     setup = PathResolver().resolve(DirectoryOverrides(config_dir=config_dir))
     config = setup.paths.config_dir / "audre.toml"
-    configuration = config.read_text().replace("port = 8080", f"port = {listener.port}")
+    configuration = config.read_text().replace("port = 7000", f"port = {listener.port}")
     if not no_auth:
         configuration = configuration.replace(
             "[mcp]", '[mcp]\npublic_base_url = "https://audre.example"'
@@ -1011,7 +1011,7 @@ def test_service_origins() -> None:
         with pytest.raises(ConfigurationError):
             ServiceAddress.resolve(MCPSettings(public_base_url=origin))
     assert ServiceAddress.resolve(MCPSettings(listen_address="::1"), no_auth=True).resource == (
-        "http://[::1]:8080/mcp"
+        "http://[::1]:7000/mcp"
     )
     remote = ServiceAddress.resolve(MCPSettings(public_base_url="https://audre.example/"))
     assert remote.resource == "https://audre.example/mcp" and not remote.no_auth

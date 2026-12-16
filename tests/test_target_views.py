@@ -30,11 +30,11 @@ def test_web_history_pages_do_not_change_current_metadata(database: Database) ->
     response = client.get(
         "/entities/discussion/target",
         query_string={"target": fixture.scope.target},
-        base_url="http://localhost:8081",
+        base_url="http://localhost:7001",
     )
     assert response.status_code == 200 and "100 observations on this page" in response.text
     older = next(link for link in Links(response.text).links if "before=" in link)
-    response = client.get(older, base_url="http://localhost:8081")
+    response = client.get(older, base_url="http://localhost:7001")
     assert response.status_code == 200 and "2 observations on this page" in response.text
     assert "<dt>Subscribers</dt><dd>101</dd>" in response.text
     assert not any("before=" in link for link in Links(response.text).links)
@@ -142,7 +142,7 @@ def test_web_target_navigation_names_history_and_escaping(database: Database) ->
     collection.completion.metadata.member_count = 0
     fixture.publish(collection)
     client = create_app(database, {"discussion": fixture.entity}).test_client()
-    origin = "http://localhost:8081"
+    origin = "http://localhost:7001"
     listing = client.get("/entities/discussion/targets?search=Community", base_url=origin)
     assert listing.status_code == 200 and "0 subscribers" in listing.text
     assert (
@@ -190,7 +190,7 @@ def test_record_only_target_details_and_unsafe_source_links(database: Database) 
     response = client.get(
         "/entities/discussion/target",
         query_string={"target": "javascript:alert(1)"},
-        base_url="http://localhost:8081",
+        base_url="http://localhost:7001",
     )
     assert response.status_code == 200
     assert "Target metadata has not been recorded" in response.text

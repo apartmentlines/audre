@@ -6,7 +6,7 @@
 audre web serve
 ```
 
-Open the printed URL, normally `http://127.0.0.1:8081/`. The reader shows committed
+Open the printed URL, normally `http://127.0.0.1:7001/`. The reader shows committed
 data without starting collection. It needs no website login, model key, or MCP
 account. Ctrl-C stops the server. Use `--config-dir /path/to/config` to select
 another installation.
@@ -92,7 +92,7 @@ Edit the existing `[web]` table in `audre.toml` and restart the listener:
 ```toml
 [web]
 listen_address = "127.0.0.1"
-port = 8081
+port = 7001
 page_size = 50
 max_context_records = 2000
 max_response_bytes = 4000000

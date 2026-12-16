@@ -37,7 +37,7 @@ def test_analytics_route_labels_and_navigation(data: BrowseFixture) -> None:
     client = app.test_client()
     response = client.get(
         "/analytics?entity=discussion&target=one&since=2026-01-09&until=2026-01-11",
-        base_url="http://127.0.0.1:8081",
+        base_url="http://127.0.0.1:7001",
     )
     assert response.status_code == 200
     body = response.get_data(as_text=True)
@@ -63,7 +63,7 @@ def test_analytics_route_labels_and_navigation(data: BrowseFixture) -> None:
         if value.startswith("/entities/discussion?") and "target=one" in value
     )
     assert "since=" in record_url and "until=" in record_url and "bucket=" not in record_url
-    records = client.get(record_url, base_url="http://127.0.0.1:8081")
+    records = client.get(record_url, base_url="http://127.0.0.1:7001")
     links = Links(records.get_data(as_text=True))
     analytics = next(
         value
@@ -74,12 +74,12 @@ def test_analytics_route_labels_and_navigation(data: BrowseFixture) -> None:
     assert "target=one" in analytics and "page_size=" not in analytics and "order=" not in analytics
     first = client.get(
         "/analytics?entity=discussion&time_field=first_published",
-        base_url="http://127.0.0.1:8081",
+        base_url="http://127.0.0.1:7001",
     )
     assert b"First collected (first publication) over time" in first.data
     precise = client.get(
         "/analytics?entity=discussion&since=2026-01-09T00:00:00.123456Z&until=2026-01-10T00:00:01Z",
-        base_url="http://127.0.0.1:8081",
+        base_url="http://127.0.0.1:7001",
     )
     assert b"2026-01-09 00:00:00.123456 UTC" in precise.data
 
@@ -106,7 +106,7 @@ def test_analytics_invalid_filters_have_corrective_form(data: BrowseFixture, que
         .test_client()
         .get(
             f"/analytics?entity=discussion&{query}",
-            base_url="http://127.0.0.1:8081",
+            base_url="http://127.0.0.1:7001",
         )
     )
     assert response.status_code == 400 and b"Apply corrected filters" in response.data
@@ -119,12 +119,12 @@ def test_bucket_and_response_limits_offer_coarser_controls(data: BrowseFixture) 
     ).test_client()
     response = client.get(
         "/analytics?entity=discussion&since=2020-01-01&until=2026-01-01&bucket=day",
-        base_url="http://127.0.0.1:8081",
+        base_url="http://127.0.0.1:7001",
     )
     assert response.status_code == 400 and b"coarser bucket" in response.data
     response = client.get(
         "/analytics?entity=discussion&since=2024-01-01&until=2026-01-01&bucket=day",
-        base_url="http://127.0.0.1:8081",
+        base_url="http://127.0.0.1:7001",
     )
     assert (
         response.status_code == 413
@@ -137,11 +137,11 @@ def test_analytics_generic_empty_and_provider_failure_states(data: BrowseFixture
     """Unavailable calculations leave generic records/date evidence visible and do not invent zero averages."""
     data.entity.presentation = None
     client = create_app(data.database, data.entities).test_client()
-    generic = client.get("/analytics?entity=discussion", base_url="http://127.0.0.1:8081")
+    generic = client.get("/analytics?entity=discussion", base_url="http://127.0.0.1:7001")
     assert generic.status_code == 200 and b"No source analytics provider selected" in generic.data
     assert b"Discussion statistics are not available" in generic.data
     assert (
-        client.get("/analytics?entity=missing", base_url="http://127.0.0.1:8081").status_code == 404
+        client.get("/analytics?entity=missing", base_url="http://127.0.0.1:7001").status_code == 404
     )
     data.publish([data.record("failure", content="fail-classification-secret", posted=data.now)])
     registry = PresentationRegistry.builtins()
@@ -152,7 +152,7 @@ def test_analytics_generic_empty_and_provider_failure_states(data: BrowseFixture
         .test_client()
         .get(
             "/analytics?entity=discussion",
-            base_url="http://127.0.0.1:8081",
+            base_url="http://127.0.0.1:7001",
         )
     )
     assert failed.status_code == 200 and b"3 selected records" in failed.data
@@ -162,7 +162,7 @@ def test_analytics_generic_empty_and_provider_failure_states(data: BrowseFixture
     )
     assert b'class="chart-series posts"' not in failed.data
     empty = client.get(
-        "/analytics?entity=discussion&target=empty", base_url="http://127.0.0.1:8081"
+        "/analytics?entity=discussion&target=empty", base_url="http://127.0.0.1:7001"
     )
     assert (
         empty.status_code == 200
@@ -180,7 +180,7 @@ def test_custom_metric_failure_does_not_render_a_partial_value(data: BrowseFixtu
     response = (
         create_app(data.database, data.entities, registry=registry)
         .test_client()
-        .get("/analytics?entity=discussion", base_url="http://127.0.0.1:8081")
+        .get("/analytics?entity=discussion", base_url="http://127.0.0.1:7001")
     )
     assert response.status_code == 200 and b"3 selected records" in response.data
     assert b"Additional source metrics unavailable" in response.data
@@ -210,16 +210,16 @@ def test_global_dashboard_and_entity_shortcuts(database: Database) -> None:
     dated = service.query(AnalyticsRequest(since=showcase.data.now))
     assert dated.records == 74
     client = showcase.app.test_client()
-    response = client.get("/analytics", base_url="http://127.0.0.1:8081")
+    response = client.get("/analytics", base_url="http://127.0.0.1:7001")
     assert response.status_code == 200
     assert b"78 selected records" in response.data and b"All entities" in response.data
     response = client.get(
-        "/entities/reddit_subreddits/analytics?bucket=week", base_url="http://127.0.0.1:8081"
+        "/entities/reddit_subreddits/analytics?bucket=week", base_url="http://127.0.0.1:7001"
     )
     assert response.status_code == 302
     assert response.location and response.location.startswith("/analytics?")
     assert "entity=reddit_subreddits" in response.location and "bucket=week" in response.location
-    response = client.get(response.location, base_url="http://127.0.0.1:8081")
+    response = client.get(response.location, base_url="http://127.0.0.1:7001")
     assert response.status_code == 200 and b"1 selected records" in response.data
 
 

@@ -87,7 +87,7 @@ def test_real_cli_listener_assets_and_shutdown(installation: Setup, tmp_path: Pa
         reserved.bind(("127.0.0.1", 0))
         port = reserved.getsockname()[1]
     config = installation.paths.config_dir / "audre.toml"
-    config.write_text(config.read_text().replace("port = 8081", f"port = {port}"))
+    config.write_text(config.read_text().replace("port = 7001", f"port = {port}"))
     server = WebProcess(installation, tmp_path)
     try:
         output = server.started()
@@ -116,7 +116,7 @@ def test_occupied_port_is_a_clear_cli_failure(installation: Setup, tmp_path: Pat
         occupied.listen()
         port = occupied.getsockname()[1]
         config = installation.paths.config_dir / "audre.toml"
-        config.write_text(config.read_text().replace("port = 8081", f"port = {port}"))
+        config.write_text(config.read_text().replace("port = 7001", f"port = {port}"))
         result = subprocess.run(
             [
                 sys.executable,
@@ -249,7 +249,7 @@ def test_shell_dispatch_uses_service_and_remains_available(
         stdout=output,
     )
     shell.onecmd_plus_hooks("web serve --debug --non-interactive", add_to_history=False)
-    assert shell.command_status == 0 and observed == ["http://127.0.0.1:8081"]
-    assert json.loads(output.getvalue())["data"]["connection_url"] == "http://127.0.0.1:8081/"
+    assert shell.command_status == 0 and observed == ["http://127.0.0.1:7001"]
+    assert json.loads(output.getvalue())["data"]["connection_url"] == "http://127.0.0.1:7001/"
     shell.onecmd_plus_hooks("help web", add_to_history=False)
     assert shell.command_status == 0

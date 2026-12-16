@@ -110,13 +110,13 @@ def test_sdk_roundtrip_filters_context_navigation_and_rebuild(
     )
     app = create_app(database, data.entities, search=live_search)
     browser = app.test_client()
-    response = browser.get("/search?text=Zinnia", base_url="http://127.0.0.1:8081")
+    response = browser.get("/search?text=Zinnia", base_url="http://127.0.0.1:7001")
     assert response.status_code == 200
     assert b"<script>" not in response.data
     identifier = result.hits[0].record_id
     path = f"/entities/discussion/threads/{identifier}?focus={identifier}"
     assert f"{path}#record-{identifier}".encode() in response.data
-    destination = browser.get(path, base_url="http://127.0.0.1:8081")
+    destination = browser.get(path, base_url="http://127.0.0.1:7001")
     assert (
         destination.status_code == 200 and f'id="record-{identifier}"'.encode() in destination.data
     )
@@ -126,7 +126,7 @@ def test_sdk_roundtrip_filters_context_navigation_and_rebuild(
         match = matches.hits[0]
         page = browser.get(
             f"/entities/discussion/threads/{match.record_id}?focus={match.record_id}",
-            base_url="http://127.0.0.1:8081",
+            base_url="http://127.0.0.1:7001",
         )
         assert page.status_code == 200 and f'id="record-{match.record_id}"'.encode() in page.data
     setup = PathResolver().resolve()

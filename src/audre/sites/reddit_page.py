@@ -35,7 +35,9 @@ class RedditPage:
                 c.closest('shreddit-comment') === e &&
                 !c.closest('[slot="comment"],[slot="commentMeta"]') &&
                 c.getClientRects().length > 0 && getComputedStyle(c).visibility !== 'hidden' &&
-                ['Comment removed by moderator', 'Comment removed by Reddit'].includes(c.textContent.trim()));
+                ['Comment removed by moderator', 'Comment removed by Reddit',
+                    'This comment was removed because it violated Reddit Rule 8 on automated accounts.'
+                ].includes(c.textContent.replace(/\\s+/g, ' ').trim()));
             return removed ? 'removed' : null;
         };
         const data = {

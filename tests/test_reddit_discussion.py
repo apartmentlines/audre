@@ -403,7 +403,17 @@ def test_complete_reddit_discussion_expands_text_replies_and_continuations(tmp_p
 
 
 @pytest.mark.browser
-def test_reddit_removed_parent_requires_its_own_visible_source_notice(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "Comment removed by moderator",
+        "Comment removed by Reddit",
+        'This comment was removed because it violated <a href="https://support.reddithelp.com/hc/articles/360043512931-Don-t-break-the-site">Reddit Rule 8</a> on automated accounts.',
+    ],
+)
+def test_reddit_removed_parent_requires_its_own_visible_source_notice(
+    tmp_path: Path, notice: str
+) -> None:
     """Retain replies to a removed comment without interpreting author deletion or quoted text."""
     target = RedditTarget("https://www.reddit.com/r/fixture/")
     with BrowserWorker() as worker:
@@ -416,11 +426,11 @@ def test_reddit_removed_parent_requires_its_own_visible_source_notice(tmp_path: 
                 + '<shreddit-comment thingid="t1_removed" depth="0" is-author-deleted '
                 + 'permalink="/r/fixture/comments/abc/comment/removed/">'
                 + '<div slot="commentMeta"><span>[deleted]</span></div>'
-                + '<div><p id="notice">Comment removed by moderator</p></div>'
+                + f'<div><p id="notice">\n  {notice}\n    </p></div>'
                 + CompleteRedditFixture.comment("child", "t1_removed", 1)
                 + '</shreddit-comment><shreddit-comment thingid="t1_quoted" depth="0" '
                 + 'is-author-deleted permalink="/r/fixture/comments/abc/comment/quoted/">'
-                + '<div slot="comment"><p>Comment removed by moderator</p></div>'
+                + f'<div slot="comment"><p>{notice}</p></div>'
                 + "</shreddit-comment></shreddit-comment-tree>"
             )
             data = RedditData(target)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from html import escape
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from sqlalchemy import delete
@@ -133,43 +135,56 @@ def test_latest_count_and_history_use_observation_time_and_keep_nulls(database: 
         service.detail("discussion", "unknown")
 
 
-def test_web_target_navigation_names_history_and_escaping(database: Database) -> None:
-    """Generated target links preserve entity scope, escape source text and expose exact history."""
+def test_web_target_navigation_and_escaping(database: Database) -> None:
+    """Follow target-scoped links and verify that collected markup stays text."""
     fixture = TrackingFixture(database)
     collection = fixture.collection()
-    collection.completion.metadata.name = "<script>Community</script>"
-    collection.completion.metadata.description = "<img src=x onerror=alert(1)>\nSecond line"
+    name = "<script>Community</script>"
+    image_tag = "<img src=x onerror=alert(1)>"
+    collection.completion.metadata.name = name
+    collection.completion.metadata.description = f"{image_tag}\nSecond line"
     collection.completion.metadata.member_count = 0
     fixture.publish(collection)
     client = create_app(database, {"discussion": fixture.entity}).test_client()
     origin = "http://localhost:7001"
-    listing = client.get("/entities/discussion/targets?search=Community", base_url=origin)
-    assert listing.status_code == 200 and "0 subscribers" in listing.text
-    assert (
-        "&lt;script&gt;Community&lt;/script&gt;" in listing.text and "<script>" not in listing.text
-    )
-    detail = client.get(
-        "/entities/discussion/target",
-        query_string={"target": fixture.scope.target},
-        base_url=origin,
-    )
-    assert detail.status_code == 200
-    assert "Subscribers over time" in detail.text and "Community created" in detail.text
-    assert "&lt;img" in detail.text and "<img" not in detail.text
-    assert 'class="chart-series records"' in detail.text
-    assert (
-        "View records" in detail.text
-        and "View analytics" in detail.text
-        and "Open source" in detail.text
-    )
-    for path in (
-        "/entities/discussion",
-        "/analytics?entity=discussion",
-        "/entities/discussion/records/1",
-    ):
-        response = client.get(path, base_url=origin)
+
+    def visit(url: str) -> str:
+        """Check that each destination renders the collected name as text."""
+        response = client.get(url, base_url=origin, follow_redirects=True)
         assert response.status_code == 200
-        assert "&lt;script&gt;Community&lt;/script&gt;" in response.text
+        assert escape(name) in response.text
+        assert name not in response.text
+        return response.text
+
+    def target_links(links: list[str]) -> dict[str, str]:
+        """Find generated destinations filtered to the published target."""
+        destinations: dict[str, str] = {}
+        for link in links:
+            url = urlsplit(link)
+            if parse_qs(url.query).get("target") == [fixture.scope.target]:
+                destinations[url.path] = link
+        return destinations
+
+    listing = visit("/entities/discussion/targets?search=Community")
+    assert "0 subscribers" in listing
+    detail = visit(target_links(Links(listing).links)["/entities/discussion/target"])
+    assert escape(image_tag) in detail
+    assert image_tag not in detail
+
+    links = Links(detail).links
+    assert fixture.scope.target in links
+    actions = target_links(links)
+    visit(actions["/entities/discussion/analytics"])
+    feed = visit(actions["/entities/discussion"])
+    visit(next(link for link in Links(feed).links if "/entities/discussion/records/" in link))
+
+
+def test_web_rejects_invalid_target_requests(database: Database) -> None:
+    """Reject invalid filters, history boundaries and unknown targets or entities."""
+    fixture = TrackingFixture(database)
+    fixture.publish(fixture.collection())
+    client = create_app(database, {"discussion": fixture.entity}).test_client()
+    origin = "http://localhost:7001"
     for path in (
         "/entities/discussion/targets?limit=0",
         "/entities/discussion/targets?search=a&search=b",

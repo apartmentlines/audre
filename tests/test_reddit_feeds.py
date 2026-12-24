@@ -97,6 +97,32 @@ def test_reddit_layouts_preserve_rendered_paragraphs_and_code_consistently(tmp_p
 
 
 @pytest.mark.browser
+def test_reddit_comments_empty_id_marker_requires_listing_scope(tmp_path: Path) -> None:
+    """Recognize the source's empty marker without accepting an unrelated page error."""
+    fixture = RedditFeedFixture()
+    fixture.empty = True
+    target = RedditTarget("https://www.reddit.com/r/fixture/")
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
+            browser.owned_page().route("**/*", fixture.route)
+            feeds = RedditFeeds(browser, Reddit(), target, TargetDeadline(30))
+            assert feeds.open_comments().exhausted
+            browser.evaluate("""() => {
+                    const marker = document.querySelector('#siteTable .noresults');
+                    marker.id = 'noresults';
+                    marker.className = 'error';
+                }""")
+            page = feeds.comments()
+            assert page.listing and page.empty and page.exhausted
+            assert page.comments == [] and page.next_urls == []
+            browser.evaluate(
+                "() => document.body.appendChild(document.querySelector('#noresults'))"
+            )
+            with pytest.raises(AudreError, match="not positively available"):
+                feeds.comments()
+
+
+@pytest.mark.browser
 def test_reddit_comments_terminal_pagination_requires_scoped_source_evidence(
     tmp_path: Path,
 ) -> None:

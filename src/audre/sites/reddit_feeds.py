@@ -108,7 +108,7 @@ class RedditFeeds:
             next_urls:[...new Set([...document.querySelectorAll('.next-button a[href]')].map(e=>e.href))],
             previous_urls:[...new Set([...(table?.querySelectorAll('.nav-buttons .prev-button a[rel~="prev"][href]') || [])].map(e=>e.href))],
             next_present:!!document.querySelector('.next-button, a[rel~="next"]'),
-            empty:!!table?.querySelector('.noresults') && comments.length === 0
+            empty:!!table?.querySelector('#noresults, .noresults') && comments.length === 0
         };
         if (JSON.stringify(result).length > 16777216) throw new Error('Reddit comments listing exceeds parsing budget');
         return result;

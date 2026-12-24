@@ -219,7 +219,7 @@ class Publisher:
                 publication.updated = result.updated
                 publication.unchanged = result.unchanged
                 publication.skipped = result.skipped
-                SearchState.entities(session, sorted(definitions))
+                SearchState.publication(session, result.publication_id)
                 self._check_cancelled(cancellation)
         self.event(
             context,

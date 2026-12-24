@@ -111,6 +111,10 @@ class RedditRetrievalFixture:
             body = '<body class="listing-page loggedin"><form method="post" action="/logout" hidden></form><div id="siteTable">'
             if self.mode == "empty":
                 body += '<p class="noresults">No comments</p>'
+            elif location.query and self.mode == "terminal-empty":
+                body += (
+                    '<p id="noresults" class="error">there doesn\'t seem to be anything here</p>'
+                )
             elif location.query:
                 body += self.feed_comment("c", "old", "t1_a", "2026-11-26T12:00:00Z")
                 body += self.feed_comment("d", "other", "t3_other", "2026-11-25T12:00:00Z")
@@ -602,6 +606,32 @@ def test_coupled_reddit_collects_old_roots_once_and_reuses_committed_parents(
             fixture.mode = "scroll"
             scrolled = fixture.collector(browser).collect()
             assert scrolled.completion.passes == result.completion.passes
+
+
+@pytest.mark.browser
+def test_coupled_reddit_empty_terminal_page_preserves_prior_comments(tmp_path: Path) -> None:
+    """An explicit empty continuation completes the pass with earlier records and parent links."""
+    Initializer().initialize()
+    fixture = RedditRetrievalFixture()
+    fixture.mode = "terminal-empty"
+    fixture.now = datetime(2026, 11, 28, 11, 30, tzinfo=UTC)
+    with BrowserWorker() as worker:
+        with worker.session(tmp_path / "reddit", PacingPolicy("fast")) as browser:
+            browser.owned_page().context.route("**/*", fixture.route)
+            result = fixture.collector(browser).collect()
+            posts, comments = result.completion.passes
+            assert isinstance(posts, FeedCompletion) and isinstance(comments, FeedCompletion)
+            assert posts.reason == "cutoff_reached"
+            assert comments.reason == "feed_exhausted"
+            assert comments.boundary_timestamp is None
+            assert len(comments.observations) == 2
+            records = {record.payload["id"]: record for record in result.records}
+            assert records["t1_b"].source_parent_identity == records["t1_a"].source_identity
+            assert records["t1_a"].source_parent_identity == records["t3_old"].source_identity
+            assert {records[key].source_identity for key in ("t1_a", "t1_b")} == {
+                item.source_identity for item in comments.observations
+            }
+            assert fixture.visited.count("/r/fixture/comments/?count=25&after=t1_a") == 1
 
 
 @pytest.mark.browser

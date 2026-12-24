@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from audre.search.projection import SearchProjection
-from audre.storage.tables import RecordRow, SearchRecordRow
+from audre.storage.tables import RecordObservationRow, RecordRow, SearchRecordRow, TargetRow
 
 
 class SearchState:
@@ -31,15 +31,32 @@ class SearchState:
             state.projection_version = SearchProjection.VERSION
 
     @classmethod
-    def entities(cls, session: Session, entities: Sequence[str]) -> None:
-        """Refresh publication scopes, including existing records affected by target metadata."""
+    def publication(cls, session: Session, publication_id: int) -> None:
+        """Refresh observed records and existing records whose target metadata was published."""
         session.flush()
+        observed = (
+            select(RecordObservationRow.record_id)
+            .where(
+                RecordObservationRow.record_id == RecordRow.id,
+                RecordObservationRow.publication_id == publication_id,
+            )
+            .exists()
+        )
+        described = (
+            select(TargetRow.id)
+            .where(
+                TargetRow.entity == RecordRow.entity,
+                TargetRow.canonical_target == RecordRow.target,
+                TargetRow.publication_id == publication_id,
+            )
+            .exists()
+        )
         after = 0
         while True:
             rows = list(
                 session.scalars(
                     select(RecordRow)
-                    .where(RecordRow.entity.in_(entities), RecordRow.id > after)
+                    .where(observed | described, RecordRow.id > after)
                     .order_by(RecordRow.id)
                     .limit(250)
                 )
